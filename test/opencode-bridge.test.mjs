@@ -19,7 +19,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { DISPATCH_CAP } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { DISPATCH_CAP, noteStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { LAUNCH_CAP } from '../plugins/aidrian/opencode/briefs.mjs';
 import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { absent, attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
@@ -30,12 +30,15 @@ import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugin
 import { HELD_BUDGET_MS } from '../plugins/aidrian/lib/deadline.mjs';
 import { sectionLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { canBlock, OVERFLOW_REASON, REWRITE_CONFLICT } from '../plugins/aidrian/lib/hook-result.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { reviewStepTold } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
+import { attributionHint, currentAuthor, expectedTrailers } from '../plugins/aidrian/lib/attribution.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
 import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDispatch, settledTurn } from '../plugins/aidrian/opencode/call.mjs';
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
@@ -218,7 +221,7 @@ test('only registered guards add callbacks to the nonblocking events', () => {
   assert.deepEqual(GUARDS, [{ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' },
     { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }]);
   // Both default blocking routes run on one callback, and no tool call reaches it: that is why child idle is here and
-  // the five tool routes of SESSION_GUARDS are not. A row added to GUARDS on another callback fails this.
+  // the six tool routes of SESSION_GUARDS are not. A row added to GUARDS on another callback fails this.
   assert.deepEqual([...new Set(GUARDS.map((row) => OPENCODE_HOOKS[row.event]))], ['experimental.idle']);
   assert.deepEqual([...new Set(SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => OPENCODE_HOOKS[row.event]))], ['execute.before']);
   assert.deepEqual(EVENTS, { SessionStart: 'context', SubagentStart: 'context', PostToolUse: 'execute.after', Stop: 'experimental.idle', SubagentStop: 'experimental.idle', SessionEnd: 'session.deleted' });
@@ -632,7 +635,7 @@ test('once the installed copy`s bin/ folder is removed under a running setup, ev
     assert.match(text, /This session's own aidrian command is unavailable, so a bare aidrian may run another copy on the PATH\./u, hook);
     assert.match(text, /exact path.*opencode service restart/su);
     assert.doesNotMatch(text, /hooks|references\/|steps\/|unverified|cache cleaner/u, `${hook}: the notice claims nothing the bridge did not check`);
-    assert.match(text, /vendors the plugin runs \.\/plugins\/aidrian\/bin\/aidrian for the command alone, unless session guards are on and their scripts are gone too, which then refuse it\./u,
+    assert.match(text, /vendors the plugin runs \.\/plugins\/aidrian\/bin\/aidrian for the command alone, unless session guards are on, their blocking route \(execute\.before\) registered, and their scripts are gone too, which then refuse it\./u,
       `${hook}: the vendored copy is offered with the one condition that refuses it`);
   }
   mkdirSync(bin, { recursive: true });
@@ -1433,12 +1436,16 @@ const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
 const LIB_LEAVES = ['lib/merge-narrowings.mjs', 'lib/linked-checkout.mjs', 'lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs',
   'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs', 'lib/review-dispatch.mjs',
+  // The route rows, which the OpenCode adapter reads as well, and an adapter imports only leaf modules.
+  'lib/hosts/opencode-guard-rows.mjs',
   // The bridge reads `reviewStepTold` from the review-loop check itself, so one module owns the leads a send-back is
   // known by. It qualifies because the check is pure and imports nothing; the next test holds it to that.
   'lib/stop-review-loop.mjs',
   // The bridge reads the config documents' `experimental` for the Code Mode flags through the setup reader, which reads
   // OpenCode's config files with built-ins alone.
-  'lib/hosts/opencode-setup.mjs'];
+  'lib/hosts/opencode-setup.mjs',
+  // The request's host version is judged by the check the commit guard and the start text use, so one module owns it.
+  'lib/attribution-value.mjs'];
 
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
@@ -1486,6 +1493,8 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.doesNotMatch(grant, /\brequire\(/u);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'output.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')), ['../lib/hook-result.mjs']);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'call.mjs'), 'utf8')).filter(each => !each.startsWith('node:')), ['../lib/review-dispatch.mjs']);
+  // The route rows, which the OpenCode adapter reads as well, and an adapter imports only leaf modules: no import at all.
+  assert.deepEqual(specifiersOf(readFileSync(path.join(PLUGIN, 'lib/hosts/opencode-guard-rows.mjs'), 'utf8')), []);
   for (const half of ['agents.mjs', 'route-select.mjs', 'skill-catalog.mjs']) {
     assert.deepEqual(specifiersOf(readFileSync(path.join(dir, half), 'utf8')).filter((each) => !each.startsWith('node:')), [], `${half} imports node: built-ins alone`);
   }
@@ -1899,6 +1908,7 @@ for (const verdict of ['refusal', 'control']) {
   replayPreTool('edit', verdict, 'Edit');
   replayPreTool('patch', verdict, 'Edit');
   replayPreTool('tracker', verdict, 'mcp__linear__save_issue');
+  replayPreTool('ask', verdict, 'AskUserQuestion');
   const action = verdict === 'refusal' ? 'merge_pull_request' : 'add_issue_comment';
   for (const prefix of ['', 'child-']) {
     replayPreTool(`${prefix}bash`, verdict, 'Bash');
@@ -2026,8 +2036,17 @@ test('the bridge can run the session start, both idle stops, and the after-hooks
   assert.deepEqual(DELIVERED, ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-session-start.mjs', 'hook-stop.mjs', 'hook-subagent-stop.mjs', 'hook-tracker-post.mjs']);
 });
 
+// The Runs cell of a script the bridge runs through its advisory prompt helper, names-reminder.mjs, which runs the
+// script's body and can add lines to a prompt, never refuse one.
+const HELPER_RUNS = 'yes, as the advisory prompt helper';
+
 test('the OpenCode page`s Hooks table has a row for each hooks.json script, and its yes rows are the scripts the bridge can run', () => {
   const rows = hookRows(PAGE);
+  // The helper row is the prompt hook alone: the helper imports that script's body, and the bridge's prompt callback
+  // runs the helper.
+  assert.deepEqual(rows.filter((row) => row.runs === HELPER_RUNS).map((row) => row.script), ['hook-prompt.mjs']);
+  assert.match(readFileSync(path.join(PLUGIN, 'scripts/names-reminder.mjs'), 'utf8'), /^import \{ promptBody \} from '\.\/hook-prompt\.mjs';$/mu);
+  assert.match(readFileSync(path.join(PLUGIN, 'opencode/session-hooks.mjs'), 'utf8'), /const script = 'names-reminder\.mjs';/u);
   assert.deepEqual(rows.map((row) => row.script).sort(), [...hooksJsonScripts()].sort());
   assert.equal(new Set(rows.map((row) => row.script)).size, rows.length, 'one row a script');
   assert.deepEqual(rows.filter((row) => row.runs === 'yes').map((row) => row.script).sort(), DELIVERED);
@@ -2042,7 +2061,7 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   assert.match(rows.find((row) => row.script === 'hook-bash-post.mjs').verified, /^live on OpenCode .*root check records/u);
   assert.match(rows.find((row) => row.script === 'hook-session-start.mjs').verified, /^live on OpenCode /u);
   for (const row of rows) {
-    assert.ok(['yes', 'no', 'opt-in'].includes(row.runs), row.script);
+    assert.ok(['yes', 'no', 'opt-in', HELPER_RUNS].includes(row.runs), row.script);
     assert.ok(row.verified === '-' || row.verified === 'fixture only' || row.verified === 'script not run' || /^live on OpenCode \d+\.\d+\.\d+/u.test(row.verified), `${row.script}: ${row.verified}`);
     if (row.runs === 'no') assert.notEqual(row.why, '', `${row.script} says why it does not run`);
     else assert.notEqual(row.verified, '-', `${row.script} says how it was verified`);
@@ -2099,7 +2118,7 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
   for (const row of rows) {
     const routes = GENERATED.filter((route) => route.script === row.script);
     assert.equal(row.route, routeCell(routes), `${row.script}: the installed route`);
-    assert.equal(row.native === '—', row.runs === 'yes', `${row.script}: only a script whose route runs has no stand-in`);
+    assert.equal(row.native === '—', row.runs === 'yes' || row.runs === HELPER_RUNS, `${row.script}: only a script whose route or body runs has no stand-in`);
     assert.notEqual(row.native, '', `${row.script}: what the host does in its place`);
     // A hook that never runs and has nothing in its place names the input OpenCode does not supply, in its own words:
     // the check reads only that the cell says something is missing and names it exactly, not whether the name is right.
@@ -2111,9 +2130,9 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
   assert.deepEqual(staleReasons(PAGE), { unread: [], dated: [] },
     'each reading in a reason was taken on a version the table was verified on, and no claim is scoped to a release');
   assert.deepEqual(rows.filter((row) => row.runs === 'no' && row.native === 'none').map((row) => row.script),
-    ['hook-enter-worktree.mjs', 'hook-ask.mjs', 'hook-plan-exit.mjs']);
+    ['hook-enter-worktree.mjs', 'hook-plan-exit.mjs']);
   assert.deepEqual(rows.filter((row) => row.native !== 'none' && row.native !== '—').map((row) => row.script),
-    ['hook-prompt.mjs', 'hook-agent-pre.mjs', 'hook-compact.mjs']);
+    ['hook-agent-pre.mjs', 'hook-compact.mjs']);
 });
 
 test('the reason check is red for a claim scoped to a release, and for a reading taken on a version the table was not verified on', () => {
@@ -2126,11 +2145,13 @@ test('the reason check is red for a claim scoped to a release, and for a reading
   // The same claim restated in the no-equivalent list, which no other check reads: the entry is named by its tool.
   const entry = PAGE.replace('`opencode_session_move` does its job,', '`opencode_session_move` does its job on 2.6.7,');
   assert.deepEqual(staleReasons(entry), { unread: [], dated: ['EnterWorktree'] }, 'a list entry dated to a release');
-  // `unread` still governs the reason cells that do record a reading: the rows with a native equivalent, which say
-  // which version delivered it. Those keep their versions, so a reading moved off the table's own is still caught.
-  const stale = PAGE.replace('shared names reminder on 2.6.6', 'shared names reminder on 2.4.1');
-  assert.deepEqual(staleReasons(stale), { unread: ['hook-prompt.mjs: 2.4.1'], dated: [] },
+  // `unread` still governs a reason cell that records a reading: one that says which version delivered it keeps its
+  // version, so a reading moved off the table's own is still caught, and one on a version the table holds passes.
+  const reading = (version) => PAGE.replace('the background-handoff line both reach the next prompt.', `the background-handoff line both reach the next prompt, as read on ${version}.`);
+  assert.notEqual(reading('2.4.1'), PAGE);
+  assert.deepEqual(staleReasons(reading('2.4.1')), { unread: ['hook-prompt.mjs: 2.4.1'], dated: [] },
     'a reading on a version no row of the table was verified on');
+  assert.deepEqual(staleReasons(reading('2.6.6')), { unread: [], dated: [] }, 'a reading on a version the table was verified on');
 });
 
 test('the installed route cell is red for a route added, dropped, or moved to another callback', () => {
@@ -2729,7 +2750,7 @@ const CANCELLED_TEXT = 'This non-interactive run cannot ask the user questions, 
 const questionEvent = (fields = {}) => ({ tool: 'question', sessionID: 'ses_root', id: 'call_q', input: { questions: [] }, status: 'error', error: { message: CANCELLED_TEXT }, ...fields });
 
 test('a question OpenCode cancelled for want of anyone to ask ends with what nothing decided means, never with its licence to assume', async () => {
-  assert.match(CANCELLED_TEXT, CANCELLED_QUESTION, 'the phrase the bridge matches is the one this version writes');
+  assert.equal(CANCELLED_TEXT, CANCELLED_QUESTION, 'the message the bridge matches is the one this version writes, whole');
   assert.doesNotMatch(UNANSWERED_QUESTION, /make reasonable assumptions|Continue without an answer/, 'the replacement never tells the model to proceed without an answer');
   const { fire, calls } = await bridge();
   const event = questionEvent();
@@ -2750,6 +2771,91 @@ test('a question OpenCode cancelled for want of anyone to ask ends with what not
     const copy = structuredClone(other);
     await fire(other);
     assert.deepEqual(other, copy);
+  }
+});
+
+// The live question pair (test/fixtures/hosts/opencode/ask-*.json), whose native input is the one the guard reads.
+const askPair = () => ['refusal', 'control'].map((verdict) =>
+  JSON.parse(readFileSync(path.join(REPO, `test/fixtures/hosts/opencode/ask-${verdict}.json`), 'utf8')).pre);
+
+test('the default registry is GUARDS and routes no question; the option`s is SESSION_GUARDS and routes the question guard', async () => {
+  const route = GENERATED.find((each) => each.script === 'hook-ask.mjs');
+  assert.deepEqual(SESSION_GUARDS.filter((row) => row.script === 'hook-ask.mjs'), [{ event: 'PreToolUse', script: 'hook-ask.mjs', fixture: 'ask' }]);
+  assert.ok(!GUARDS.some((row) => row.script === 'hook-ask.mjs'));
+  assert.deepEqual([admits(route, GUARDS), admits(route, SESSION_GUARDS)], [false, true]);
+  const [, control] = askPair();
+  const question = () => beforeEvent({ tool: control.tool_name, id: control.tool_use_id, input: structuredClone(control.tool_input) });
+  // The default install: setup with no registry of its own registers no blocking tool hook, so a question reaches the
+  // host with no script in between.
+  const plain = fakeContext();
+  await setup(plain, { spawn: fakeSpawn(writes({ status: 0 })).spawn, env: ENV, node: process.execPath });
+  assert.equal(plain.hooks['execute.before'], undefined);
+  // The option's registry runs the question guard on it, beside the agent gate every call meets.
+  const opted = fakeContext();
+  const spawn = fakeSpawn(writes({ status: 0 }));
+  await setup(opted, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+  await opted.hooks['execute.before'](question());
+  const ran = spawn.calls.filter((call) => sent(call).hook_event_name === 'PreToolUse');
+  assert.deepEqual(ran.map((call) => path.basename(call.args[0])).sort(), ['hook-agent-gates.mjs', 'hook-ask.mjs']);
+  assert.ok(ran.every((call) => opencode.hookInput(sent(call)).tool_name === 'AskUserQuestion'));
+});
+
+// A question the guard refused never ran, so OpenCode never cancelled it: its after event carries the guard's words, and
+// the bridge's unanswered-question replacement, which matches OpenCode's cancellation alone, leaves them. The control,
+// let through and then cancelled because nobody attends, is the one that reads as unanswered.
+test('a refused question call is reported as refused, not as unanswered; the control OpenCode cancelled reads as unanswered', async () => {
+  const [refusal, control] = askPair();
+  const reason = 'Blocked: the question says "you". the Human may see only the dialog, so name both sides.';
+  const context = fakeContext();
+  const spawn = fakeSpawn((child, call) => answers(child, path.basename(call.args[0]) === 'hook-ask.mjs' &&
+    JSON.stringify(sent(call).tool_input).includes('for you?') ? { status: 2, stderr: `${reason}\n` } : { status: 0 }));
+  await setup(context, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const [before, after] = [context.hooks['execute.before'], context.hooks['execute.after']];
+  const call = (pre) => ({ tool: pre.tool_name, sessionID: 'ses_root', id: pre.tool_use_id, input: structuredClone(pre.tool_input) });
+
+  await assert.rejects(before(call(refusal)), { message: reason });
+  const refused = questionEvent({ ...call(refusal), error: { message: reason } });
+  const copy = structuredClone(refused);
+  await after(refused);
+  assert.deepEqual(refused, copy, 'the refusal reaches the model as the guard wrote it');
+  assert.notEqual(refused.error.message, UNANSWERED_QUESTION);
+
+  assert.equal(await before(call(control)), undefined, 'the control passes the guard');
+  const cancelled = questionEvent(call(control));
+  await after(cancelled);
+  assert.deepEqual(cancelled.error, { message: UNANSWERED_QUESTION });
+});
+
+// The question guard's scope refusal quotes the question it refused, so a question about OpenCode's own cancellation
+// carries the host's words into the refusal. Only the host's whole message is a cancellation: this refusal, which the
+// model must act on by asking again, reaches it as the guard wrote it.
+test('a scope refusal that quotes OpenCode`s cancellation words stays the guard`s refusal, never the unanswered words', async () => {
+  const project = path.join(ROOT, 'ask-scope-project');
+  mkdirSync(path.join(project, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(project, '.aidrian/config.json'), '{ "version": 1 }\n');
+  const input = { questions: [{ question: 'Fix "cannot ask the user questions" in this pull request too?', header: 'Scope',
+    options: [{ label: 'Yes (Recommended)', description: 'Fold it in.' }, { label: 'No', description: 'A follow-up.' }] }] };
+  const judged = await hookCall(path.join(PLUGIN, 'scripts/hook-ask.mjs'), { cwd: project, env: { ...process.env, CLAUDECODE: '1' },
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', cwd: project, tool_input: input }) });
+  assert.equal(judged.status, 2);
+  const reason = judged.stderr.trim();
+  assert.match(reason, /^Blocked: this is /u, 'the scope rule refused it');
+  assert.ok(reason.includes('cannot ask the user questions'), 'the refusal quotes the host`s words');
+
+  const context = fakeContext();
+  const spawn = fakeSpawn((child, call) => answers(child, path.basename(call.args[0]) === 'hook-ask.mjs' ? { status: 2, stderr: `${reason}\n` } : { status: 0 }));
+  await setup(context, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const call = { tool: 'question', sessionID: 'ses_root', id: 'call_scope', input: structuredClone(input) };
+  await assert.rejects(context.hooks['execute.before'](call), { message: reason });
+  const refused = questionEvent({ ...call, error: { message: reason } });
+  const copy = structuredClone(refused);
+  await context.hooks['execute.after'](refused);
+  assert.deepEqual(refused, copy, 'the scope refusal reaches the model as the guard wrote it');
+  // The host's message with anything around it is no cancellation either; the message alone is.
+  for (const message of [`Error: ${CANCELLED_TEXT}`, `${CANCELLED_TEXT} `, CANCELLED_TEXT.slice(0, -1)]) {
+    const other = questionEvent({ error: { message } });
+    await context.hooks['execute.after'](other);
+    assert.deepEqual(other.error, { message }, JSON.stringify(message));
   }
 });
 
@@ -3166,12 +3272,12 @@ test('a root idle carries the brief it issued, and a child idle carries the rece
     ['SessionStart', 'PostToolUse', 'Stop', 'PostToolUse', 'Stop', 'SubagentStart', 'SubagentStop']);
   assert.deepEqual([plain.last().session_id, plain.last().agent_id], ['ses_root', 'ses_child']);
   assert.equal(Object.hasOwn(plain.last(), 'dispatch_evidence'), false, 'a child idle carries no brief of its own');
-  // The option adds the five tool routes and nothing here: the same idle reaches the same script with the same payload.
+  // The option adds the six tool routes and nothing here: the same idle reaches the same script with the same payload.
   const opted = await open(SESSION_GUARDS);
   await opted.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
   assert.equal(opted.last().hook_event_name, 'SubagentStop');
   assert.deepEqual(opted.last(), plain.last());
-  assert.deepEqual(SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => row.event), Array(5).fill('PreToolUse'));
+  assert.deepEqual(SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => row.event), Array(6).fill('PreToolUse'));
 });
 
 // The bridge held one dispatch a root, so two dispatches before a single idle reached the Stop hook as the later brief
@@ -3208,8 +3314,8 @@ test('every brief a root issued before one idle reaches its Stop payload, bounde
 
 // The live shape of the case the record exists for, as `scripts/opencode-brief-retirement-proof.mjs` recorded it on
 // OpenCode 2.6.7: a root dispatches a child, replaces that brief by resuming it, and runs the review loop in the turn
-// its children's results woke. Those results arrive as `synthetic` messages, so the turn the review step is read from
-// begins at one of them; reading a prompt alone as the boundary left this root with no turn, hence no review evidence
+// its child's latest result woke. Results arrive as `synthetic` messages, so the turn the review step is read from
+// begins at that one; reading a prompt alone as the boundary left this root with no turn, hence no review evidence
 // and no send-back, so the briefs it issued never reached it. A `user` message is still the Human's own.
 test('a root woken by its children`s results still has a readable review turn, so both briefs ride its send-back', async () => {
   const identity = { repo: 'private/repo', head: 'b'.repeat(40), pr: 42 };
@@ -4255,6 +4361,61 @@ test('attribution follows model switches and the exact message that called the s
   await context.hooks['execute.before'](beforeEvent({ messageID: 'gone' }));
   assert.deepEqual(sent(calls.at(-1)).opencode, { info: {} });
 });
+
+test('the start text, the commit guard and each request judge the host version by one shared check', async () => {
+  // One module owns the check: the formatter imports it and keeps no copy of its own.
+  const formatter = readFileSync(path.join(PLUGIN, 'lib/attribution.mjs'), 'utf8');
+  assert.ok(specifiersOf(formatter).includes('./attribution-value.mjs'));
+  assert.doesNotMatch(formatter, /const SAFE\b/u);
+  const FULL = ['tool', 'version', 'provider', 'model'];
+  const model = { providerID: 'first', id: 'one' };
+  // The start text is the real formatter's answer to the payload the bridge sent, as hook-session-start.mjs prints it.
+  const attribution = async (name, app, commit) => {
+    const config = { attribution: { commit, pullRequest: commit } };
+    let payload = null;
+    const context = fakeContext({ app, messages: { ses_main: [{ type: 'assistant', id: 'm1', model }] } });
+    const spawn = fakeSpawn((child, call) => {
+      const start = call.args[0].endsWith('hook-session-start.mjs') && !call.args.includes('--subagent');
+      if (start) payload = sent(call);
+      answers(child, { status: 0, stdout: start ? attributionHint(payload, config, {}) ?? '' : '' });
+    });
+    await startBridge(name, { context, spawn });
+    const event = { ...request('ses_main'), model };
+    await context.hooks.context(event);
+    const part = event.system.find((each) => each.metadata?.aidrian === 'attribution');
+    const start = event.system.find((each) => each.metadata?.aidrian === 'start')?.text ?? '';
+    // What the commit guard asks the commit to carry, from the same payload.
+    const trailers = expectedTrailers(commit, currentAuthor(payload, {}));
+    return { request: part?.text ?? null, start, trailers };
+  };
+  const named = (version) => `Attribution: the host version is ${version}: replace CURRENT_VERSION with it; replace CURRENT_PROVIDER with first; replace CURRENT_MODEL with one.`;
+  const unavailable = 'Attribution: CURRENT_VERSION is unavailable; replace CURRENT_PROVIDER with first; replace CURRENT_MODEL with one.';
+  // Accepted by the shared check: named everywhere, a spaced and a long one included.
+  for (const [index, version] of ['9.9.9', '2.7.0 beta', '1'.repeat(40)].entries()) {
+    const full = await attribution(`version-named-${index}`, { ...APP, version }, FULL);
+    assert.equal(full.request, named(version), version);
+    assert.match(full.start, new RegExp(`Agent-Tool-Version: ${version};.*Authored-with: OpenCode ${version} — `, 'su'), version);
+    assert.ok(full.trailers.includes(`Agent-Tool-Version: ${version}`), version);
+    // This repository's tool-and-model configuration renders no version, yet the request names it.
+    const toolModel = await attribution(`version-tool-model-${index}`, { ...APP, version }, ['tool', 'model']);
+    assert.doesNotMatch(toolModel.start, /Agent-Tool-Version/u);
+    assert.equal(toolModel.request, named(version), version);
+  }
+  // Rejected by the shared check: unknown in the start text and the guard, unavailable in the request, never its text.
+  for (const [index, version] of ['2.7.0-beta.1+build.5', '1.0\nAgent-Model: x', '1.0;rm', 'é1'].entries()) {
+    const full = await attribution(`version-refused-${index}`, { ...APP, version }, FULL);
+    assert.equal(full.request, unavailable, JSON.stringify(version));
+    assert.match(full.start, /Agent-Tool-Version: unknown;.*Authored-with: OpenCode unknown — /su, JSON.stringify(version));
+    assert.ok(full.trailers.includes('Agent-Tool-Version: unknown'), JSON.stringify(version));
+    // With tool and version alone the formatter drops the value and leaves no placeholder, so no request part claims it.
+    const partial = await attribution(`version-partial-${index}`, { ...APP, version }, ['tool', 'version']);
+    assert.doesNotMatch(partial.start, /Agent-Tool-Version/u);
+    assert.equal(partial.request, null, JSON.stringify(version));
+  }
+  for (const [name, app] of [['version-absent', undefined], ['version-number', { ...APP, version: 9 }], ['version-blank', { ...APP, version: '  ' }]]) {
+    assert.equal((await attribution(name, app, FULL)).request, unavailable, name);
+  }
+});
 const ran = (calls) => calls.map((call) => [path.basename(call.args[0]), ...call.args.slice(1)]);
 
 async function startBridge(name, { context = fakeContext(), spawn = startSpawn(), routes = [], events = EVENTS, env = ENV, notices = [], ...seams } = {}) {
@@ -4312,6 +4473,56 @@ test('native names context sends only the root reply and ignores a failed helper
   status = 2;
   assert.equal(await submit('ses_main'), 1);
   assert.equal(calls.filter(call => path.basename(call.args[0]) === 'names-reminder.mjs').length, 2);
+});
+
+// The prompt helper run for real, in this process, on what the bridge sent: the text of the part it adds to the prompt of
+// `sessionID`, or null when it adds none.
+async function helperPart(name, context, sessionID) {
+  const real = fakeSpawn((child, call) => {
+    const script = path.basename(call.args[0]);
+    if (script !== 'names-reminder.mjs') return answers(child, script === 'hook-session-start.mjs' ? startAnswer(call) : { status: 0 });
+    hookCall(path.join(PLUGIN, 'scripts/names-reminder.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env }).then((result) => answers(child, result));
+  });
+  await startBridge(name, { context, spawn: real, env: HOOK_ENV, scripts: scriptsFolder(`${name}-helper`, ['hook-session-start.mjs', 'names-reminder.mjs', 'hook-bash-post.mjs']) });
+  const prompt = { text: 'what next?', files: [] };
+  await context.hooks.prompt({ sessionID, prompt });
+  assert.equal(prompt.text, 'what next?');
+  assert.ok(prompt.files.length <= 1, JSON.stringify(prompt.files));
+  return prompt.files[0] ? Buffer.from(prompt.files[0].uri.split(',')[1], 'base64').toString('utf8') : null;
+}
+
+test('a root session that handed its work to a background session gets the handoff line on its next prompt, before the names reminder', { skip: WITHOUT_POSIX }, async () => {
+  const project = checkout('prompt-handoff', {});
+  const store = projectStore(projectAt(project), loadConfig(projectAt(project)).config, HOOK_ENV);
+  const brief = path.join(project, 'briefs/2026-12-31-widget.md');
+  const record = { sha256: 'a'.repeat(64), slug: 'widget', brief, chain: 1, id: 'ses_next', session: 'ses_next', name: null, cwd: project };
+  assert.ok(noteStarted(store, 'ses_main', record));
+  assert.ok(noteStarted(store, 'ses_child', record));
+  const reply = (text) => ({ type: 'assistant', finish: 'stop', content: [{ type: 'text', text }] });
+  const handed = 'Handoff: this session handed the work of the brief widget to the background session ses_next, which owns it now: `opencode --session ses_next` opens it. ' +
+    'Before doing any of that work here, tell the Human, so the two sessions do not work on it at once.';
+  const names = 'Names: the last reply said "I". In this reply, call the human "the Human" and yourself "OpenCode"; a word that quotes someone goes in quotes or backticks.';
+  const sessions = { ses_main: { location: { directory: project } }, ses_child: { parentID: 'ses_main', location: { directory: project } } };
+  const at = (messages) => fakeContext({ sessions, messages: { ses_main: messages, ses_child: messages } });
+  assert.equal(await helperPart('prompt-handoff', at([reply('Handed off.')]), 'ses_main'), handed);
+  assert.equal(await helperPart('prompt-handoff-names', at([reply('I handed it off.')]), 'ses_main'), `${handed}\n${names}`, 'the names reminder follows it, as it reads alone');
+  // With no reply the names reminder can read, the handoff line still comes, and no names reminder with it: an
+  // interrupted turn, a completed reply with no text, one over the cap, and a session with no reply at all.
+  const interrupted = { type: 'assistant', finish: 'tool-calls', content: [{ type: 'text', text: 'I was cut off.' }] };
+  for (const [name, messages] of [['interrupted', [interrupted]], ['empty', [reply('')]], ['over-cap', [reply(`I ${'x'.repeat(32768)}`)]], ['none', []]]) {
+    assert.equal(await helperPart(`prompt-handoff-${name}`, at(messages), 'ses_main'), handed, name);
+  }
+  // A child session's prompt adds nothing, though the store holds a start record under its id.
+  assert.equal(await helperPart('prompt-handoff-child', at([reply('Handed off.')]), 'ses_child'), null);
+  // A session in a folder with no project adds nothing.
+  const bare = fakeContext({ sessions: { ses_main: { location: { directory: OWN_DIR } } }, messages: { ses_main: [reply('Handed off.')] } });
+  assert.equal(await helperPart('prompt-handoff-bare', bare, 'ses_main'), null);
+  // A store the helper cannot read adds no line and throws nothing: the names reminder still comes, alone.
+  const file = path.join(store.dir, 'started-ses_main.json');
+  rmSync(file);
+  mkdirSync(file);
+  assert.equal(await helperPart('prompt-handoff-unread', at([reply('Handed off.')]), 'ses_main'), null);
+  assert.equal(await helperPart('prompt-handoff-unread-names', at([reply('I handed it off.')]), 'ses_main'), names);
 });
 
 test('the start runs once a root session, awaited before the first callback`s routes, and its lines reach every request as a system part', async () => {

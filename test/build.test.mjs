@@ -369,6 +369,9 @@ test('a route matcher is null with no matcher, "*" for any tool, a list of names
   assert.throws(() => routeMatcher(''), /is not a pattern; use "\*" for every tool/);
   assert.throws(() => routeMatcher('mcp__(unclosed'), SyntaxError);
   assert.throws(() => routeMatcher('Edit)|(.*'), SyntaxError);
+  // The engine's own message repeats the pattern raw; the build's names it quoted, so ESC and U+0085 arrive escaped.
+  assert.throws(() => routeMatcher('Bash(\u001b\u0085'), (error) => error instanceof SyntaxError &&
+    error.message === 'matcher "Bash(\\u001b\\u0085" is no regular expression this host can compile');
 });
 
 test('a tool event group with no matcher fails the route build, naming its event, as Claude Code runs it on every tool', (t) => {
@@ -384,6 +387,25 @@ test('a tool event group with no matcher fails the route build, naming its event
     const file = scratchHooks(t, { [event]: [{ hooks: [hook(NODE('hook-x'))] }] });
     assert.equal(JSON.parse(renderRoutes(file))[0].matcher, null, event);
   }
+});
+
+// The event set is the one `aidrian check` reads the inventory by (lib/hook-manifest.mjs HOOK_EVENTS), so a misspelled
+// key fails the build here rather than being dropped by the check's list. The key is quoted (quoteName), so a newline,
+// DEL, a C1 control or a line separator in it reaches the build's error escaped and never raw.
+test('an event this plugin does not know fails the route build, naming it escaped', (t) => {
+  const raw = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+  for (const [event, quoted] of [['PreTooluse', '"PreTooluse"'], ['Pre\nToolUse', '"Pre\\nToolUse"'], ['Pre\u007fTool', '"Pre\\u007fTool"'],
+    ['Pre\u009bTool', '"Pre\\u009bTool"'], ['Pre\u2028Tool', '"Pre\\u2028Tool"']]) {
+    const file = scratchHooks(t, { [event]: [{ matcher: '*', hooks: [hook(NODE('hook-x'))] }] });
+    assert.throws(() => renderRoutes(file), (error) => error.message.includes(`${quoted} is no hook event this plugin knows`) && !raw.test(error.message), JSON.stringify(event));
+  }
+});
+
+test('a hooks.json that is no JSON document fails the route build in fixed words, never the parser`s', (t) => {
+  const file = scratchHooks(t, {});
+  writeFileSync(file, '{"hooks": x\u001b[31m}');
+  assert.throws(() => renderRoutes(file), (error) => error.message.endsWith(': it is no JSON document') &&
+    error.cause === undefined && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(error.message));
 });
 
 test('a matcher with a lookaround or a backreference fails the route build, as Codex\'s Rust regex rejects it', (t) => {
@@ -487,5 +509,5 @@ test('a hooks.json command the bridge cannot run without a shell fails the route
   const prompt = scratchHooks(t, { Stop: [{ hooks: [{ type: 'prompt', command: NODE('hook-stop'), timeout: 5 }] }] });
   assert.throws(() => renderRoutes(prompt), /Stop hook .*: type must be "command"/);
   const badMatcher = scratchHooks(t, { PreToolUse: [{ matcher: 'mcp__(', hooks: [hook(NODE('hook-x'))] }] });
-  assert.throws(() => renderRoutes(badMatcher), /PreToolUse: Invalid regular expression/);
+  assert.throws(() => renderRoutes(badMatcher), /PreToolUse: matcher "mcp__\(" is no regular expression this host can compile$/);
 });

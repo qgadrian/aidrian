@@ -12,10 +12,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { psProgram } from '../plugins/aidrian/lib/hosts/process-identity.mjs';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
@@ -25,7 +26,7 @@ import { writeJson } from '../plugins/aidrian/lib/confine-guard.mjs';
 import { machineSwitch } from '../plugins/aidrian/lib/config-local.mjs';
 import { approvalsSwitch, settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
 import { waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
-import { pauseSync, resolvedPath } from '../plugins/aidrian/lib/fs.mjs';
+import { pauseSync, pidRuns, resolvedPath } from '../plugins/aidrian/lib/fs.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { BEACON_GRACE, configFlags, FIRST_TOOL_WAIT, findProcesses, firstEvent, firstTool, launchCommand, processEnded, processState, PS_BUFFER, runCommand, SESSION_WAIT, START_CAP, startProject, stopProcess } from '../plugins/aidrian/lib/hosts/codex-exec.mjs';
 import { mayFollowTeamDefault, projectAt } from '../plugins/aidrian/lib/project.mjs';
@@ -38,7 +39,7 @@ import { recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
 import { appendToRun, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markPending, markUnattended, noteBeacon, PENDING_AGE, readBeacon, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
-import { DRIVER, keptFiles, runFixture } from './project-start-fixture.mjs';
+import { beforeRemoval, DRIVER, keptFiles, runFixture } from './project-start-fixture.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-agent-gates.mjs');
 const HOOKS_JSON = path.resolve(import.meta.dirname, '../plugins/aidrian/hooks/hooks.json');
@@ -69,6 +70,82 @@ function codexConfig({ trusted = 'all', off = null, network = true, roots = null
   return `[plugins."${id}"]\nenabled = true\n${trusted === 'none' ? '' : trust}${sandbox}${extra}`;
 }
 
+// The pid a pid file's text names, or null: a whole number above 1 alone, so an empty or half-written file, 0, or 1
+// never becomes a signal to this process's own group, every process, or init.
+const pidOf = (text) => (/^[1-9][0-9]*$/u.test(String(text).trim()) && Number(text) > 1 ? Number(text) : null);
+
+// The process table's pid, group, and whether each is a zombie, with no command line read; null when it cannot be read
+// within `timeout` milliseconds, or no time is left.
+function groupTable(timeout) {
+  const program = psProgram();
+  if (!program || !(timeout > 0)) return null;
+  // process-proof: only the real process table tells a zombie and a group's members apart before the cleanup signals.
+  const ran = spawnSync(program, ['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8', maxBuffer: PS_BUFFER, timeout, env: { ...process.env, LC_ALL: 'C' } });
+  if (ran.status !== 0) return null;
+  return ran.stdout.split('\n').flatMap((line) => {
+    const [pid, pgid, stat] = line.trim().split(/\s+/u);
+    return stat ? [{ pid: Number(pid), pgid: Number(pgid), zombie: stat.startsWith('Z') }] : [];
+  });
+}
+
+// The pids of `pids` whose process, or a process of whose group, runs and is no zombie in `rows`; all of them when the
+// table could not be read.
+const liveIn = (pids, rows) => (rows ? pids.filter((pid) => rows.some((row) => (row.pid === pid || row.pgid === pid) && !row.zombie)) : pids);
+
+// The signal targets for a fake `pid` the cleanup must kill, from the table's `rows`: its group and itself while it
+// leads the group and `isFake(pid)` finds the fake's own command line; its group alone while the group holds a live
+// process and the fake ended, since the system gives no new process a pid whose group still exists; else none, as when
+// the pid was reused by another process once the fake and its group ended.
+function stopTargets(pid, rows, isFake) {
+  if (!pidOf(pid) || !rows) return [];
+  const leader = rows.find((row) => row.pid === pid && !row.zombie);
+  if (leader) return isFake(pid) ? (leader.pgid === pid ? [-pid, pid] : [pid]) : [];
+  return rows.some((row) => row.pgid === pid && !row.zombie) ? [-pid] : [];
+}
+
+const STEP = 25;
+
+// The pids of `watched` whose process or group still runs once they all ended or `limit` milliseconds by `now` passed.
+// A zombie no parent reaped yet is gone: it writes nothing. The signal-free probe `runs` answers each step; the table,
+// which tells a zombie apart, every tenth step, with only the time left and never once it is up, so a fake that ends
+// by itself costs no ps call, and once more as soon as less time is left than ten steps take, so a zombie-only group
+// is found ended before the deadline. A pid the probe or the table finds ended leaves the watch for good: no new
+// process joins a group none of whose processes runs.
+async function settle(watched, limit, { now = () => Math.floor(performance.now()), runs = (pid) => pidRuns(pid) || pidRuns(-pid), table = groupTable, pause = delay } = {}) {
+  const end = now() + limit;
+  let left = watched;
+  let late = false;
+  for (let step = 1; ; step += 1) {
+    left = left.filter(runs);
+    const due = step % 10 === 0 || (!late && (late = end - now() < 10 * STEP));
+    if (left.length && due && end > now()) left = liveIn(left, table(end - now()));
+    if (!left.length || end <= now()) return left;
+    await pause(Math.min(STEP, end - now()));
+  }
+}
+
+// Kills the groups of `left`, fakes `settle` found still running, within `limit` milliseconds by `now`: the table is
+// read again until it answers or the time is up, and the kill is awaited. Throws, so the fixture's folder is never
+// removed, while a fake or a hook of its group still runs and could write there.
+async function stopGroups(left, isFake, limit, deps = {}) {
+  const { now = () => Math.floor(performance.now()), table = groupTable, pause = delay, kill = (target) => process.kill(target, 'SIGKILL') } = deps;
+  const end = now() + limit;
+  let rows = table(end - now());
+  while (!rows && end > now()) {
+    await pause(Math.min(STEP, end - now()));
+    rows = table(end - now());
+  }
+  for (const target of left.flatMap((pid) => stopTargets(pid, rows, (each) => isFake(each, end - now())))) {
+    try {
+      kill(target);
+    } catch {
+      // Ended since the check.
+    }
+  }
+  const still = await settle(left, end - now(), deps);
+  if (still.length) throw new Error(`The fake codex ${still.join(', ')} or its hooks still run ${limit} ms after the cleanup began to stop them, so the fixture's folder is kept: removing it would race their writes.`);
+}
+
 // A fake `codex` in `bin`. It records its arguments, folder, pid, inherited session and thread ids, and the cache variables it got
 // (project-registries.mjs cacheVars) in `<bin>/codex-call.json`,
 // prints the first event `mode.event` names ('thread', 'other', or 'none'), a to-do list item first when `mode.todo`,
@@ -76,14 +153,21 @@ function codexConfig({ trusted = 'all', off = null, network = true, roots = null
 // milliseconds, its first tool call's event and, when `mode.hook`, runs the agent gate hook as Codex runs it for that
 // call. Then it runs each of `mode.hooks`, { script, input }, as Codex runs a hook in its folder, and records their exit
 // codes in `<bin>/hook-results.json`; then it runs until it is stopped, until `bin` is gone, or ten minutes at most.
-function fakeCodex(t, bin, mode) {
+// With `mode.exitNote`, it writes there as it exits whether `bin` was still there. The fixture's cleanup stops every
+// fake the script started, and waits for each to end, before it removes the fixture's folder (beforeRemoval): it waits
+// `stopWait` milliseconds for a fake to end by itself, then kills it with the hooks it runs.
+function fakeCodex(t, bin, mode, { stopWait = 10_000 } = {}) {
   const record = path.join(bin, 'codex-call.json');
+  const pids = path.join(bin, 'codex-pids');
+  const stop = path.join(bin, 'codex-stop');
   rmSync(record, { force: true });
   writeFileSync(path.join(bin, 'codex-mode.json'), JSON.stringify({ tool: true, slow: 0, ...mode }));
   writeFileSync(path.join(bin, 'codex'), `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
 const mode = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(bin, 'codex-mode.json'))}, 'utf8'));
+if (mode.exitNote) process.on('exit', () => fs.writeFileSync(mode.exitNote, String(fs.existsSync(${JSON.stringify(bin)}))));
 // Polling readers treat existence as readiness. Publish only complete JSON.
 function publish(file, value) {
   const pending = file + '.' + process.pid;
@@ -113,13 +197,35 @@ setTimeout(() => {
   // Only callers requesting extra hooks wait for this file before removing bin.
   if (results.length) publish(${JSON.stringify(path.join(bin, 'hook-results.json'))}, results);
 }, mode.slow);
-// The start runs it detached, so no test's cleanup reaches it by pid: it ends once the fixture's cleanup deletes \`bin\`,
-// and after ten minutes should a killed run leave the folder behind. Before this, every run left its fakes running.
+// The start runs it detached: it ends once the fixture's cleanup asks it to, between two of its own steps, so never in
+// the middle of a hook it runs; once \`bin\` is gone; and after ten minutes should a killed run leave the folder behind.
 setInterval(() => {
-  if (!fs.existsSync(${JSON.stringify(bin)})) process.exit(0);
+  if (!fs.existsSync(${JSON.stringify(bin)}) || fs.existsSync(${JSON.stringify(stop)})) process.exit(0);
 }, 200);
 setTimeout(() => process.exit(0), 600000);
 `, { mode: 0o755 });
+  // A fake still running when the test ends writes under the fixture's folder, as its hook does: the removal then meets
+  // ENOTEMPTY. Asked to end, it is awaited by pid, with the event loop free so this process reaps it.
+  // A start runs the fake detached, so it leads a process group that holds every hook it started: the wait and the kill
+  // cover the group, and a hook blocked past the wait never outlives the fake to write during the removal.
+  beforeRemoval(t, async () => {
+    if (!existsSync(bin)) return;
+    writeFileSync(stop, '');
+    const started = existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').map(pidOf).filter(Boolean) : [];
+    const left = await settle(started, stopWait);
+    if (!left.length) return;
+    // One still running, as when blocked in a slow hook, is the test's own fake: killed with its hooks, it never races
+    // the removal. Its pid is signalled only while the table and its command line show it is still that fake.
+    // The suite's quick scripts (scripts/quick-scripts.mjs) run the fake from its copy in `bin/.run`.
+    const fake = [bin, realpathSync(bin)].flatMap((dir) => [path.join(dir, 'codex'), path.join(dir, '.run', 'codex')]);
+    const isFake = (pid, timeout) => {
+      if (!(timeout > 0)) return false;
+      // process-proof: only the real command line of the pid shows it is still the fake before the cleanup kills it.
+      const ran = spawnSync(psProgram(), ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', maxBuffer: PS_BUFFER, timeout });
+      return ran.status === 0 && fake.some((file) => ran.stdout.includes(file));
+    };
+    await stopGroups(left, isFake, 10_000);
+  });
   const call = () => (existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : null);
   return { call };
 }
@@ -198,6 +304,132 @@ test('the fake codex ends once its fixture folder is gone, so a run leaves none 
   rmSync(bin, { recursive: true, force: true });
   for (let step = 0; step < 200 && !gone(pid); step += 1) pauseSync(25);
   assert.equal(gone(pid), true, 'the fake still runs after its folder was removed');
+});
+
+test('the fixture stops a fake codex still running as its test ends before it removes the folder the fake writes in', async (t) => {
+  // Outside the fixture's folder, so the fake's note outlives the removal.
+  const notes = mkdtempSync(path.join(tmpdir(), 'aidrian-fake-exit-'));
+  t.after(() => rmSync(notes, { recursive: true, force: true }));
+  const note = path.join(notes, 'exit');
+  let pid;
+  await t.test('a test that leaves its fake codex running', (inner) => {
+    // process-proof: only the fixture's own folder and cleanup show that the removal waits for a detached fake to end.
+    const fx = runFixture(inner, { init: false });
+    const fake = fakeCodex(inner, fx.bin, { event: 'none', tool: false, exitNote: note });
+    const fd = openSync(path.join(fx.root, 'fake.log'), 'w');
+    ({ pid } = launchCommand(path.join(fx.bin, 'codex'), [], { cwd: fx.root, env: process.env, fd }));
+    closeSync(fd);
+    for (let step = 0; step < 200 && fake.call()?.pid !== pid; step += 1) pauseSync(25);
+    assert.equal(fake.call()?.pid, pid, 'the fake started');
+  });
+  t.after(() => {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Ended by the fixture's cleanup, as it should.
+    }
+  });
+  for (let step = 0; step < 200 && !existsSync(note); step += 1) pauseSync(25);
+  assert.equal(readFileSync(note, 'utf8'), 'true', 'the fake ended while its folder was still there');
+});
+
+test('the fixture kills a hook its fake codex is blocked in, with the fake, before it removes the folder', async (t) => {
+  // Outside the fixture's folder, so the hook's script and its pid outlive the removal.
+  const notes = mkdtempSync(path.join(tmpdir(), 'aidrian-fake-hook-'));
+  const hookPid = path.join(notes, 'hook-pid');
+  const script = path.join(notes, 'hang.cjs');
+  // The hook publishes its pid whole, written aside and renamed, so the test never reads a half-written one.
+  writeFileSync(script, `const fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(`${hookPid}.part`)}, String(process.pid));\nfs.renameSync(${JSON.stringify(`${hookPid}.part`)}, ${JSON.stringify(hookPid)});\nsetInterval(() => {}, 1000);\n`);
+  let pids = [];
+  t.after(() => {
+    for (const pid of pids.filter(pidOf)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Killed by the fixture's cleanup, as it should be.
+      }
+    }
+    rmSync(notes, { recursive: true, force: true });
+  });
+  await t.test('a test whose fake codex is blocked in a hook as it ends', (inner) => {
+    // process-proof: only a real hook process under a detached fake shows that the cleanup's kill reaches it.
+    const fx = runFixture(inner, { init: false });
+    const fake = fakeCodex(inner, fx.bin, { event: 'thread', hooks: [{ script, input: {} }] }, { stopWait: 0 });
+    const fd = openSync(path.join(fx.root, 'fake.log'), 'w');
+    const { pid } = launchCommand(path.join(fx.bin, 'codex'), [], { cwd: fx.root, env: process.env, fd });
+    closeSync(fd);
+    pids = [pid];
+    for (let step = 0; step < 400 && !existsSync(hookPid); step += 1) pauseSync(25);
+    assert.equal(fake.call()?.pid, pid, 'the fake started');
+    assert.ok(existsSync(hookPid), 'the fake runs its hook');
+    const hook = pidOf(readFileSync(hookPid, 'utf8'));
+    assert.ok(hook, 'the hook published its pid');
+    pids.push(hook);
+    assert.equal(gone(hook), false, 'the hook is blocked');
+  });
+  // A zombie its parent has not reaped yet is gone too: it writes nothing more.
+  assert.equal(gone(pids[1]), true, 'the hook outlived the fixture cleanup that killed its fake');
+});
+
+test('the fixture cleanup signals no pid an empty, half-written, or low pid file names', () => {
+  assert.deepEqual(['', '\n', '0', '1', '-4242', '42x', '4 2'].map(pidOf), [null, null, null, null, null, null, null]);
+  assert.equal(pidOf('4242\n'), 4242);
+  // A table where pid 0 and 1 lead live groups, as this process's own group and init do to kill(0) and kill(-1).
+  const rows = [{ pid: 0, pgid: 0, zombie: false }, { pid: 1, pgid: 1, zombie: false }];
+  for (const pid of [0, 1, Number(''), -1]) assert.deepEqual(stopTargets(pid, rows, () => true), [], String(pid));
+});
+
+test('the fixture cleanup kills a fake and its group only while the pid is still that fake, or its group outlives it', () => {
+  const fake = () => true;
+  const other = () => false;
+  const live = (pid, pgid = pid) => ({ pid, pgid, zombie: false });
+  assert.deepEqual(stopTargets(4242, [live(4242), live(4243, 4242)], fake), [-4242, 4242], 'the fake, blocked in its hook');
+  assert.deepEqual(stopTargets(4242, [live(4242, 7)], fake), [4242], 'a fake in another group is killed alone');
+  assert.deepEqual(stopTargets(4242, [live(4242), live(4243, 4242)], other), [], 'the pid was reused by another process');
+  assert.deepEqual(stopTargets(4242, [{ pid: 4242, pgid: 4242, zombie: true }, live(4243, 4242)], other), [-4242], 'the fake ended and its hook runs on');
+  assert.deepEqual(stopTargets(4242, [{ pid: 4242, pgid: 4242, zombie: true }, { pid: 4243, pgid: 4242, zombie: true }], fake), [], 'only zombies are left');
+  assert.deepEqual(stopTargets(4242, null, fake), [], 'the table cannot be read');
+  assert.deepEqual(liveIn([4242, 5000], [{ pid: 4242, pgid: 4242, zombie: true }, live(5001, 5000)]), [5000], 'a zombie group is gone');
+});
+
+// A clock the cleanup's steps advance: each pause by its length, each table read by `cost`, or the time it was given.
+function testClock(cost) {
+  const clock = { at: 0, reads: [], now: () => clock.at, pause: async (ms) => { clock.at += ms; } };
+  clock.read = (answer) => (timeout) => {
+    clock.reads.push({ at: clock.at, timeout });
+    clock.at += Math.min(cost, timeout);
+    return answer();
+  };
+  return clock;
+}
+
+test('the fixture cleanup reads the process table only within its deadline, and each read gets only the time left', async () => {
+  const clock = testClock(300);
+  const left = await settle([4242, 4243], 1000, { now: clock.now, pause: clock.pause, runs: () => true, table: clock.read(() => null) });
+  assert.deepEqual(left, [4242, 4243], 'an unreadable table leaves every pid running');
+  assert.ok(clock.at <= 1000, `the wait ended at ${clock.at} ms`);
+  assert.ok(clock.reads.length > 0 && clock.reads.every(({ at, timeout }) => at < 1000 && timeout === 1000 - at), JSON.stringify(clock.reads));
+});
+
+test('the fixture cleanup reads the table before its deadline when the kill leaves less than ten steps', async () => {
+  const clock = testClock(10);
+  const left = await settle([4242], 175, { now: clock.now, pause: clock.pause, runs: () => true, table: clock.read(() => [{ pid: 4242, pgid: 4242, zombie: true }]) });
+  assert.deepEqual(left, [], 'a zombie-only group is found ended');
+  assert.deepEqual(clock.reads, [{ at: 0, timeout: 175 }]);
+});
+
+test('the fixture cleanup reads the table again until it answers, kills the fake, and keeps the folder while a writer runs on', async () => {
+  const live = (pid, pgid = pid) => ({ pid, pgid, zombie: false });
+  const clock = testClock(10);
+  let misses = 2;
+  const killed = [];
+  const deps = { now: clock.now, pause: clock.pause, runs: (pid) => !killed.includes(-pid), kill: (target) => killed.push(target), table: clock.read(() => (misses-- > 0 ? null : [live(4242), live(4243, 4242)])) };
+  await stopGroups([4242], (pid, timeout) => timeout > 0, 1000, deps);
+  assert.deepEqual(killed, [-4242, 4242], 'the table was unreadable twice, then the fake and its group were killed');
+  const stuck = testClock(10);
+  const table = stuck.read(() => [live(4242), live(4243, 4242)]);
+  await assert.rejects(stopGroups([4242], () => true, 1000, { now: stuck.now, pause: stuck.pause, runs: () => true, kill: () => {}, table }), /4242 or its hooks still run 1000 ms after.*fixture's folder is kept/u);
+  assert.ok(stuck.at <= 1000, `the cleanup gave up at ${stuck.at} ms`);
 });
 
 test('a start lasts less than a pending mark holds, by 30 seconds at least', () => {
@@ -551,6 +783,19 @@ test('start on Codex refuses a clone whose base tracks opencode.json or .opencod
     assert.equal(result.exitCode, 1, name);
     assert.match([...result.out, ...result.err].join('\n'), new RegExp(`holds ${name.replaceAll('.', '\\.')}, a link, where a host loads its files from any depth.*replace the link with the folder`, 'u'), name);
     assert.equal(fx.fake.call(), null, `${name}: no codex process started`);
+  }
+  // An inherited GIT_LITERAL_PATHSPECS would read the index check's glob magic as name text, and list no link.
+  const fx = codexRun(t, { files: { 'shared/keep.md': 'x\n' }, links: { '.opencode': 'shared' } });
+  const inherited = process.env.GIT_LITERAL_PATHSPECS;
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    const result = fx.cmd(['start', 'launch', 'ENG-1'], { env: { ...fx.env, GIT_LITERAL_PATHSPECS: '1' } });
+    assert.equal(result.exitCode, 1, 'under an inherited GIT_LITERAL_PATHSPECS');
+    assert.match([...result.out, ...result.err].join('\n'), /holds \.opencode, a link, where a host loads its files from any depth/u);
+    assert.equal(fx.fake.call(), null, 'no codex process started under an inherited GIT_LITERAL_PATHSPECS');
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+    else process.env.GIT_LITERAL_PATHSPECS = inherited;
   }
 });
 
@@ -968,9 +1213,11 @@ test('a clone denied the main checkout reads the machine switches and feedback o
       chmodSync(fx.dir, 0o755);
     }
   };
-  // The team allows the waiver on both branches, as the forge would answer.
+  // The team allows the waiver on both branches, as the forge would answer, with the reads branchPolicies keeps: no
+  // pointer file, so the default folder's config.json is the team's.
   const allowed = { github: { unattendedWaiver: { allow: true } }, solo: false };
-  const waiver = (project) => waiverGate({ project, forge: null, repo: 'acme/widgets', host: 'github.com', base: 'main', prefix: '', policies: { main: 'main', policy: allowed, basePolicy: allowed } });
+  const kept = [{ branch: 'main', file: '.aidrian.json', text: null }, { branch: 'main', file: '.aidrian/config.json', text: '{}' }];
+  const waiver = (project) => waiverGate({ project, forge: null, repo: 'acme/widgets', host: 'github.com', base: 'main', prefix: '', policies: { main: 'main', policy: allowed, basePolicy: allowed, texts: kept } });
   const inside = denied(() => projectAt(work));
   assert.equal(inside.localFeedbackAuto, false, 'the session keeps the machine`s opt-out');
   assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals, inside.localFullAutonomy, inside.localHandoffBackground], ['on', 'on', 'on', 'on', 'off']);

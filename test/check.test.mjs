@@ -513,11 +513,19 @@ test('check reports an unreadable project-agent inventory as a warning, and stil
   assert.match(line ?? '', /^warning: OpenCode is set up here, and no agent of this project can be registered for it: \.opencode\/agent: \.opencode is not a regular directory/u);
 });
 
-// Config alone cannot confirm that session guards run. The clause between the shared sentence and the closing advice is
-// what the install itself asks for, read from the plugin entry's options alone (lib/hosts/opencode-setup.mjs
-// sessionGuardsOption), so this pattern matches every state and the assertions below read each state's own clause.
-const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup; until it is on, a call through any of those tools passes unchecked\. Root and child Stop run either way, so the subagent delivery check writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes\. Independent shells, later plugins and setup failures can bypass checks\. Its skills run with a Human attending; a session the handoff's background route starts runs with none, under the same gaps\. [^\n]+\. Work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
+// Config alone cannot confirm that session guards run. The clause after the shared sentence is what the install itself
+// asks for, read from the plugin entry's options alone (lib/hosts/opencode-setup.mjs sessionGuardsOption), the sentence
+// after it names the guards no route runs there, and the ending follows from the clause. The pattern is built from the
+// adapter's own `what`, so it matches every state, and the assertions below read each state's own clause and ending.
+const OPENCODE = HOSTS.find((host) => host.capabilities?.guardRoutes);
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+const OFF_ENDING = 'Work there only in a task worktree, and never merge from it (docs/providers/opencode.md#limits)';
+const GATE_ENDING = 'Work there only in a task worktree, and merge from it only when `aidrian pr auto-merge --check --json` permits that pull request, which it refuses on this host unless a guard of a registered setup judged a call of that session lately (docs/providers/opencode.md#limits)';
+const UNGUARDED = new RegExp(`^warning: OpenCode is set up here, and ${escaped(OPENCODE.capabilities.unguarded.what)}\\. [^\\n]+\\. (?:${escaped(OFF_ENDING)}|${escaped(GATE_ENDING)})$`, 'mu');
 const unguardedCount = (stderr) => stderr.match(new RegExp(UNGUARDED.source, 'gmu'))?.length ?? 0;
+const unguardedLine = (stderr) => stderr.split('\n').find((line) => UNGUARDED.test(line)) ?? '';
+// The scripts the warning names as not running, read back from the line.
+const namedUnrun = (line) => /The guards this copy of the plugin leaves unrouted there[^:]*: ([^.]+(?:\.mjs(?:, [^.]+\.mjs)*))\./u.exec(line)?.[1].split(', ') ?? [];
 
 // The three install states of this host's optional guards, each checked on its own, since one answer for all three is
 // how a reader takes a configured option for a running one (docs/providers/opencode.md#limits). The check reads config
@@ -559,13 +567,179 @@ test('check reports the default install, an opted-in install and a setup that re
   }
   // What each state says of itself, from the entry's `options` alone (lib/hosts/opencode-setup.mjs sessionGuardsOption):
   // the two states a config file can tell apart print different clauses, and neither says a callback is live.
-  assert.match(reported.default, /under the same gaps\. This install asks for none of them\. Work there only/u);
-  assert.match(reported.optedIn, /under the same gaps\. This install asks for them, which no config file can show took effect\. Work there only/u);
+  assert.match(reported.default, /under the same gaps\. This install asks for none of them\. The guards this copy of the plugin leaves unrouted there: /u);
+  assert.match(reported.optedIn, /under the same gaps\. This install asks for them, which no config file can show took effect\. The guards this copy of the plugin leaves unrouted there even once its setup registered: /u);
   assert.notEqual(reported.optedIn, reported.default, 'an opted-in install no longer reports as the default one');
   // State 3 keeps no clause of its own, and this is not a gap left unnoticed: whether a registration took effect is in
   // no config file, so an opt-in whose setup registered nothing reports as the opt-in it is written as. The line above
   // names that path uncovered rather than claiming anything about it, which is what `setup failures` is doing there.
   assert.equal(reported.setupFailed, reported.optedIn, 'a setup that registered nothing reports as the opt-in it is written as');
+  // Each state's ending: the default keeps the one it always had, and the opt-in is told the merge gate decides.
+  assert.ok(unguardedLine(reported.default).endsWith(` ${OFF_ENDING}`), reported.default);
+  assert.ok(unguardedLine(reported.optedIn).endsWith(` ${GATE_ENDING}`), reported.optedIn);
+});
+
+// The guards each install leaves unrun, derived from the route registry the bridge runs by (opencode/routes.mjs) and the
+// blocking scripts of hooks.json, never from a list this file keeps: the warning names exactly those, and no script
+// that runs, the prompt hook and the compaction checklist among them, since they run through stand-ins that never refuse.
+const HOOKS_JSON = JSON.parse(readFileSync(path.join(ROOT, 'plugins/aidrian/hooks/hooks.json'), 'utf8')).hooks;
+const BLOCKING = ['PreToolUse', 'UserPromptSubmit', 'Stop', 'SubagentStop', 'PreCompact'];
+const blockingOf = () => BLOCKING.flatMap((event) => (HOOKS_JSON[event] ?? []).flatMap((group) => group.hooks.map((hook) => ({ event, script: /scripts\/([\w-]+\.mjs)/u.exec(hook.command)[1] }))));
+const unrunBy = (rows) => [...new Set(blockingOf().filter(({ event, script }) => !OPENCODE.capabilities.guardRoutes.standIns.includes(script) &&
+  !rows.some((row) => row.event === event && row.script === script)).map(({ script }) => script))];
+
+test('check names each OpenCode guard that does not run, for the default install and the opt-in warning', async (t) => {
+  const { GUARDS, SESSION_GUARDS } = await import('../plugins/aidrian/opencode/routes.mjs');
+  const dir = exampleRepo(t);
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  mkdirSync(path.join(dir, '.opencode'));
+  const named = {};
+  for (const [state, text] of [['default', INSTALLS.default], ['optedIn', INSTALLS.optedIn]]) {
+    writeFileSync(path.join(dir, '.opencode/opencode.jsonc'), text);
+    const { status, stderr } = await run(['check'], dir);
+    assert.equal(status, 0, stderr);
+    named[state] = namedUnrun(unguardedLine(stderr));
+  }
+  assert.deepEqual(named.default, unrunBy(GUARDS), 'the default install names every blocking script GUARDS leaves unrouted');
+  assert.deepEqual(named.optedIn, unrunBy(SESSION_GUARDS), 'the opt-in names every blocking script SESSION_GUARDS leaves unrouted');
+  // The members the plan names, so a registry that routed nothing at all cannot pass by agreeing with itself.
+  for (const script of ['hook-agent-gates.mjs', 'hook-bash.mjs', 'hook-write.mjs', 'hook-mcp-github.mjs', 'hook-tracker-pre.mjs', 'hook-ask.mjs', 'hook-agent-pre.mjs', 'hook-enter-worktree.mjs']) {
+    assert.ok(named.default.includes(script), `the default install names ${script}`);
+  }
+  assert.deepEqual(named.optedIn.toSorted(), ['hook-agent-pre.mjs', 'hook-enter-worktree.mjs']);
+  // No warning names a script that runs: neither the stand-ins nor a routed guard.
+  for (const [state, scripts] of Object.entries(named)) {
+    for (const script of ['hook-prompt.mjs', 'hook-compact.mjs', 'hook-stop.mjs', 'hook-subagent-stop.mjs']) assert.ok(!scripts.includes(script), `${state} names ${script}, which runs`);
+  }
+  // Each stand-in is a blocking script of hooks.json that no registry row routes, so the list cannot go stale unread.
+  for (const script of OPENCODE.capabilities.guardRoutes.standIns) {
+    assert.ok(blockingOf().some((each) => each.script === script), `${script} is a blocking script of hooks.json`);
+    assert.ok(!SESSION_GUARDS.some((row) => row.script === script), `${script} is routed by no registry row`);
+  }
+});
+
+// The claim derived from the function: a row added to a copy of SESSION_GUARDS changes what the opt-in warning names.
+test('a row added to a copy of SESSION_GUARDS changes the opt-in warning', async () => {
+  const { GUARDS, SESSION_GUARDS } = await import('../plugins/aidrian/opencode/routes.mjs');
+  const { unguardedWarnings } = await import('../plugins/aidrian/lib/tracker-check.mjs');
+  const host = (sessionGuards) => ({ ...OPENCODE, capabilities: { ...OPENCODE.capabilities, setUp: () => true,
+    sessionGuardsOption: () => ({ sessionGuards: 'on', unread: [] }), guardRoutes: { ...OPENCODE.capabilities.guardRoutes, guards: GUARDS, sessionGuards } } });
+  const [before] = unguardedWarnings({ env: {}, hosts: [host(SESSION_GUARDS)], root: '/' });
+  const added = [...SESSION_GUARDS, { event: 'PreToolUse', script: 'hook-agent-pre.mjs', fixture: 'agent-pre' }];
+  const [after] = unguardedWarnings({ env: {}, hosts: [host(added)], root: '/' });
+  assert.notEqual(after, before);
+  assert.deepEqual(namedUnrun(before).toSorted(), ['hook-agent-pre.mjs', 'hook-enter-worktree.mjs']);
+  assert.deepEqual(namedUnrun(after), ['hook-enter-worktree.mjs']);
+});
+
+// The adapter's rows are the bridge's own: the leaf the adapter imports is the one the bridge's registry re-exports.
+test('the OpenCode adapter reads the route rows the bridge runs by', async () => {
+  const routes = await import('../plugins/aidrian/opencode/routes.mjs');
+  assert.equal(OPENCODE.capabilities.guardRoutes.guards, routes.GUARDS);
+  assert.equal(OPENCODE.capabilities.guardRoutes.sessionGuards, routes.SESSION_GUARDS);
+  assert.equal(OPENCODE.capabilities.guardRoutes.standIns, routes.STAND_INS);
+});
+
+// A hooks file the check cannot read is named as the read that failed, never rendered as a list with nothing in it, and
+// the rest of the warning, its clause and its ending, stays as it is.
+test('the OpenCode warning names a hooks file it could not read instead of dropping the guard list', async (t) => {
+  const { unguardedWarnings } = await import('../plugins/aidrian/lib/tracker-check.mjs');
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-check-manifest-')));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const host = { ...OPENCODE, capabilities: { ...OPENCODE.capabilities, setUp: () => true, sessionGuardsOption: () => ({ sessionGuards: 'off', unread: [] }) } };
+  const invalid = path.join(dir, 'hooks.json');
+  writeFileSync(invalid, '{ "hooks": ');
+  // Shapes that parse but that the list would read wrong, each written to its own file: a `hooks` array, a `hooks`
+  // string, a blocking hook with no command, and a blocking command that names no script.
+  const shaped = (name, hooks) => {
+    const file = path.join(dir, `${name}.json`);
+    writeFileSync(file, JSON.stringify({ hooks }));
+    return file;
+  };
+  const handler = (hook, event = 'PreToolUse', group = { matcher: 'Bash' }) => ({ [event]: [{ ...group, hooks: [hook] }] });
+  const real = 'node "$CLAUDE_PLUGIN_ROOT/scripts/hook-bash.mjs"';
+  const command = (text) => handler(text === undefined ? { type: 'command', timeout: 5 } : { type: 'command', command: text, timeout: 5 });
+  const form = (text) => `PreToolUse hook ${JSON.stringify(text)}: the OpenCode bridge runs only node "$CLAUDE_PLUGIN_ROOT/scripts/<name>.mjs", then --flag arguments`;
+  const unknown = (event) => `${JSON.stringify(event)} is no hook event this plugin knows (lib/hook-manifest.mjs HOOK_EVENTS)`;
+  // A key with a newline and a terminal control character in it, which the warning must quote, never print raw.
+  const forged = 'Pre\nToolUse\u001b[31m';
+  const shapes = [
+    [shaped('array', []), '"hooks" must be an object of events'], [shaped('string', 'hooks'), '"hooks" must be an object of events'],
+    [shaped('groups', { PreToolUse: 'hook-bash.mjs' }), 'PreToolUse must be a list of hook groups'],
+    [shaped('no-command', command(undefined)), 'PreToolUse hook undefined: the OpenCode bridge runs only node "$CLAUDE_PLUGIN_ROOT/scripts/<name>.mjs", then --flag arguments'],
+    [shaped('no-script', command('node "$PLUGIN/bin/aidrian" check')), form('node "$PLUGIN/bin/aidrian" check')],
+    // A handler of another type carrying a command, a script path only an argument names, a shell operator after the
+    // command, a misspelled event, and a forged key.
+    [shaped('prompt-type', handler({ type: 'prompt', command: real, timeout: 5 })), `PreToolUse hook ${JSON.stringify(real)}: type must be "command", not "prompt"`],
+    [shaped('echo', command(`echo ${real}`)), form(`echo ${real}`)],
+    [shaped('trailing', command(`${real}; rm -rf /`)), form(`${real}; rm -rf /`)],
+    [shaped('misspelled', handler({ type: 'command', command: real, timeout: 5 }, 'PreTooluse')), unknown('PreTooluse')],
+    [shaped('forged', handler({ type: 'command', command: real, timeout: 5 }, forged)), unknown(forged)],
+    // Declarations the route build refuses though the command is sound: a tool-event group with no matcher, a handler or
+    // group field the bridge cannot honour, an invalid matcher, and a timeout that is no positive number of seconds.
+    [shaped('no-matcher', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', {})),
+      'PreToolUse: a group with no matcher runs on every tool on Claude Code and on none on OpenCode; say "*" to mean every tool'],
+    [shaped('handler-field', handler({ type: 'command', command: real, timeout: 5, async: true })), `PreToolUse hook ${JSON.stringify(real)}: field "async" is one the OpenCode bridge cannot honour`],
+    [shaped('group-field', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', { matcher: 'Bash', if: 'x' })),
+      `PreToolUse group of ${JSON.stringify(real)}: field "if" is one the OpenCode bridge cannot honour`],
+    [shaped('matcher', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', { matcher: 'Edit, Write' })),
+      'PreToolUse: matcher "Edit, Write" holds a comma or whitespace, which a host may read as a list; separate names with "|"'],
+    // A matcher that does not compile, holding ESC and DEL: the engine's own message would repeat both raw.
+    [shaped('uncompilable', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', { matcher: 'Bash(\u001b\u007f' })),
+      'PreToolUse: matcher "Bash(\\u001b\\u007f" is no regular expression this host can compile'],
+    [shaped('timeout', handler({ type: 'command', command: real, timeout: 0 })),
+      `PreToolUse hook ${JSON.stringify(real)}: timeout must be a positive number of seconds, at most 2147483.647`]];
+  const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist'], ...shapes];
+  for (const [manifest, why] of cases) {
+    const [line] = unguardedWarnings({ env: {}, hosts: [host], root: '/', manifest });
+    assert.doesNotMatch(line, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u, 'no raw control character or line break reaches the line');
+    assert.ok(line.includes(` Which guards this copy of the plugin leaves unrouted there is unknown: its hooks file ${manifest} could not be read (${why}).`), line);
+    assert.deepEqual(namedUnrun(line), [], 'no list is named off a file that was not read');
+    assert.ok(line.includes('This install asks for none of them.'), 'the clause stays');
+    assert.ok(line.endsWith(` ${OFF_ENDING}`), 'the ending stays');
+  }
+  // The check reads a manifest exactly when the route build would: each shape is refused by both, for the same reason.
+  const { renderRoutes } = await import('../scripts/build.mjs');
+  for (const [manifest, why] of shapes) {
+    assert.throws(() => renderRoutes(manifest), (error) => error.message.endsWith(`: ${why}`), `the build refuses ${path.basename(manifest)} for the same reason`);
+  }
+  assert.doesNotThrow(() => renderRoutes(shaped('sound', handler({ type: 'command', command: real, timeout: 5 }))), 'a sound manifest builds');
+  const [read] = unguardedWarnings({ env: {}, hosts: [host], root: '/' });
+  assert.doesNotMatch(read, /could not be read/u, 'the copy`s own hooks file is read');
+  assert.ok(namedUnrun(read).length > 0, read);
+});
+
+// Each state's ending, read from the function with the state alone varied: the default install keeps its ending byte
+// for byte, an install that asks for the guards or whose answer could not be read is told the merge gate decides, and a
+// host with no reader, or one whose reader throws, keeps today's warning whole. Every state keeps the worktree half.
+test('the OpenCode warning ends by install state, and the on-state ending names the merge gate', async () => {
+  const { unguardedWarnings } = await import('../plugins/aidrian/lib/tracker-check.mjs');
+  const doc = OPENCODE.capabilities.unguarded.doc;
+  const line = (sessionGuardsOption) => {
+    const capabilities = { ...OPENCODE.capabilities, setUp: () => true, sessionGuardsOption };
+    if (sessionGuardsOption === undefined) delete capabilities.sessionGuardsOption;
+    return unguardedWarnings({ env: {}, hosts: [{ ...OPENCODE, capabilities }], root: '/' })[0];
+  };
+  const today = `OpenCode is set up here, and ${OPENCODE.capabilities.unguarded.what}. Work there only in a task worktree, and never merge from it (${doc})`;
+  const states = {
+    off: line(() => ({ sessionGuards: 'off', unread: [] })),
+    on: line(() => ({ sessionGuards: 'on', unread: [] })),
+    unknown: line(() => ({ sessionGuards: 'unknown', unread: [{ file: '/x/opencode.json', why: 'it is no JSONC document' }] })),
+    none: line(undefined),
+    throws: line(() => { throw new Error('unreadable'); }),
+  };
+  assert.ok(states.off.endsWith(` ${OFF_ENDING}`), states.off);
+  assert.ok(states.on.endsWith(` ${GATE_ENDING}`), states.on);
+  assert.ok(states.unknown.endsWith(` ${GATE_ENDING}`), states.unknown);
+  assert.ok(states.unknown.includes('Its config /x/opencode.json could not be read'), 'the unknown state still names each unread file');
+  assert.ok(states.on.includes('This install asks for them, which no config file can show took effect.'), states.on);
+  assert.equal(states.none, today, 'a host with no reader keeps today`s warning');
+  assert.equal(states.throws, today, 'a host whose reader throws keeps today`s warning');
+  for (const [state, text] of Object.entries(states)) assert.ok(text.includes('Work there only in a task worktree'), state);
+  for (const state of ['on', 'unknown']) {
+    assert.ok(!states[state].includes('never merge from it'), `${state}: no "never merge from it"`);
+    assert.doesNotMatch(states[state], /guards? (?:is|are) (?:active|running|live)|a merge is permitted|permits this merge/u, `${state}: claims no guard runs and no merge is permitted`);
+  }
 });
 
 // The sticky `unknown`: a config file that could not be read could have been the one carrying the entry, so an install

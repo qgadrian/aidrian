@@ -1,0 +1,35 @@
+{
+  "live": true,
+  "script": "hook-ask.mjs",
+  "verdict": "refusal",
+  "provenance": "OpenCode 2.7.0, 2027-01-01, standalone root question with a scripted loopback model. Captured on hook stdin, cwd and session id replaced. Exit 2; the model received the question guard's refusal and OpenCode asked nothing.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": {
+      "version": "2.7.0",
+      "info": {}
+    },
+    "tool_name": "question",
+    "tool_input": {
+      "questions": [
+        {
+          "question": "Should OpenCode keep the probe branch for you?",
+          "header": "Probe branch",
+          "options": [
+            {
+              "label": "Keep",
+              "description": "Leave the branch in place."
+            },
+            {
+              "label": "Delete",
+              "description": "Remove the branch."
+            }
+          ]
+        }
+      ]
+    },
+    "tool_use_id": "call_0",
+    "cwd": "<cwd>",
+    "session_id": "<session>"
+  }
+}

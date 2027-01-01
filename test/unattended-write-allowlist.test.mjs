@@ -559,6 +559,8 @@ test('a session no Human attends marks with aidrian plan only a plan it may writ
     `aidrian plan ${set(own)} --note "$NOTE" --project $P`, `(aidrian plan ${set(own)})`, `"$CLAUDE_PLUGIN_ROOT/bin/aidrian" plan ${set(own)}`, `aidrian plan set '${fx.state}/plans/#459-implementation.md' S1 complete`, `aidrian plan record ${own} --by product-manager --text-file ${path.join(fx.temp, 'note.md')}`, `env -C ${path.dirname(own)} aidrian plan set mine-plan.md --plan complete`,
     'aidrian plan', 'aidrian plan --help', 'aidrian plan --help $X', 'aidrian report', 'aidrian', 'aidrian pr review "$N"', 'aidrian report $FLAGS', 'aidrian lesson list --target "$T"', 'for n in 1 2; do aidrian pr checks "$n"; done',
     `grep -n "aidrian plan set" ${other}`, `echo aidrian plan ${set(other)}`, `git log --grep 'plan set ${other}'`,
+    // `marks` reads alone: no plan write, whichever plan it names.
+    `aidrian plan marks ${other}`, `aidrian plan marks ${other} --project ${fx.dir}`,
     // An ordinary script's arguments are its own, whatever words are among them.
     ...['node', 'nodejs', 'bun'].flatMap((runner) => ['set', 'record'].map((action) => `${runner} ./report.mjs "$LABEL" plan ${action}`)), 'node ./report.mjs "$LABEL" "$X"',
   ]) assert.equal(ask(bash(command)), null, command);

@@ -11,6 +11,7 @@
 // EVENTS selects callbacks. admits selects individual scripts before any callback sees the generated list.
 
 import { canBlock } from '../lib/hook-result.mjs';
+import { GUARDS } from '../lib/hosts/opencode-guard-rows.mjs';
 
 // The OpenCode event, not a hook, that SessionEnd runs on.
 export const DELETED_EVENT = 'session.deleted';
@@ -27,30 +28,9 @@ export const HOOKS = Object.freeze({
   SessionEnd: DELETED_EVENT,
 });
 
-// Each entry needs { event, script, fixture } and the prerequisites in docs/providers/opencode.md#limits.
-// The build checks the fixture pair. Recording evidence alone never turns a guard on.
-//
-// Both rows run on `experimental.idle`, so the two together register one callback and no tool call passes through
-// either: what the option below costs, a refusal of every Code Mode call before any route runs, is a property of
-// `execute.before` and of nothing here. Child idle is the only route that runs `hook-subagent-stop.mjs`, the one caller
-// of `deliverHandoffs` (lib/delivery-check.mjs), so with it opt-in a dispatch's `Handoff file:` existed on this host
-// only where the agent itself wrote it, and a role with no file tool delivered nothing at all. It is in the default
-// registry for that reason, and the five tool rows are not.
-export const GUARDS = Object.freeze([
-  Object.freeze({ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' }),
-  Object.freeze({ event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }),
-]);
-
-// Extra checks on identified session tools. Independent shells and later
-// plugin changes remain outside the bridge, so this grants no merge capability.
-export const SESSION_GUARDS = Object.freeze([
-  ...GUARDS,
-  Object.freeze({ event: 'PreToolUse', script: 'hook-agent-gates.mjs', fixture: 'agent-gates' }),
-  Object.freeze({ event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' }),
-  Object.freeze({ event: 'PreToolUse', script: 'hook-write.mjs', fixture: 'write' }),
-  Object.freeze({ event: 'PreToolUse', script: 'hook-mcp-github.mjs', fixture: 'github', additionalFixtures: Object.freeze(['plugin-github']) }),
-  Object.freeze({ event: 'PreToolUse', script: 'hook-tracker-pre.mjs', fixture: 'tracker' }),
-]);
+// The route rows, GUARDS and SESSION_GUARDS, and the stand-ins, live in lib/hosts/opencode-guard-rows.mjs, a leaf the OpenCode adapter
+// reads too, and are re-exported here unchanged.
+export { GUARDS, SESSION_GUARDS, STAND_INS } from '../lib/hosts/opencode-guard-rows.mjs';
 
 export function eventsFor(guards) {
   return Object.freeze(Object.fromEntries(Object.entries(HOOKS).filter(([event]) =>

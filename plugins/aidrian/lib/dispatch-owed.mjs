@@ -88,13 +88,20 @@ const logging = (config) => Boolean(config?.telemetry?.enabled);
 // ('telemetry', 'not-a-file', 'unparsable', 'threw'), or null for both where there is no log at all, a missing log
 // being no failed read. It is exported so one stop can read the window once and hand it to both readers below: each of
 // them falls on nearly every settled main-session stop, and a second 512 KiB read would buy nothing.
+// A window it read also holds `starts`, the byte offset in the log where each row begins, `at`, the time just before the
+// read opened the log, and `end`, the cursor of the read, `{ file, offset }`: the log file it read, by identity, and the
+// offset where the read stopped, which the merge hand-back watermark is (handBackActions). Like every read here it is of
+// the active log alone and of its last TAIL_BYTES, so a row rotated out, or pushed out of the tail, before a stop read it
+// is never judged, and in a log over TAIL_BYTES a row that begins exactly at the tail's first byte is dropped as if cut
+// (parseWindow).
 export function logWindow(project, config, { tail = TAIL_BYTES } = {}) {
   try {
     if (!logging(config)) return { rows: null, unread: 'telemetry' };
     const window = tailOf(logPath(project, config, () => GIT_READ), tail);
     if (window === null) return { rows: null, unread: null };
-    const rows = parseWindow(window);
-    return rows === null ? { rows: null, unread: 'unparsable' } : { rows, unread: null };
+    const parsed = parseWindow(window);
+    return parsed === null ? { rows: null, unread: 'unparsable' }
+      : { rows: parsed.rows, unread: null, starts: parsed.starts, at: window.at, end: { file: window.file, offset: window.from + window.bytes.length } };
   } catch (error) {
     return { rows: null, unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw' };
   }
@@ -268,6 +275,13 @@ export const draftOpenedRow = ({ ts, session, mainThread, repo, pr }) =>
 export const draftSettledRow = ({ ts, session, mainThread, repo, pr }) =>
   ({ event: 'draft_settled', ts, session_id: session, main_thread: mainThread, repo, pr });
 
+// The row of the merge hand-back check on a host that reads no transcript
+// (docs/dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check): the gate verdicts, filings,
+// pushes and merges one shell call yielded (lib/transcript-actions.mjs shellActions), in the order the transcript fold
+// would give them. It carries no repository, as the transcript path filters gates by none, so writing it asks no git.
+export const callActionsRow = ({ ts, session, mainThread, actions }) =>
+  ({ event: 'call_actions', ts, session_id: session, main_thread: mainThread, actions });
+
 const mainRowOf = (row, event, session) => row?.event === event && row.session_id === session && row.main_thread === true;
 // A printed review of the draft's own repository, as `owner/name`, and pull request.
 const settles = (row, session, repo, pr) => mainRowOf(row, 'draft_settled', session)
@@ -315,10 +329,93 @@ export function draftObligation(project, config, session, { now = Date.now(), ta
   }
 }
 
-// The last `tail` bytes of `file`, as { text, partial }, or null when there is no such file. One open, non-blocking,
-// read as a regular file only on the descriptor the read itself uses (lib/fs.mjs readRegularFile): a named pipe, or any
-// other entry that is no regular file, throws ENOTREG at once rather than making the read wait.
+// The shape of each action a `call_actions` row may hold, as callActions builds it. A route's fields become a command
+// the send-back recommends (stop-handback.mjs routeReason), and anything on the machine can write the log, so each is
+// held to the grammar pr-auto-merge-verdicts.mjs filingRoute gives it, and a path or repository to a string.
+const FILINGS = new Set(['file-residuals', 'file-findings']);
+const OWNER_NAME = /^[\w.-]+\/[\w.-]+$/u;
+const ownerOrNull = (value) => value === null || (typeof value === 'string' && OWNER_NAME.test(value));
+const pullOrNull = (value) => value === null || (Number.isSafeInteger(value) && value > 0);
+const only = (value, keys) => Object.keys(value).every((key) => keys.includes(key));
+const isRoute = (route) => typeof route === 'object' && route !== null && only(route, ['kind', 'security', 'repo', 'named', 'head'])
+  && FILINGS.has(route.kind) && typeof route.security === 'boolean' && ownerOrNull(route.repo) && ownerOrNull(route.named)
+  && (route.head === null || (typeof route.head === 'string' && /^[0-9a-f]{40}$/u.test(route.head)));
+const ACTION_SHAPES = {
+  gate: (action) => only(action, ['kind', 'pr', 'path', 'plain', 'route']) && Number.isSafeInteger(action.pr) && action.pr > 0
+    && (action.path === null || typeof action.path === 'string') && (action.plain === undefined || action.plain === true)
+    && (action.route === undefined || isRoute(action.route)),
+  // A filing's `repo` is absent where its `--repo` could not be read, which the transcript fold holds as undefined.
+  filing: (action) => only(action, ['kind', 'filing', 'pr', 'security', 'repo']) && FILINGS.has(action.filing)
+    && pullOrNull(action.pr) && typeof action.security === 'boolean' && (action.repo === undefined || ownerOrNull(action.repo)),
+  push: (action) => only(action, ['kind']),
+  merge: (action) => only(action, ['kind', 'pr']) && pullOrNull(action.pr),
+};
+const isAction = (action) => typeof action === 'object' && action !== null && !Array.isArray(action)
+  && Object.hasOwn(ACTION_SHAPES, action.kind) && ACTION_SHAPES[action.kind](action);
+
+// The merge hand-back actions of `session`'s main thread that no settled stop has judged yet, as `{ actions, unread }`,
+// for a host that reads no transcript (scripts/hook-stop.mjs handBackStep): the `actions` of each `call_actions` row of
+// the window in log order, of the session's main thread, fresh (OWED_WINDOW_MS), past `after`, the cursor the
+// session's last judging stop wrote (lib/continuation.mjs handBackAfter), and whose every action has its shape. A row
+// with one malformed action is dropped whole. Every failed read gives no actions, and `unread` names it.
+// `cursor` is what a judging stop writes as the watermark: the window's `end`, the log file it read and the byte offset
+// where that read stopped, or `after` when no window was read. A row is past the cursor when it begins at or after that
+// offset of that same file, so the cursor follows the order rows were appended in and never their stamps: a writer
+// stamps a row before it appends it (scripts/hook-bash-post.mjs), so a row appended after the stop's read can hold a time
+// before, or equal to, a row the read held, and is judged at the next stop all the same, while it is still in the active
+// log and in its last TAIL_BYTES, past its first row when the read starts after byte zero, and above the cursor of a log
+// truncated in place that regrew past it before this read: a row no stop read before the log rotated is in the rotated part,
+// and one pushed out of the tail is past the read, and neither is ever judged. A cursor of another file, the log having rotated or been
+// replaced since, holds nothing of this log, so every row of the window is past it. A cursor past the end of this read,
+// in the same file, is taken as a later stop's of the same session when `written`, the time its note was written, is
+// at or after `at`, the time this read began, which a stop's clock taken late can also meet: this read judges nothing and keeps it, so an overlapping older stop does not move the
+// watermark back when the newer one is written before it reads the note (the stop's own write can still overwrite one
+// written after that read: scripts/hook-stop.mjs handBackStep). Both are this read's own, never the file as it is now,
+// so a rotation after both reads, or a truncated file that grew back after this short read, decides nothing and stays a
+// reset, while one that grew back to the cursor's offset before this read ends past it and is read as untouched; a rotation or truncation between
+// the two reads can still let this stop overwrite a newer watermark. A cursor past this read's end
+// written before the read began, or of no known time, is a file truncated since: every row of the window is past it.
+// SHORTCUT: a file is told by its device, inode and birth time; a file that reuses the inode of the
+// one the cursor names, on a filesystem that records no birth time, needs the log to rotate twice between two stops.
+export function handBackActions(project, config, session, { now = Date.now(), tail = TAIL_BYTES, window, after = null, written = null } = {}) {
+  try {
+    if (!logging(config)) return { actions: [], unread: 'telemetry', cursor: after };
+    if (typeof session !== 'string' || session === '') return { actions: [], unread: null, cursor: after };
+    const { rows, unread, starts, end, at } = window ?? logWindow(project, config, { tail });
+    if (rows === null) return { actions: [], unread, cursor: after };
+    const same = after !== null && after.file === end.file;
+    // Written after this read began, by a later stop of the session that read further into this same file: this read is
+    // older than the watermark, so it judges nothing and keeps the watermark, rather than reading it as a reset.
+    // Accepted residuals: a newer watermark of another file, rotated or truncated between the two reads, is read as a
+    // reset, and a pre-truncation note whose stop took its clock late, or in this read's millisecond, is read as newer.
+    if (same && after.offset > end.offset && Number.isFinite(written) && Number.isFinite(at) && written >= at) {
+      return { actions: [], unread: null, cursor: after };
+    }
+    // Accepted residual: a log truncated in place that regrew to the watermark's offset before this read reuses it, so
+    // the fresh rows below it are skipped.
+    const from = same && after.offset <= end.offset ? after.offset : 0;
+    const actions = [];
+    rows.forEach((row, at) => {
+      if (starts[at] < from || !mainRowOf(row, 'call_actions', session) || !fresh(Date.parse(row.ts), now, OWED_WINDOW_MS)) return;
+      if (!Array.isArray(row.actions) || row.actions.length === 0 || !row.actions.every(isAction)) return;
+      for (const action of row.actions) actions.push(action);
+    });
+    return { actions, unread: null, cursor: end };
+  } catch (error) {
+    return { actions: [], unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw', cursor: after };
+  }
+}
+
+// The last `tail` bytes of `file`, as { bytes, partial, from, file, at }, or null when there is no such file: `at` is the
+// time just before the read opened the file, and `from` is the
+// offset in the file where `bytes` begin, and `file` the file's identity, its device, inode and birth time, read from
+// the same descriptor as a bigint stat, so a whole 64-bit inode is kept (lib/dispatch-log.mjs partId). One open,
+// non-blocking, read as a regular file only on the descriptor the read itself uses (lib/fs.mjs readRegularFile): a
+// named pipe, or any other entry that is no regular file, throws ENOTREG at once rather than making the read wait.
 function tailOf(file, tail) {
+  // Taken before the open, so a note written after this read began holds a time at or after it; a note's time is its stop's
+  // clock, taken after that stop's own read, so a note of an earlier read can hold one too (handBackActions).
+  const at = Date.now();
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
@@ -327,10 +424,11 @@ function tailOf(file, tail) {
     throw error;
   }
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) throw Object.assign(new Error(`${file}: not a regular file`), { code: 'ENOTREG' });
-    const from = stat.size > tail ? stat.size - tail : 0;
-    const length = stat.size - from;
+    const size = Number(stat.size);
+    const from = size > tail ? size - tail : 0;
+    const length = size - from;
     const buffer = Buffer.alloc(length);
     let read = 0;
     while (read < length) {
@@ -338,20 +436,32 @@ function tailOf(file, tail) {
       if (got === 0) break;
       read += got;
     }
-    return { text: buffer.subarray(0, read).toString('utf8'), partial: from > 0 };
+    return { bytes: buffer.subarray(0, read), partial: from > 0, from, file: [stat.dev, stat.ino, stat.birthtimeNs].join(':'), at };
   } finally {
     closeSync(fd);
   }
 }
 
-// The rows of the window, in log order, or null when a line of it does not hold a JSON object: a torn or partly
-// unreadable window proves nothing about what is owed, the direction review/residual-filed.mjs takes for the whole log.
-// A window that starts inside a row drops that first line, and one that holds no whole line at all reads as unparsable.
-function parseWindow({ text, partial }) {
-  const lines = text.split('\n');
-  if (partial) lines.shift();
+// The rows of the window, in log order, as { rows, starts }, where `starts` holds the offset in the log at which each
+// row begins, or null when a line of it does not hold a JSON object: a torn or partly unreadable window proves nothing
+// about what is owed, the direction review/residual-filed.mjs takes for the whole log. A window that starts past the log's
+// first byte drops its first line, even a whole row that begins exactly there, and one that holds no whole line at all reads as unparsable. Lines are cut on the bytes, so an
+// offset counts bytes and never characters.
+function parseWindow({ bytes, partial, from }) {
+  const NEWLINE = 0x0a;
   const rows = [];
-  for (const line of lines) {
+  const starts = [];
+  let next = 0;
+  if (partial) {
+    // Accepted residual: a tail that begins exactly at a row's first byte drops that whole row too.
+    const cut = bytes.indexOf(NEWLINE);
+    next = cut === -1 ? bytes.length : cut + 1;
+  }
+  while (next < bytes.length) {
+    const start = next;
+    const cut = bytes.indexOf(NEWLINE, start);
+    next = cut === -1 ? bytes.length : cut + 1;
+    const line = bytes.toString('utf8', start, cut === -1 ? bytes.length : cut);
     if (line.trim() === '') continue;
     let value;
     try {
@@ -361,8 +471,9 @@ function parseWindow({ text, partial }) {
     }
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
     rows.push(value);
+    starts.push(from + start);
   }
   // A window that holds no whole line at all, because the bound fell inside one long row: no first whole line was
   // found, so the window says nothing about what is owed.
-  return partial && rows.length === 0 ? null : rows;
+  return partial && rows.length === 0 ? null : { rows, starts };
 }

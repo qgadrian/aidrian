@@ -15,13 +15,14 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   in place of the unconditional capability this host cannot declare, which asks for `sessionGuards: true`, a setup that
   registered, and a guard of that setup having judged a call of this session within ten minutes; every other row of the
   gate still decides, and no state but that one lets the row pass ([its limits](providers/opencode.md#limits)).
-  Which of those a session here reaches is this machine's install and not the host: while this repository's own install
-  asks for no session guards, its OpenCode sessions write no receipt at all, their start line forbids every merge, and
-  the merge skills that host receives describe none. An install that asks for the guards, and whose setup registered
-  them, changes two of the three — the start line names the gate as the decider and the two merge skills arrive with
-  their shared steps, while `autopilot` keeps a body that stops at the draft
-  ([configured merge](providers/opencode.md#the-merge-gates-host-row)) — and the gate is then what
-  decides, row by row. No session here turns it on: an entry gains that option only when a person edits it.
+  Which of those a session reaches is the machine's install and not the host. An install that asks for no session
+  guards writes no receipt at all, its start line forbids every merge, and the merge skills that host receives describe
+  none. This repository's own install asks for the guards, and its setup registers them, which changes two of the
+  three — the start line names the gate as the decider and the two merge skills arrive with their shared steps, while
+  `autopilot` keeps a body that stops at the draft
+  ([configured merge](providers/opencode.md#the-merge-gates-host-row)) — and the gate is what decides, row by row.
+  Its OpenCode sessions merged #1478, #1488 and #1490 through `pr-auto-merge` on the gate's exit 0 on 2026-12-31.
+  No session turns the option on or off: an entry gains or loses it only when a person edits it.
   A receipt is evidence of one judged call, never a clearance.
 - A session runs the plugin version installed on its machine, never the branch it edits.
   To see a change to a hook, skill, or agent at work, [try the branch](contributing.md#trying-a-branch).
@@ -103,8 +104,9 @@ How to build, check, and release a change is in [contributing.md](contributing.m
 - On every host, the session that opens a pull request owns it to the end: it runs the review loop and marks it ready as
   [`github.markReady`](config.md#keys) says, whatever opened the draft, `pr-write` or a bare `gh pr create --draft`.
   On Claude Code and Codex it then merges it through `pr-auto-merge` once every review signed off and every check is
-  `SUCCESS`, without asking Adrian; where the gate refuses for the host alone, as in this repository's own OpenCode
-  install, it reports the reviewed head for Adrian to merge.
+  `SUCCESS`, without asking Adrian. On OpenCode it does the same when the gate's host row passes, as with this
+  repository's own install, which asks for session guards; where the gate refuses for the host alone, as in an install
+  that asks for none, it reports the reviewed head for Adrian to merge.
   Where that gate or the [merge guard](hooks.md#merge-guard) refuses, as for a guarded path such as a workflow,
   knowledge, or a guard rule, or a pull request an earlier session in a handoff chain marked ready, the session never
   works around it. A refusal it can clear, such as a timed-out read, a pending check, or open review work, it retries

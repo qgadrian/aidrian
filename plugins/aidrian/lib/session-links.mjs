@@ -1,5 +1,7 @@
 // What `aidrian session snapshot` (lib/session-snapshot.mjs) reads of the sessions a handoff came from, and the tickets
-// (docs/handoff.md#the-snapshot). Display data only: no hook, gate, skill, or agent decides anything from it.
+// (docs/handoff.md#the-snapshot). Display data only: no hook, gate, skill, or agent decides anything from it, but for
+// the warning of `aidrian plan` (lib/session-plan-marks.mjs otherMarks), which uses the lineage only to leave out the
+// marks of the sessions the caller was handed off from, prints none of its values, and refuses nothing.
 //
 // A chain floor names the session that handed off as its `parent` (lib/handoff-markers.mjs noteFrom). `lineage` walks
 // those names back, nearest first; `rowReader` reads the rows of the session's own files, then each ancestor's, each

@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { GUARDS, SESSION_GUARDS, STAND_INS } from './opencode-guard-rows.mjs';
 import { foldPath } from '../fs.mjs';
 import { attachCommand, attachLine, findLine, sessionEnded, startBackground, startFolder, stopBackground, stopLine } from './opencode-background.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
@@ -423,6 +424,10 @@ export default {
     // install asks for and never that a callback is live, which no config file holds; an install whose setup registered
     // nothing is therefore the opt-in it is written as, and `unguarded.what` names that path uncovered.
     sessionGuardsOption,
+    // The bridge's route rows and stand-ins, from the leaf lib/hosts/opencode-guard-rows.mjs that opencode/routes.mjs re-exports:
+    // `aidrian check` names each blocking script of hooks.json that `guards`, or `sessionGuards` where
+    // `sessionGuardsOption` answers 'on', leaves unrouted, and no stand-in (lib/tracker-check.mjs unroutedGuards).
+    guardRoutes: { guards: GUARDS, sessionGuards: SESSION_GUARDS, standIns: STAND_INS },
     // The plugin entries those same config files order after this plugin's, `laterPlugins({ env, root })`
     // (opencode-setup.mjs): one of them loads after this plugin, where a call's `tool` and `input` are both still
     // mutable once the guards have answered, which is the path `unguarded.what` names as `later plugins`.
@@ -430,7 +435,7 @@ export default {
     // reading configuration alone, says nothing of whether one of them ran or changed a call.
     laterPlugins,
     // Setup detection cannot confirm which guards run in a session.
-    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup; until it is on, a call through any of those tools passes unchecked. Root and child Stop run either way, so the subagent delivery check writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes. Independent shells, later plugins and setup failures can bypass checks. Its skills run with a Human attending; a session the handoff\'s background route starts runs with none, under the same gaps', doc: 'docs/providers/opencode.md#limits' },
+    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true turns them on after setup; until it is on, a call through any tool they check passes unchecked. Root and child Stop run either way, so the subagent delivery check writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes. Independent shells, later plugins and setup failures can bypass checks. Its skills run with a Human attending; a session the handoff\'s background route starts runs with none, under the same gaps', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),
     // How a session goes on after its handoff (session.handoff.continue), both over the machine's managed service. The

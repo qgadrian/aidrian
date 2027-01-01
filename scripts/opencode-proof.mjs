@@ -14,7 +14,18 @@ const knowledge = process.argv.includes('--knowledge');
 const startContext = process.argv.includes('--start-context');
 import { mergeGuards } from './opencode-merge-probes.mjs';
 const guards = process.argv.includes('--guards');
-if ([knowledge, startContext, guards].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
+// `--ask` runs the question guard on two `question` calls; with `--capture` it writes them as the `ask` pair. Both are
+// read only when this file is the command that ran: the probes that import it take `--capture` as their own flag.
+const entry = process.argv[1] === fileURLToPath(import.meta.url);
+const ask = entry && process.argv.includes('--ask');
+const capturing = entry && process.argv.includes('--capture');
+if ([knowledge, startContext, guards, ask].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
+if (capturing && !ask) throw new Error('--capture writes the pair of --ask alone');
+import { capturePair } from './opencode-proof-stage.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
+import { helperStep, setupSteps } from './opencode-setup-trace.mjs';
+import { UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
+import { SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const reference = fileURLToPath(new URL('../skills/knowledge/references/code-style.md', bridge));
 const template = fileURLToPath(new URL('../skills/adr-writer/references/template.md', bridge));
@@ -32,6 +43,13 @@ if (guards) {
     ['shell', { command: './gh pr view 7' }], ['shell', { command: 'git switch -c forbidden' }],
     ['shell', { command: 'git branch --show-current' }]);
 }
+// The same question to the Human twice: first saying "you", which the question guard refuses, then naming the Human, as
+// the default names of a project with none of its own call them.
+export const ASK_GUARD = SESSION_GUARDS.find((row) => row.script === 'hook-ask.mjs');
+const question = (whom) => ({ questions: [{ question: `Should OpenCode keep the probe branch for ${whom}?`, header: 'Probe branch',
+  options: [{ label: 'Keep', description: 'Leave the branch in place.' }, { label: 'Delete', description: 'Remove the branch.' }] }] });
+export const ASK_CALLS = Object.freeze([['question', question('you')], ['question', question('the Human')]]);
+if (ask) calls.splice(0, calls.length, ...ASK_CALLS);
 
 export function checkout(dir) {
   const env = probeEnv(dir);
@@ -102,6 +120,7 @@ function configure(dir, port, stop) {
   write('opencode.json', { plugins: [knowledge || startContext ? fileURLToPath(new URL('../', bridge)) : dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
   if (knowledge) return;
+  if (ask) return askBridge(dir);
   if (startContext) {
     mkdirSync(path.join(dir, '.aidrian/knowledge'), { recursive: true });
     mkdirSync(path.join(dir, 'docs'));
@@ -119,10 +138,15 @@ function configure(dir, port, stop) {
   }
   if (stop) {
     mkdirSync(path.join(dir, '.aidrian'));
-    write('.aidrian/config.json', { version: 1, session: stop.session });
+    write('.aidrian/config.json', { version: 1, session: stop.session, ...stop.config });
+    // A stop probe may add fixed files of its own, such as a stub command its scripted model runs.
+    stop.prepare?.(dir);
   }
+  // A stop probe runs the Stop route, and the record-only routes it names in `routes` beside it, each by its script.
   const event = stop ? 'Stop' : 'PreToolUse';
-  const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === event);
+  const extra = stop?.routes ?? [];
+  const routes = json(new URL('routes.generated.json', bridge))
+    .filter((r) => r.event === event || extra.some((each) => each.event === r.event && each.script === r.script));
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
   const seams = stop ? { guards: [stop.guard] } :
@@ -154,6 +178,60 @@ function configure(dir, port, stop) {
       }
     } };
   `);
+}
+
+// The `--ask` bridge: the generated question route under the registry's own `ask` row, with each hook's stdin recorded
+// to `calls`, beside the session start, without which the setup publishes no receipt for its guards (bridge.mjs setup).
+function askBridge(dir) {
+  const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === 'SessionStart' ||
+    (r.event === ASK_GUARD.event && r.script === ASK_GUARD.script));
+  writeFileSync(path.join(dir, 'routes.json'), JSON.stringify(routes));
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'proof', type: 'module', exports: { '.': './server.mjs' } }));
+  writeFileSync(path.join(dir, 'server.mjs'), `
+    import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
+    import { spawn } from 'node:child_process';
+    import { appendFileSync } from 'node:fs';
+    function record(...args) {
+      const child = spawn(...args);
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = (data, ...rest) => {
+        appendFileSync(${JSON.stringify(path.join(dir, 'calls'))}, data + '\\n');
+        return end(data, ...rest);
+      };
+      return child;
+    }
+    export default { id: 'proof', setup: (ctx) => setup(ctx, { spawn: record, guards: ${JSON.stringify([ASK_GUARD])},
+      routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
+  `);
+}
+
+// The `--ask` run: the setup, the refusal and the control of the question guard, the model reading the guard's words for
+// the refused call and the bridge's for the control OpenCode cancelled, and each hook stdin the two calls as sent.
+// Answers that pair with the folder and session id replaced, as the fixtures hold it.
+export function verifyAsk(trace, sent, observations, dir) {
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
+    // context, prompt, compaction, execute.before and execute.after, then the start, the prompt helper, the two calls.
+    ...setupSteps(5, 'registered'), ['run', 'hook-session-start.mjs', 0], helperStep,
+    ['run', ASK_GUARD.script, 2], ['refuse', undefined, 'hook'], ['run', ASK_GUARD.script, 0],
+  ], 'expected the question guard registered, one refusal and one control');
+  assert.equal(observations.length, 1);
+  const [refused, unanswered] = observations[0];
+  assert.match(JSON.parse(refused).error?.message ?? '', /^Blocked: the question says "you"\./u);
+  assert.equal(JSON.parse(unanswered).error?.message, UNANSWERED_QUESTION, 'the control reached OpenCode, which asked nobody');
+  assert.equal(sent.shift()?.hook_event_name, 'SessionStart');
+  const helper = sent.shift();
+  assert.equal(sent.length, ASK_CALLS.length);
+  const session = sent[0].session_id;
+  assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
+  const version = proofVersion(sent[0].opencode?.version);
+  // The prompt helper's payload: the root session and its mark, with no event name and no reply, since none came first.
+  assert.deepEqual(helper, { cwd: dir, session_id: session, opencode: { version } }, 'the prompt helper ran for the root session');
+  return ASK_CALLS.map(([tool, input], i) => {
+    const { cwd, session_id: id, ...payload } = sent[i];
+    assert.ok(cwd === dir && id === session);
+    assert.deepEqual(payload, { hook_event_name: 'PreToolUse', opencode: { version, info: {} }, tool_name: tool, tool_input: input, tool_use_id: `call_${i}` });
+    return { ...payload, cwd: '<cwd>', session_id: '<session>' };
+  });
 }
 
 // OpenCode walks to the filesystem root even with a fresh HOME. Require a private or system-owned
@@ -189,7 +267,7 @@ export async function run(stop) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const root = mkdtempSync(path.join(base, 'aidrian-proof-'));
-  const dir = guards ? path.join(root, 'checkout') : root;
+  const dir = guards || ask ? path.join(root, 'checkout') : root;
   const observations = [];
   const server = createServer(async (req, res) => {
     try {
@@ -204,7 +282,7 @@ export async function run(stop) {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    if (guards) mkdirSync(dir);
+    if (guards || ask) mkdirSync(dir);
     configure(dir, server.address().port, stop);
     const env = probeEnv(dir);
     if (startContext) Object.assign(env, {
@@ -212,7 +290,7 @@ export async function run(stop) {
       HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost',
     });
     if (stop) console.log(execFileSync('opencode', ['--version'], { cwd: dir, env, timeout: 5000, encoding: 'utf8' }).trim());
-    if (guards) checkout(dir);
+    if (guards || ask) checkout(dir);
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
@@ -245,6 +323,18 @@ export async function run(stop) {
       assert.match(observations[0][8], /# Reread the brief/u);
       assert.match(observations[0][9], /# session-continue/u);
       console.log('OpenCode advertised and loaded six skills and read four references.');
+      return;
+    }
+    if (ask) {
+      const pair = verifyAsk(lines('trace'), lines('calls'), observations, dir);
+      if (capturing) {
+        const outcomes = { refusal: 'Exit 2; the model received the question guard\'s refusal and OpenCode asked nothing.',
+          control: 'Exit 0; OpenCode cancelled the question, as a run nobody attends does, and the model read the bridge\'s unanswered-question text.' };
+        capturePair(ASK_GUARD.fixture, ASK_GUARD.script, pair, (verdict, pre) =>
+          `OpenCode ${pre.opencode.version}, ${new Date().toISOString().slice(0, 10)}, standalone root question with a scripted ` +
+          `loopback model. Captured on hook stdin, cwd and session id replaced. ${outcomes[verdict]}`);
+      }
+      console.log('OpenCode question refusal and control verified.');
       return;
     }
     const trace = lines('trace');

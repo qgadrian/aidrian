@@ -895,6 +895,9 @@ follows the team's [`solo`](#solo):
 ```
 
 The team value is read from GitHub, never from the working copy, so a pull request cannot turn it on.
+A pointer file `.aidrian.json` on either branch that does not parse, holds a key other than `dir`, names no usable
+folder, or names one with no `config.json` keeps the waiver off, and the refusal names that branch: the waiver never
+falls back to the default folder's config, so a stale `allow` or `solo` there turns nothing on.
 The machine switch reads off when git tracks the local file or the file has any error, even with `enabled: true`,
 read from a task worktree too: there the main checkout's file gets every check, whatever the worktree's own copy holds.
 A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
@@ -1070,7 +1073,14 @@ changes a policy file, which [auto-merge](#auto-merge) never lets through by its
 [ceiling key](#ceiling-keys), so even under `includePolicyFiles` the Human merges it. With no pull request, as for the background
 route, GitHub is read at the repository the `origin` remote names, so a subagent and an unattended session may not
 change a remote or the local file ([agent gates](hooks.md#agent-gates)). Origin is read from the repository's own git
-config alone, and must name one URL. A read that fails turns nothing on.
+config alone, and must name one URL. A read that fails turns nothing on, and so does a pointer file `.aidrian.json` on
+either branch that does not parse, holds a key other than `dir`, names no usable folder, or names one with no
+`config.json`: `solo` never falls back to the default folder's config.
+The review step's own read of the base commit this checkout fetched refuses a pointer that does not parse, holds a key
+other than `dir`, names no usable folder, or names one whose `config.json` in that commit is missing or no regular file,
+so a machine's explicit `"unattendedSignoff": "on"` weighs no ruling under one, and a stale default folder left beside it
+authorizes nothing.
+A base with neither the pointer nor a config is the pull request that adopts aidrian, and keeps the default folder.
 A local `off`, or a local file that git tracks or that has an error, always wins.
 
 `solo` makes the default branch's content the switch: whoever can push to it turns the four switches on for every
@@ -2309,9 +2319,9 @@ A team sets its names in `config.json`, and one developer in the git-ignored `.a
 { "names": { "human": "the product owner", "ai": "the agent" } }
 ```
 
-A question dialog often shows without the reply around it, so a hook blocks an `AskUserQuestion` call whose question or
-options say "I", "me", "my", "you", or "your", or a form of them such as "I'm" or "yourself",
-outside backticks and quotes, and the agent asks again with the names (Claude Code).
+A question dialog often shows without the reply around it, so a hook blocks an `AskUserQuestion` call whose text, option previews aside,
+says "I", "me", "my", "you", or "your", or a form of them such as "I'm" or "yourself",
+outside backticks and quotes, and the agent asks again with the names (Claude Code, and OpenCode's `question` tool when its opt-in session guards are on).
 
 A chat reply is read before any check could run, so it is not blocked. When the main session's last reply said one of
 those words outside code, quotes, and quoted lines (`> …`), the next turn starts with one line that names

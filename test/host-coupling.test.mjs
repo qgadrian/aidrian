@@ -37,6 +37,7 @@ const ALLOWED = {
   'lib/attribution.mjs|host tool': { count: 1, why: 'Not a tool: the commit trailer named Agent.' },
   'lib/config-guard.mjs|host tool': { count: 2, why: `${VOCABULARY} A Bash call's targets.` },
   'lib/decisions-cli.mjs|host tool': { count: 2, why: `${VOCABULARY} A command asks the main-checkout rule about a file by building a standard Edit call.` },
+  'lib/hook-manifest.mjs|host variable': { count: 2, why: 'The one hooks.json command form, HOOK_COMMAND, and the refusal that names it, as text: the build and aidrian check match commands against it, and nothing reads the variable from an environment.' },
   'lib/names.mjs|transcript mark': { count: 1, why: 'The names reminder reads Claude Code transcripts only, a Codex rollout never matches, and it skips a subagent`s entries by that mark.' },
   'lib/quorum.mjs|host name': { count: 3, why: 'The quorum provider and action named codex: a second-opinion command the plugin runs, whichever host is running.' },
   'lib/review/quota.mjs|host name': { count: 1, why: 'It words a message about the reviewer that ran out of quota, a review bot or the Codex command, whichever host runs.' },

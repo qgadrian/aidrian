@@ -10,7 +10,8 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, checkout, stream } from './opencode-proof.mjs';
-import { setupSteps } from './opencode-setup-trace.mjs';
+import { capturePair } from './opencode-proof-stage.mjs';
+import { helperStep, setupSteps } from './opencode-setup-trace.mjs';
 
 import { proofVersion } from './opencode-proof-version.mjs';
 
@@ -146,6 +147,8 @@ export function verifyCombined(trace, observations, received) {
   // The session guards route the blocking tool hook, so this setup published what its own guards are read against.
   assert.deepEqual(steps.splice(0, 2), setupSteps(6, 'registered'));
   assert.deepEqual(steps.shift(), ['run', 'hook-session-start.mjs', 0]);
+  // The prompt runs the advisory prompt helper once the start has run.
+  assert.deepEqual(steps.shift(), helperStep);
   for (const { name } of calls) {
     const merge = name === 'merge_pull_request';
     // The three before-call hooks finish in any order, within one call.
@@ -202,16 +205,11 @@ export function verifyChild(events, trace, sent, observations, received, shell, 
 }
 
 function capture(namespace, pair) {
-  const outcomes = ['Exit 2; the model received the pending review refusal and the recorder saw no merge.',
-    'Exit 0; the local recorder received the comment and the model saw its result.'];
-  for (const [i, verdict] of ['refusal', 'control'].entries()) {
-    const pre = pair[i];
-    const provenance = `OpenCode ${pre.opencode.version}, ${new Date().toISOString().slice(0, 10)}, standalone root session ` +
-      `with a scripted loopback model and direct local stdio MCP. Captured on hook stdin, cwd and session id replaced. ${outcomes[i]}`;
-    const name = `${namespace.replace('_', '-')}-${verdict}.json`;
-    const file = new URL(`../test/fixtures/hosts/opencode/${name}`, import.meta.url);
-    writeFileSync(file, JSON.stringify({ live: true, script, verdict, provenance, pre }, null, 2) + '\n');
-  }
+  const outcomes = { refusal: 'Exit 2; the model received the pending review refusal and the recorder saw no merge.',
+    control: 'Exit 0; the local recorder received the comment and the model saw its result.' };
+  capturePair(namespace.replace('_', '-'), script, pair, (verdict, pre) =>
+    `OpenCode ${pre.opencode.version}, ${new Date().toISOString().slice(0, 10)}, standalone root session ` +
+    `with a scripted loopback model and direct local stdio MCP. Captured on hook stdin, cwd and session id replaced. ${outcomes[verdict]}`);
 }
 
 async function run() {

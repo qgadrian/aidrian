@@ -11,44 +11,13 @@
 import { machineSwitch } from './config-local.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { knownPrefix } from './git.mjs';
-import { branchPolicies, soloOn } from './pr-auto-merge.mjs';
-import { strictConfigPathIn, trailPaths } from './project.mjs';
+import { branchPolicies, pointerProblem, soloOn } from './pr-auto-merge.mjs';
 import { localRefSolo, originOf } from './solo.mjs';
-
-// The pointer file's name at the top of the project (project.mjs names the project folder).
-const POINTER = trailPaths('').pointer;
 
 // The branches whose config does not commit `autonomy.full.allow` true, the default branch first, each once: empty when
 // both allow it. `policies` is branchPolicies' answer, and `base` the pull request's base, or its default branch.
 export const refusingAutonomy = ({ main, policy, basePolicy }, base) =>
   [...new Set([[main, policy], [base, basePolicy]].filter(([, config]) => config?.autonomy?.full?.allow !== true).map(([name]) => name))];
-
-// Why the team's config on the default branch or on `base`, as branchPolicies read it into `policies`, may not be the one
-// the project names, or null. branchPolicies locates config.json by configPathIn, which falls back to the default folder
-// when a branch's pointer file does not parse or names no usable folder, so a stale config there could
-// read as the team's. This opt-in replays each branch's kept reads (`policies.texts`) through strictConfigPathIn: such a
-// pointer, or one that names a folder with no config.json, is a problem, and so is a branch whose reads were not kept.
-// It reads nothing from the forge, so a caller's reads serve it as they are.
-export function pointerProblem({ main, texts }, base = main) {
-  if (!Array.isArray(texts)) return 'the reads of the team\'s config were not kept';
-  for (const branch of new Set([main, base])) {
-    const read = texts.filter((each) => each?.branch === branch);
-    // branchConfig reads the pointer file first.
-    const pointer = read[0]?.file;
-    if (typeof pointer !== 'string' || !pointer.endsWith(POINTER)) return `the reads of ${branch} were not kept`;
-    const prefix = pointer.slice(0, -POINTER.length);
-    try {
-      strictConfigPathIn((name) => {
-        const hit = read.find((each) => each.file === `${prefix}${name}`);
-        if (!hit) throw new Error(`${prefix}${name} was not read`);
-        return hit.text;
-      });
-    } catch (error) {
-      return `${String(error?.message ?? error).split('\n')[0]}, on ${branch}`;
-    }
-  }
-  return null;
-}
 
 // Whether full autonomy is on for `project`: { on, reason, why }. `reason` names the side that keeps it off: "local",
 // this machine's switch, read first, so a machine that turned it off reads nothing from the forge; "team", a branch

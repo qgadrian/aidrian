@@ -1669,7 +1669,7 @@ OpenCode-only days in one project left 320 dispatches and no `stop` row at all, 
 its review inline, where it existed in one place and the dispatcher copied it out by hand.
 Neither reason above reaches that route: both of the default registry's blocking routes run on `experimental.idle`, one
 callback that no tool call passes through, so Code Mode costs nothing for them (`GUARDS` in
-`plugins/aidrian/opencode/routes.mjs`). It is in the default registry for that reason, and the five tool routes below
+`plugins/aidrian/opencode/routes.mjs`). It is in the default registry for that reason, and the six tool routes below
 are not. An install that opted in is no different here: the option adds no child-Stop route, so the handoff a brief
 named is filled from the agent's final report there too, on the same vouch and under the same path rules.
 
@@ -1684,8 +1684,8 @@ Keep the existing package reference if it differs. Only the boolean `true` enabl
 }
 ```
 
-This adds agent, Bash, file, direct GitHub and tracker checks to `execute.before`, and nothing else: child reports are
-checked at idle either way, and so is the handoff delivery below. It refuses unknown
+This adds agent, Bash, file, direct GitHub, tracker and question checks to `execute.before`, and nothing else: child
+reports are checked at idle either way, and so is the handoff delivery below. It refuses unknown
 tools and session moves. The outer Code Mode `execute` wrapper runs, and each tool call its program makes is checked
 as a direct call is, so a guard's refusal of one reaches the program as a thrown error. What a program does without a
 tool call, such as `fetch()`, reaches no hook, and while OpenCode's `codemode_agents` or `full_codemode` flag is on
@@ -2716,17 +2716,19 @@ temporary home. The loopback model and its connections close even on failure.
   that the `bin/` folder it put on the `PATH` is still on disk, and while it is not, the bridge's
   [notices](#session-hooks-and-what-reaches-the-model) carry one more, which says only what that check shows: the
   folder is gone, so this session's own `aidrian` command is unavailable and a bare `aidrian` may run another copy,
-  and the way back below. It offers the vendored copy below on the condition that session guards are off or their
-  scripts are still there. The notice goes once the folder is back at that path.
+  and the way back below. It offers the vendored copy below on the condition that session guards are off, their
+  blocking route (`execute.before`) never registered, or their scripts are still there.
+  The notice goes once the folder is back at that path.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
   install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With
-  [session guards](#optional-session-guards) on, not even that runs from a guarded tool: the guard scripts were in the
-  same folder, and a blocking route refuses a call whose script is missing (the `run` row under
+  [session guards](#optional-session-guards) on and a blocking route that registered, not even that runs from a guarded
+  tool where the guard scripts went with the folder: that route refuses a call whose script is missing (the `run` row under
   [Troubleshooting](#troubleshooting)), so such a session runs no command at all **while those scripts are missing**:
   the files back at that path are enough, and nothing has to be loaded again for the next call to reach the guard.
-  This repository's own install asks for no session guards. The command is also all that such a copy brings back: the
-  bridge still names the evicted scripts, so this session's own hooks go on reporting `missing` — no ledger row, no
+  This repository's own install asks for session guards, so its sessions are among those whenever that registration
+  succeeded; a route that never registered refuses nothing. The command is also all that such a copy brings back: where
+  the scripts went with the folder, the bridge still names them, so this session's own hooks go on reporting `missing` — no ledger row, no
   root Stop check — and a command that answers is no evidence that the session's records or checks recovered, which its
   report has to say. A session with no vendored checkout reports that it cannot run the plugin's commands, and reports
   whatever needed one as unverified, rather than working around them.
@@ -2846,8 +2848,10 @@ events that `plugins/aidrian/lib/hook-result.mjs` says cannot block (`canBlock`,
 `SessionStart` and `SubagentStart`, whose lines reach the model on `context`, `PostToolUse` on `execute.after`, and
 `SessionEnd` on OpenCode's `session.deleted` event, which is no hook: the bridge reads it from the event stream
 ([Session end](#session-end)).
-`UserPromptSubmit` and `PreCompact` remain disabled. `GUARDS` contains only `hook-stop.mjs`.
-`SESSION_GUARDS` adds five `PreToolUse` scripts and `SubagentStop` for [optional session guards](#optional-session-guards).
+`UserPromptSubmit` and `PreCompact` remain disabled. `GUARDS` holds `Stop` (`hook-stop.mjs`) and `SubagentStop`
+(`hook-subagent-stop.mjs`), both on `experimental.idle`. `SESSION_GUARDS` adds six `PreToolUse` scripts for
+[optional session guards](#optional-session-guards): the agent gate, the Bash, file, direct GitHub and tracker guards,
+and the question guard, `hook-ask.mjs`.
 Each entry requires the exact event, script and fixture name. The bridge filters
 the generated list by event and script before it registers callbacks, so a second guard sharing the same callback
 stays out. Both build and build check validate the pair of live fixtures. When one script has multiple matchers,
@@ -2927,7 +2931,7 @@ routes answered, and a call can match several: where one of them refused it in w
 reads, and the startup refusal stands in only where nothing else refused.
 
 `SubagentStop` is in the default registry beside root Stop: the two share this callback, so routing both registers one
-and refuses no tool call, and `sessionGuards: true` adds the five `execute.before` routes and nothing here.
+and refuses no tool call, and `sessionGuards: true` adds the six `execute.before` routes and nothing here.
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections
 separate for each child. Relative claims use the child's own folder. Both folders must exist.
 A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
@@ -3190,7 +3194,7 @@ send-back names each brief by child and file ([the dispatch record](../hooks.md#
 boundary reaches the Stop hook, so the hook still cannot tell a first idle from one after a resume; it does not need
 to, since the record names what was issued whether or not the parent compacted.
 
-`node scripts/opencode-brief-retirement-proof.mjs` ran that whole path live on OpenCode 2.6.7, with the plugin
+`node scripts/opencode-brief-retirement-proof.mjs` ran that whole path live on OpenCode 2.6.7 and 2.7.0, with the plugin
 installed from a snapshot of the committed tree into a disposable home and a loopback provider for every call. One root
 dispatched `aidrian-architect` with one handoff file, replaced that brief by resuming the same child with a second
 file, ran `pr-review-loop` and a real `aidrian pr review 7` against a fake forge, and went idle. The Stop hook blocked
@@ -3203,10 +3207,11 @@ launch record fails that run with the replacement brief missing from the send-ba
 The same run answered a question the shared layer could not: OpenCode delivers a dispatched child's result as a
 `synthetic` message, and the bridge's own send-back is synthetic too. The review step is read from the root's latest
 turn, and a turn read as beginning at a `user` message alone left every root that dispatched a child and then ran the
-review loop in the turn its children's results woke with no readable turn at all, so no `review_evidence`, so no
+review loop in the turn a child's result woke with no readable turn at all, so no `review_evidence`, so no
 send-back, so the dispatch record never reached the one session it exists for. The probe records each root idle as the
-route sees it and holds both facts: the children's results are synthetic messages inside that turn, and the review step
-is still read from it. A `user` message between the steps is the Human's own and ends the turn as before.
+route sees it and holds both facts: the child's results are synthetic messages after the Human's prompt, and the latest
+of them opens the turn the review step is still read from. A `user` message between the steps is the Human's own and
+ends the turn as before.
 
 `node scripts/opencode-resume-correlation-proof.mjs` checked two `general` children of one
 parent on OpenCode 2.6.6. After separate launches the parent resumed amber and blue in one
@@ -3422,7 +3427,10 @@ A route marked `no call matches` is registered on tool names the leaf never retu
 A row marked `opt-in` registers its callback only in an install whose plugin entry carries the
 [extra checks](#optional-session-guards); in every other install the call reaches the tool with no script of this
 plugin's in between, and a child's idle runs none of its own.
-Native equivalent is `—` where the script's own route runs in every install, so nothing stands in for it, `none` where
+A row marked `yes, as the advisory prompt helper` runs its script's body in every install through the bridge's `prompt`
+callback and `names-reminder.mjs`, which can add lines to the prompt and never refuse it.
+Native equivalent is `—` where the script's own route runs in every install, or its body does through that helper, so
+nothing stands in for it, `none` where
 the host has nothing that covers the same ground, and otherwise the host behaviour that does. Where it is `none` and
 the script never runs, the last column names the input OpenCode does not supply, not a verdict.
 
@@ -3430,20 +3438,20 @@ the script never runs, the last column names the input OpenCode does not supply,
 | --- | --- | --- | --- | --- | --- |
 | `hook-bash-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.4 (root check records and delegated runs) | Pull request ledger and worktree links verified by fixtures only. |
 | `hook-session-start.mjs` | `SessionStart` on `context`, `SubagentStart` on `context` | yes | — | live on OpenCode 2.6.4 (root session, project names) | |
-| `hook-prompt.mjs` | `UserPromptSubmit` on `prompt` | no | native prompt context | - | Native prompt context delivers the shared names reminder on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
+| `hook-prompt.mjs` | `UserPromptSubmit` on `prompt` | yes, as the advisory prompt helper | — | live on OpenCode 2.6.6 (the names reminder); the background-handoff line in the test bridge | none — it never refuses, and a prompt is never blocked here; the names reminder and the background-handoff line both reach the next prompt. |
 | `hook-agent-gates.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
-| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Missing input: a call the leaf names `EnterWorktree`. OpenCode moves a session into a registered worktree, with `opencode_session_move` ([coordinated sessions](#coordinated-sessions-and-personal-settings)); the leaf maps that name to no standard one, so the call selects no route and never reaches this rule's subagent and `path` checks. Where the blocking route runs the bridge refuses every session move as `move`, which is this plugin's own refusal and no host behaviour. |
+| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Not routed: no guard row names it, and none would run it. Missing input: a call the leaf names `EnterWorktree`. OpenCode moves a session into a registered worktree, with `opencode_session_move` ([coordinated sessions](#coordinated-sessions-and-personal-settings)); the leaf maps that name to no standard one, so the call selects no route and never reaches this rule's subagent and `path` checks. Where the blocking route runs the bridge refuses every session move as `move`, which is this plugin's own refusal and no host behaviour. |
 | `hook-bash.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
 | `hook-write.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
 | `hook-mcp-github.mjs` | `PreToolUse` on `execute.before` (2 matchers) | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
 | `hook-tracker-pre.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
-| `hook-ask.mjs` | `PreToolUse` on `execute.before` | no | none | - | Missing evidence: a refusal and a control for the host's `question` tool, the pair `bash-refusal.json` and `bash-control.json` give for the shell, so the guard registry admits this script on no install. |
-| `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook |
+| `hook-ask.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 | Routed by the `ask` row of `SESSION_GUARDS`. `node scripts/opencode-proof.mjs --ask` verified a `question` call that says "you" refused, and the same question naming the Human let through, which OpenCode then cancelled, as a run nobody attends does, and the bridge reported as [unanswered](#unattended-questions). The rule also refuses any question that names this pull request, PR or branch, or the same one, while one of its option labels recommends yes, as "Yes (Recommended)" does, whatever the question asks, a scope reduction included (`ask-scope`); a bridge case covers that refusal, and no live run has exercised it. The host's question input has the fields the rule reads under the same names, so the adapter maps the tool's name alone. |
+| `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Not routed: no guard row admits it, because exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook. |
 | `hook-markdown-wrap.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
 | `hook-agent-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
 | `hook-plan-exit.mjs` | `PostToolUse` on `execute.after`, no call matches | no | none | - | Missing input: a call the leaf names `ExitPlanMode`. OpenCode has Plan as a primary agent beside Build, but a session leaves it by switching agents, `session.switchAgent`, which is no tool call and carries an agent id alone, so no call carries an approved plan to record. |
 | `hook-tracker-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
-| `hook-compact.mjs` | `PreCompact` on `compaction` | no | native summary context | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
+| `hook-compact.mjs` | `PreCompact` on `compaction` | no | the bridge adds the shared checklist (`lib/summary-context.mjs` summaryContext) to every compaction request ([the compaction callback](#the-compaction-callback) says when that callback registers) | - | none — it never refuses, and a compaction is never blocked here. |
 | `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | yes | — | live on OpenCode 2.6.6 (checks), 2.7.0 (delivery) | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. `node scripts/opencode-child-delivery-proof.mjs` verified [the delivery write](#the-delivery-write-at-a-childs-idle). It shares root Stop's callback, so routing it refuses no tool call and adds no registration ([the `setup` trace](#hooks)). |
 | `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.6.7 | `node scripts/opencode-root-delete-proof.mjs` archived a completed root, then deleted it. The archive ran no hook and kept its issue reads, and the session read back with `time.archived`; the delete removed those reads alone, and a second root's records stayed byte-for-byte identical. A root deleted under a live child published its own `session.deleted` before the child's, and left neither the child nor a listing of one. |
@@ -3562,6 +3570,10 @@ and file effects on OpenCode 2.6.4. The installed write guard requires `sessionG
 
 When a project requests commit or pull request attribution, the session start supplies the configured format.
 Each model request supplies its own provider and model IDs, so switching models updates the guidance.
+Each request also supplies the host version from the plugin context's `app.version` whenever the shared attribution
+check accepts it, the check the start text and the commit guard judge it by (`lib/attribution-value.mjs`); otherwise it
+says `CURRENT_VERSION is unavailable`. It does so whenever the session text holds any `CURRENT_` placeholder, so a
+project text asking for the host version gets it even when the configured trailers omit `version`.
 This is guidance only. The Bash guard requires `sessionGuards`.
 
 The [live Bash probe](#live-bash-probe) checks OpenCode 2.6.4's `app.version` and the `providerID` and `id`
@@ -3659,9 +3671,9 @@ text must reach it, so no text waits for a later request or lands in another ses
 
 | Text | OpenCode hook | Where it goes | Why that hook |
 | --- | --- | --- | --- |
-| The start lines, and the bridge's notices | `context` and `compaction` (session hooks) | A system part after OpenCode's own, marked `metadata.aidrian` | `context` is the one hook that changes the `system` of each model step; the compaction request has its own hook, and the same part there keeps the prefix it shares with the session's requests |
+| The start lines, and the bridge's notices | `context` and `compaction` (session hooks) | A system part after OpenCode's own, marked `metadata.aidrian` | `context` is the one hook that changes the `system` of each model step; the compaction request has its own hook, and the same part there keeps the prefix it shares with the session's requests. Each hook carries the lines the start supplied to its own requests only: ordinary requests when `context` registered, compaction requests when `compaction` registered |
 | The prompt hook's lines | `prompt` | Its own file part of the prompt, plain text inline, named `aidrian` and described `aidrian hook context`, after the Human's files; the Human's text part stays as it was | The prompt is the one mutable input of that moment, and the lines may quote a reply the model wrote, which never goes into `system` |
-| The compaction checklist | `compaction` | A system part of the compaction request, after the start lines | The compaction request is built after its hook runs, and its summary prompt is added after, so the hook's `system` is where the summary's instructions can go |
+| The compaction checklist | `compaction` | A system part of the compaction request, after the start lines: the static checklist, or a routed `PreCompact`'s text, which may be none. A refused `compaction` hook, or the notice-only callback of a setup that never tries the checklist callback ([when](#the-compaction-callback)), delivers none | The compaction request is built after its hook runs, and its summary prompt is added after, so the hook's `system` is where the summary's instructions can go |
 
 Only plugin text goes into `system`: the start lines, the bridge's notices, and the compaction checklist. The start
 lines are the plugin's own sentences, filled with counts, the indexed docs' paths, `config.json` values, folders, and
@@ -3675,25 +3687,40 @@ loaded at or before it changes, so a start may run again after either. It runs, 
 awaited callback, `context`, `compaction`, `prompt`, a tool hook, or the idle hook, that names a session of that root
 with no start yet, before that callback's routes; OpenCode's `session.created` event starts nothing. A child session's
 first callback runs its root's start first, then its own `--subagent` run. The lines a start gives, the context of its
-answer, are kept for that session, a root's or a child's, and every model step and compaction request of it carries
-them; a child's requests carry its own lines, as a subagent gets only its own on Claude Code. A start that fails is
+answer, are kept for that session, a root's or a child's, and every model step of it carries them when `context`
+registered, and every compaction request when `compaction` registered; a child's requests carry its own lines,
+as a subagent gets only its own on Claude Code. A start that fails is
 traced and kept as no lines, so it never runs again, as a failed `SessionStart` is not repeated on Claude Code. A
 session read that fails is no run, traced as a `skip` with `read`, and neither is a folder that is not on disk, with
 `cwd`: the next callback asks again, and a child's start waits for its root's. A start script gets the `PATH` a shell
 gets, the plugin's `bin/` first on the service's, so its lines name commands as a shell there finds them; a session
 with a `PATH` of its own in OpenCode is not read. No script runs on a request of a session that started. A session's
-`session.deleted` event drops its kept lines. The bridge registers `context` and `compaction` when it has something
-for them: a `session.deleted` subscription (including for start or Stop alone), a `PreCompact` route
-(compaction only), or a notice, such as the one that says no Node was found. One notice is read on each request rather
-than at setup: the installed copy's `bin/` folder gone from disk ([Running aidrian](#running-aidrian)).
+`session.deleted` event drops its kept lines. The bridge tries to register `context` and `compaction`, which OpenCode
+can refuse, when it has something for them: with Node present, an eligible start route, or an eligible `PreCompact`
+route for compaction only ([the compaction callback](#the-compaction-callback)); a `session.deleted` subscription
+the bridge has started, even one still pending (including for start or Stop alone); or a notice, such as the one that
+says no Node was found.
+One notice is read on each request rather than at setup: the installed copy's `bin/` folder gone from disk ([Running aidrian](#running-aidrian)).
 Callbacks registered solely for notices read no session, whether the failure occurs during setup or later.
 A routed `PreCompact` still supplies its checklist.
 The native checklist is static text that needs no folder and no session read, so the `compaction` callback registered
 for it adds it whatever the start did: a session whose read failed or whose folder is gone, and a child with no
 `--subagent` start of its own, carries the checklist without the start lines, as `hook-compact.mjs` prints it for an
 input it cannot even parse. A routed `PreCompact` owns that decision instead, including one to supply no text.
-A setup with no Node registers the notice-only callback for `compaction` instead, as above, which carries the notices
-and no checklist.
+
+<a id="the-compaction-callback"></a>**The compaction callback.** The bridge picks it once, at setup, from the eligible
+routes.
+An eligible route is a well-formed entry of the route list, one the bridge can spawn as written, whose event the active
+event map keeps; a route of an event that can block also needs a guard row that admits its event and script.
+Its script need not be on disk.
+A malformed entry is dropped before any of this, a route list that cannot be read has no routes, and the default map
+leaves out `PreCompact`, which can block and has no guard row.
+With Node present and an eligible start or `PreCompact` route, the bridge tries to register the checklist callback.
+Otherwise, when there is a notice or the bridge has started a `session.deleted` subscription, even one still pending,
+it tries to register the notice-only callback, with the notices and no checklist; otherwise it tries neither.
+Each request it serves carries whatever notices the bridge holds by then.
+OpenCode can refuse the hook the bridge tries: a refused one registers no callback, is traced as `unregistered`, and the
+bridge tries no other in its place.
 
 Every hook that is no tool hook, the start, stop, compaction, and prompt hooks, runs with the root session's own folder,
 from its session read, as its folder and its payload's `cwd`, and a child's `--subagent` start with the child's own. A
@@ -3815,11 +3842,11 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
 | `handoff_request` | `hook-subagent-stop.mjs`, through `reportRequest` and `deliveryRequest` (`lib/brief-markers.mjs`), which stand in for the brief a host with a transcript keeps | At a child idle, the `Handoff file:` markers the bridge parsed out of the prompt of the dispatch that launched that child, with `started_at`, the child session's `time.created`, supplied only while every identity field of the kept brief still matches the session read (`opencode/briefs.mjs` `briefFor`). The prompt itself never travels, and a later resume replaces neither the markers nor the time. `settled: true` is added when the idle snapshot's last assistant message carries `finish: "stop"` with no `error` and no `retry` (`opencode/call.mjs` `settledTurn`), which is the host's vouch that authorizes the delivery write and nothing else; with no `settled` the request is checked for reporting alone ([the delivery check](../hooks.md#delivery-check)) |
 | `stop_hook_active` | `hook-stop.mjs`, `hook-subagent-stop.mjs` | The bridge's own state for each session: false on a turn's first idle, true on the idle after a send-back the session admitted ([Hooks](#hooks)). With no value, neither hook sends a stop back |
-| `last_assistant_message` | `hook-prompt.mjs` (names), `hook-stop.mjs` (the announce, merge hand-back, and hand-back checks), `hook-subagent-stop.mjs` (the delivery check and the final report) | At idle, the last assistant text from `session.context`. At a root prompt, only a final `stop` reply followed by at most idle events, up to 32,768 UTF-16 code units. A failed or timed-out read supplies nothing. |
+| `last_assistant_message` | `hook-prompt.mjs` (names), `hook-stop.mjs` (the announce, merge hand-back, and hand-back checks), `hook-subagent-stop.mjs` (the delivery check and the final report) | At idle, the last assistant text from `session.context`. At a root prompt, only a final `stop` reply followed by at most idle events, up to 32,768 UTF-16 code units. A failed or timed-out read supplies nothing. At a root prompt the advisory prompt helper runs either way, with the field left out when nothing was supplied, so the names reminder is skipped and the handoff lines still come. |
 | `review_evidence` | `hook-stop.mjs` ([review-loop check](../hooks.md#review-loop-check), `reviewLoopOwed`) | At root idle with `stop_hook_active: false`, busy or not, the bridge takes only `kind` (`dispatch` or `running`), `pr` (pull request number) and `head` (commit SHA) from a qualifying review result in the current `session.context` snapshot. Once the review-loop check's own send-back has told the session, the bridge omits this field on later idles for the same session and user message ID. It is the send-back that commits that answer, not the supply: another Stop check may win the idle, and nothing here re-derives the step from the turn, so a stop sent back by the announce check leaves the step owed and a later idle of the same turn is supplied the same field again. That carrying is this bridge still reading the step from its own snapshot, and no promise that anything names the obligation later: a step only the payload holds returns while this host still supplies it, and no longer. That answer lives in the bridge's own process, and the hook's [continuation object](../hooks.md#the-continuation-object) backs it, not replaces it: the record in the project's continuation store outlives the bridge, so a restarted bridge that supplies the same evidence again adds no second send-back. Both hold, and the record is written only by the send-back that names the obligation. |
 | `dispatch_evidence` | `hook-stop.mjs` ([the dispatch record](../hooks.md#the-dispatch-record), `reviewLoopOwed`) | At root idle with `stop_hook_active: false`, busy or not, the dispatches the bridge saw that root make, oldest first, each as `child`, the child session, and `marker`, the absolute `Handoff file:` path the bridge parsed out of the prompt the dispatcher wrote. A call that resumes a child counts, because replacing a brief means resuming the child that already has one: the root's newest brief is a dispatch of that child beside the one it superseded, while the files the child may write stay the ones its original launch named, which no resume replaces. The prompt itself never travels. The bridge keeps the eight latest a root, deduplicated at each dispatch's last mention, cleared whole at 256 roots and at that root's deletion, and keeps them whether or not `sessionGuards` is on. It supplies every one it holds on every settled root idle, and removes none at an idle, because a root may dispatch twice before one idle and the later brief does not retire the earlier one's work: the record in the project's continuation store, which outlives the bridge, is what keeps the session from hearing the same brief twice. |
 | `background_tasks` | `hook-stop.mjs` (the merge hand-back check; the announce and review-loop checks do not read it, because a busy idle is the turn each of them exists for), `hook-subagent-stop.mjs` (the running-children check) | The idle hook's `background`, which the bridge sends as it came, as `opencode.background`, which the adapter maps. Its entries name a `kind` and no standard `id`, `type`, or `status`: a `shell` entry's id is its `shellID`, a `subagent` entry's its `childSessionID`, a `codemode` entry's its `jobID`, and an `image` or `video` entry has none. The stop checks count only an entry with a string `id`, so the mapping gives an entry of the idle session's own the id its kind names, and a descendant's entry none |
-| `prompt` | `hook-prompt.mjs`, for its handoff lines alone | None reaches it: the bridge's `prompt` callback runs the names reminder alone. The two handoff lines it would carry need neither here: OpenCode lists no clear route to cancel, and a session that handed off to [the background route](#the-background-route) is not told at its next prompt which session took the work |
+| `prompt` | `hook-prompt.mjs`, for its handoff lines alone | None reaches it: on every root prompt, the bridge's `prompt` callback runs the script's body through the advisory prompt helper, `names-reminder.mjs`, whose payload has no `prompt` field. Neither handoff line needs it here: OpenCode lists no clear route to cancel, and the line that tells a session that handed off to [the background route](#the-background-route) which session took the work reads only the session's id |
 | `source` | `hook-session-start.mjs`, for a clear alone | None: OpenCode's `session.created` event names no source such as a clear, and the value is read only on a host with the clear route |
 | `reason` | `hook-session-end.mjs`, for a clear and for the session row | None: the `session.deleted` event gives no reason, so no clear is seen there; with no `transcript_path` either, the hook writes no session row |
 | `custom_instructions` | `hook-compact.mjs` | None: the compaction hook takes no instructions of the Human's, and the hook prints its checklist when the field is missing |
@@ -3917,7 +3944,7 @@ attempted, so nothing registered after it can change what it says.
 
 | `step` | When | `status` |
 | --- | --- | --- |
-| `setup` | Once, when OpenCode loads the plugin | Successful callback registrations excluding `create.before`. Default: 5 (`execute.after`, `experimental.idle`, `context`, `prompt` and `compaction`). Session guards: 6 (adds `execute.before`; both stop routes share idle). No Node or unreadable route list: 2 (`context` and `compaction` for notices). |
+| `setup` | Once, when OpenCode loads the plugin | Successful callback registrations excluding `create.before`. Default: 5 (`execute.after`, `experimental.idle`, `context`, `prompt` and `compaction`). Session guards: 6 (adds `execute.before`; both stop routes share idle). No Node or unreadable route list: 2 when OpenCode takes both notice-only hooks, `context` and `compaction` ([the compaction callback](#the-compaction-callback)), one fewer for each it refuses. |
 | `receipt` | Once per setup, so that its absence never has to be interpreted | `registered`, this setup published the identifier a [guard receipt](../hooks.md#the-guard-receipt) is read against; `unregistered`, it published nothing; or `shell`, it registered the blocking tool hook but not `create.before`, so no shell of the session carries the identifier and no reader there can read a receipt as its own. The status reports those two registrations and no others, so no other refusal changes it. `test/guard-receipt-bridge.test.mjs` holds each state against the setup that produces it |
 | `off` | Once, at setup, when it found no Node | `node` |
 | `unregistered` | Once per setup if the event subscription is missing or fails, including during delivery | `session.deleted`, without event data or error text |
@@ -3954,8 +3981,9 @@ attempted, so nothing registered after it can change what it says.
   that `command -v aidrian` names a folder inside the intended package, and that the check the task needs ran there,
   read by its own result rather than by a `run` line, which also stands for a missing script, a timeout and a failed
   exit and names no session. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian` for the rest
-  of the task, unless session guards are on, where the missing guard scripts refuse the call before it runs; it brings
-  back the command alone, not this session's hooks, so its records and checks stay missing. With no such checkout the
+  of the task, unless session guards are on, their blocking route (`execute.before`) registered, and the guard scripts are
+  gone too, which then refuse the call before it runs. It brings back the command alone: a hook whose script went
+  with the folder stays missing, with its records and checks; with `scripts/` intact the hooks still run. With no such checkout the
   session has no copy of its own to run and says so, and a bare `aidrian` that still answers is another copy on the
   `PATH`, silently, whose version is not known to be the one this session's hooks ran.
 - `plugin list`, `check` or `update` ending in a stack trace that names `Managed service port <port> on 127.0.0.1 is
@@ -3989,8 +4017,12 @@ the Git entry `plugin add` wrote, with `--standalone` on every call but those th
 These rules hold Claude Code and Codex sessions, the hosts whose hooks run the guards. A session no Human attends on
 either is refused a write of OpenCode's host files in the places below, and the OpenCode commands below; a subagent
 and a session the background handoff route started are also refused a start of an OpenCode session. They do not
-cover every place an OpenCode session loads from ([Limits](#limits)). OpenCode itself has no supported
-unattended execution mode in this plugin.
+cover every place an OpenCode session loads from ([Limits](#limits)). OpenCode declares no
+`capabilities.projectStart`, so `aidrian project start` launches no issue session; `aidrian project init` does not
+check it, and an eligible attended session can still leave an active run that someone has to manage or end with
+`aidrian project end`. Its one unattended route is the handoff's [background route](#the-background-route): with both
+of its switches on, it can start a session no person attends when enabled and eligible, over the managed OpenCode
+service and after a passing handoff gate, even with session guards off, the default.
 
 **Host files at a checkout's root.** `.opencode` and `.agents`, folders refused with all they hold, and
 `opencode.json` and `opencode.jsonc`, files, also met through a hard link: `.opencode/plugins/` loads code into the
@@ -4748,7 +4780,7 @@ older release says nothing about the host installed today.
 | `scripts/opencode-assignment-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-brief-compaction-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-locale-owner-proof.mjs` | 2.7.0 | passed |
-| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | failed |
+| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-implementation-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-product-feedback-proof.mjs` | 2.7.0 | passed |
 
@@ -4771,10 +4803,15 @@ node scripts/opencode-implementation-proof.mjs --concurrent
 The row reads `passed` only when both passed on that host, so move it only after running both.
 
 `scripts/opencode-brief-retirement-proof.mjs` is the row that shows what the table is for. Its claim was read on
-OpenCode 2.6.7 and the page recorded that version; on 2.7.0, read 2026-12-30, the run fails at `verifyIdle` with
-`a background task was still listed at the idle the route read`, the root's own `background` holding the completed
-`aidrian-architect` subagent where 2.6.7 left it empty. What the rest of its criterion does on this host is therefore
-unread, and the send-back claims below it stand on the 2.6.7 run alone until someone settles that listing.
+OpenCode 2.6.7, and the page recorded that version. On 2.7.0, read 2026-12-30, the run failed at `verifyIdle` with
+`a background task was still listed at the idle the route read`. A reading of every root idle on 2027-01-01 found the
+cause in the probe, not the host or the bridge. 2.7.0 also idles the root after the launch and after the resume, while
+the `aidrian-architect` child still runs. At those idles only, it lists the child as
+`{ kind, sessionID, childSessionID, agent, description }`, with no status field, and each result lands after its idle.
+The idle the Stop route acts on, after `aidrian pr review 7`, lists nothing, as on 2.6.7. The probe had read the
+first root idle as that one. It now checks that every root idle lists the child exactly while a call of it awaits its
+result, and reads the last idle before the send-back. So a completed child is never listed here, and the adapter's
+`running` for every listed entry stays right. The run passes on 2.7.0.
 
 ## Limits
 
@@ -4790,9 +4827,10 @@ ignores stale or duplicate replies and checks current scope, approvals,
 roles, ownership and live work before continuing under supervision. No acknowledgment, automatic idle
 prompt, extra permission or change to child dispatch follows.
 
-Work only in an attended task worktree. A person reviews and merges the pull request; the one narrow case in which
-`aidrian pr auto-merge` stops refusing here for the host is the [guard receipt](#the-merge-gates-host-row) below, and
-it is evidence of one judged call, not a licence. The [hook table](#hooks)
+Work only in an attended task worktree. On a default install a person reviews and merges the pull request. On an
+install that asks for the session guards, the one narrow case in which `aidrian pr auto-merge` stops refusing here for
+the host is the [guard receipt](#the-merge-gates-host-row) below, and it is evidence of one judged call, not a licence:
+the gate's other rows still decide. The [hook table](#hooks)
 distinguishes installed routes from test routes. Scripted probes verify the calls and results
 named below, not independent model decisions, real tracker updates or publication on GitHub.
 
@@ -4841,8 +4879,8 @@ definition because the source changed, and nothing refuses that write because Op
 no longer be resumed, which is the one thing a refusal would have to read
 ([the operator's side](../project-folder.md#a-projects-own-agents)).
 
-**An unattended question is cancelled, not held.** OpenCode 2.6.7 offers the `question` tool
-whether or not anyone is there to answer. Its unattended runner cancels the form with a message of its own,
+<a id="unattended-questions"></a>**An unattended question is cancelled, not held.** OpenCode 2.6.7 offers the
+`question` tool whether or not anyone is there to answer. Its unattended runner cancels the form with a message of its own,
 verbatim in the 2.6.7 binary:
 
 ```
@@ -4859,9 +4897,13 @@ the Human answers next (`UNANSWERED_QUESTION` in `plugins/aidrian/opencode/outpu
 A hook never breaks a session, so this is a message and never a refusal, and nothing else about the call changes.
 OpenCode reads an error with a string `message` and no `error` of its own as the tool error of that message,
 the shape the cancellation itself has, so the replacement imports none of OpenCode's classes.
-It needs the `execute.after` hook, which the installed routes register. A reworded OpenCode message that no
-longer says `cannot ask the user questions` would leave the original in place, so `test/opencode-bridge.test.mjs`
-pins this version's text. The replacement is unit-tested on the bridge's callback; no live run produced it.
+It needs the `execute.after` hook, which the installed routes register. The bridge matches that message whole
+(`CANCELLED_QUESTION`), never a part of it: a reworded OpenCode message would leave the original in place, so
+`test/opencode-bridge.test.mjs` pins this version's text. `node scripts/opencode-proof.mjs --ask` produced the
+replacement live on OpenCode 2.7.0, on a question that passed the question guard. A question that guard refused never
+ran, so OpenCode cancelled nothing, and its refusal reaches `execute.after` as the call's error. The model reads it as
+the guard wrote it, never these words, whichever rule refused: the scope refusal quotes the question, which may itself
+quote the host's words, and it stays a refusal all the same (`test/opencode-bridge.test.mjs`).
 
 **An answered question carries no answerer.** The `question` tool asks through a session form, and
 [any client with the server's password may reply to it](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)
@@ -5031,11 +5073,13 @@ service and its shell tool run as one uid — it is a discipline boundary, not a
 contained: the receipt has exactly one reader, this row, and no host declares `capabilities.judgeDispatch` beside a
 receipt, since all three stand-in lifts at the round cap route through the judge's host check and declaring both would
 let one forged record recompose every stand-in at once. This repository's own
-[working agreement](../working-agreement.md) tells its sessions not to merge from this host regardless, which is a rule
-and not a capability.
+[working agreement](../working-agreement.md) adds no rule of its own here: its sessions merge from this host through
+`pr-auto-merge` on the gate's exit 0, as on the other hosts. A refusal the session can clear, such as a timed-out read
+or a pending check, it retries or clears; it reports the reviewed head only where the refusal needs Adrian's review,
+such as a guarded path or a settled bot answer.
 
 **Observed once, on a real host.** Before this, every permitting case rested on fixtures, because this repository's own
-install asks for no session guards. One recorded trial on OpenCode 2.6.7 (darwin 25.6.0, plugin 0.179.2, a disposable
+install then asked for no session guards. One recorded trial on OpenCode 2.6.7 (darwin 25.6.0, plugin 0.179.2, a disposable
 home with `env -i`) reached each end of it: with `sessionGuards: true` the bridge traced its setup as registered — not
 seen before — one judged Bash call made the reader answer with the judged call, a plain shell of the same home answered
 with no identifier of its own, a restart with the guards off answered the same way over the very same bytes, and a
@@ -5101,7 +5145,8 @@ as a message with the error `provider.no-route`, and the session went idle with 
 Still unobserved: whether, during a turn, the compaction lands before the turn's last model call or after it, and
 whether a session whose compaction succeeds goes on by itself, since this probe ran no turn and its compaction failed.
 
-**A machine's merge consent is writable from here.** This host merges nothing, but the switch that opts a machine in,
+**A machine's merge consent is writable from here.** A default install, which asks for no session guards, merges
+nothing from this host, and one whose guards registered merges only on the gate's exit 0, but the switch that opts a machine in,
 `github.autoMerge` in `.aidrian.local.json` ([auto-merge](../config.md#auto-merge)), is one file in the checkout, and
 with tool gates off it is a file like any other here. So an OpenCode session can write back a switch someone withdrew,
 and on a machine that also runs Claude Code or Codex those sessions then read it as this machine's consent and merge
@@ -5197,9 +5242,9 @@ private one, so no mark or grant of it reached the machine's own.
   push preflight, the launch claim and the one-start record are what bound a start here, as on Claude Code.
 - A session of the same account can write the machine switch, `.aidrian.local.json`'s `handoff.background`, since no
   guard refuses the edit while the guards are off.
-- Nothing here ends a session from inside it, so the session that handed off stays open, and a later prompt in it is
-  not told which session took the work: the bridge's `prompt` callback runs the names reminder alone, never
-  `hook-prompt.mjs`, whose line says so on Claude Code.
+- Nothing here ends a session from inside it, so the session that handed off stays open. A later prompt in it is
+  told which session took the work, as on Claude Code: the bridge's `prompt` callback runs `hook-prompt.mjs`'s body
+  through the advisory prompt helper on every root prompt, whether or not the turn before it ended in a completed reply.
 - A create that failed after the service made the session leaves it idle and empty, under its title, and
   `stopBackground` interrupts the agent and keeps the session.
 - `aidrian sessions idle` does not list these sessions on this host, since `backgroundSessions` is unsupported here, so
@@ -5280,9 +5325,14 @@ one consistent host version throughout each run.
   meet, such as a PTY probe that needs macOS or `python3 with termios.tcsetwinsize`
   ([what a run did not run](../test-processes.md#what-a-run-did-not-run)). Read a probe's claim from the cases that ran.
 - Tool checks require explicit opt-in. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks in a disposable project.
-  `aidrian check` detects configuration but cannot certify active callbacks. It warns about default coverage
-  and independent shells. Work only in a task worktree and never merge
-  from OpenCode. OpenCode is set up when its global
+  `aidrian check` detects configuration but cannot certify active callbacks. It names each blocking script of
+  its own copy's `hooks.json` that its [route registry](#hooks) leaves unrouted on the install it reads, which OpenCode
+  may run at another revision — `GUARDS` on a default install, `SESSION_GUARDS` where an entry asks for
+  `sessionGuards: true`, never a stand-in — and the paths no install covers: independent shells, later plugins and
+  a setup that registered nothing. On a default install it ends: work there only in a task worktree, and never merge
+  from it. Where the install asks for the guards, or its answer could not be read, it ends that a merge from it waits on
+  `aidrian pr auto-merge --check --json`, which refuses on this host unless a guard of a registered setup judged a call
+  of that session lately. OpenCode is set up when its global
   config, the file `OPENCODE_CONFIG` names, or a config in the project's root or a folder above it names this plugin
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
@@ -5347,7 +5397,12 @@ one consistent host version throughout each run.
   receipt of the approved commit is no receipt for this one. The approval is scripted, as every verdict here is;
   what this shows is that the head an approval names is the only head it counts for.
 - Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
-  `human_merge` line, and tests cover it without a host. Merging stays disabled here either way.
+  `human_merge` line, and tests cover it without a host. A settled bot answer that counts for the current head
+  leaves the merge to a person whatever the host row says (`lib/pr-auto-merge.mjs`): a guard receipt does not clear
+  it, and a session reports that head rather than asking the gate again in the hope it will. The gate names it as
+  the primary refusal, `trust: bot`, only when nothing else refused first; a missing receipt can open the answer with
+  `reason: host` and leave the settled answer among the other refusals listed. A different primary refusal is no
+  evidence that `human_merge` stopped applying.
 - `aidrian pr auto-merge` refuses a detected OpenCode session for its host in every state but one: a guard of the setup
   now running must have judged a call of the session within ten minutes ([the host row](#the-merge-gates-host-row)),
   which needs session guards and a setup that registered. Every other precondition of the gate still decides.
@@ -5434,9 +5489,11 @@ one consistent host version throughout each run.
   Each run writes the observed CLI release and `localprobe/probe` in the `Authored-with:` footer
   and checks the entire returned body against those inputs.
   For attended work, check the target repository and branch first. The real skill can publish a draft
-  and start review. Required product feedback that cannot run leaves the draft open. OpenCode offers both merge
-  skills by explicit ID, under the bounds in [Attended skills](#attended-skills), each as a replaced read-only
-  body with no merge step in it. The Human handles merging after review and checks pass.
+  and start review. Required product feedback that cannot run leaves the draft open. On a default install OpenCode
+  offers both merge skills by explicit ID, under the bounds in [Attended skills](#attended-skills), each as a replaced
+  read-only body with no merge step in it, and a person merges after review and checks pass. An install that asks for
+  session guards, whose setup registered them, delivers both with their shared steps, and the gate decides each merge
+  ([the host row](#the-merge-gates-host-row)).
 - OpenCode offers the shared `pr-screenshot` instructions for attended use unless a definition already exists.
   A real upload through `gh-image` publishes files irreversibly. Before uploading, get explicit confirmation
   of the files, repository, pull request and destination (named body section or new comment).
@@ -5466,11 +5523,19 @@ one consistent host version throughout each run.
   `harness-setup`, `persona-audit-triage`, `skill-writer`, `pr-auto-merge` or `pr-merge-when-green` the same way.
   OpenCode's `autoinvoke: false` omits these skills from initial
   guidance. A model that knows an ID can still load it. Start only on a person's explicit request.
+  On an install whose session guards registered, `pr-auto-merge` and `pr-merge-when-green` are the exception: each
+  arrives as its shared steps under a notice that names the gate (`deliveryFor` in `opencode/install.mjs`), and
+  `pr-auto-merge` keeps its shared automatic invocation, while `pr-merge-when-green` stays manual-only by its own
+  `disable-model-invocation`.
   Keep the original approval steps. Export `aidrian-planning-agent` for planning and
   `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
   Review decisions only in the main session, with a person's answer for each change and
   `aidrian-doc-updater` for revised wording. Child tool guards require session guards.
-  Stop if a required role or private file delivery is unavailable. Merge and unattended runs stay disabled.
+  Stop if a required role or private file delivery is unavailable. On a default install no merge runs; on one whose
+  guards registered, the gate decides each merge. On either, `aidrian project start` launches no issue session, though
+  `aidrian project init` can still leave an active run that someone has to manage or end with `aidrian project end`,
+  while the handoff's [background route](#the-background-route) can start an unattended session when enabled and
+  eligible: both of its switches on, the managed OpenCode service, and a passing handoff gate.
 
 #### Attended skills
 
@@ -5508,6 +5573,8 @@ the shared steps — `plugins/aidrian/opencode/skill-bodies/<id>.md`, registered
 delivered text is the notice and that body, and no command block in it runs a merge, a publication or any other
 consequential command. `test/opencode-merge-bodies.test.mjs` asserts the delivered body, not the installer's input,
 and the [catalog proof](#installed-skill-catalog) observes the same bytes on the real CLI.
+That is the default install's delivery. A setup whose session guards registered receives the shared steps instead,
+under a notice that names the gate (`deliveryFor` in `install.mjs`, driven by `test/configured-merge.test.mjs`).
 
 Each replaced body is a fork, so it can go stale. `bodies` pins the SHA-256 of the shared `SKILL.md` each was
 written against, and the same test fails when the shared steps change, naming the body to re-read and the new
@@ -5956,11 +6023,20 @@ On OpenCode 2.6.7 the skill description run printed
   and implementation remain unverified.
 - For attended coordination, install the required specialists first, including the integrator
   for parallel branches. Re-export the coordinator after updating to pick up the completion
-  and manual merge instructions. Missing required feedback leaves a draft open. The Human merges.
+  and merge instructions. Missing required feedback leaves a draft open. On a default install a person merges; with
+  session guards on and a setup that registered them, the gate decides each merge.
   For `issue-implement`, check tracker access first. The skill can update the issue and publish
   a draft. `plan-implement` uses the same implementation steps without tracker calls.
-  Keep both workflows attended. The startup instructions reserve merges for the Human even
-  when a local skill offers merging. These instructions cannot enforce a direct forge call.
+  Keep both workflows attended. On a default install the startup instructions leave every merge to a person even
+  when a local skill offers merging; with the guards on and a setup that registered them, they name the gate as the
+  decider. Guards asked for whose registration failed select the default wording, since the running setup supplied no
+  identifier (`mergeGuardDelivery` in `lib/guard-receipt.mjs` answers `none`). That answer picks the text; it does not
+  deliver it. The wording reaches ordinary model requests only through the startup `context` hook, so a failure that
+  refused that hook itself leaves the setup unregistered with no startup instructions in them.
+  Compaction requests carry the start lines the session's start supplied when the `compaction` hook, which the bridge
+  registers on its own, registered (`test/opencode-bridge.test.mjs`, the lost `context` hook); with both hooks refused,
+  neither request carries them.
+  These instructions cannot enforce a direct forge call.
 - For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
@@ -6037,7 +6113,11 @@ On OpenCode 2.6.7 the skill description run printed
   It checks the temporary log path, 30-day window, nine repeats in ten synthetic dispatches and zero reviewed pull
   requests from a fake `gh`. The macOS sandbox restricts outbound connections to loopback and local sockets.
   This checks CLI execution and transport. No paid model chooses the skill, judges the findings or captures lessons.
-- A compaction request carries the start lines and the shared checklist as system parts: the
+- A compaction request carries the start lines the session's start supplied and the shared checklist as system parts
+  when the checklist callback registered on `compaction` ([when the bridge tries it](#the-compaction-callback)),
+  whether or not `context` did.
+  A refused checklist callback delivers neither, the notice-only callback of a setup that never tries the checklist
+  callback carries no checklist, and a routed `PreCompact` can supply none. The
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - At idle, `session.context` supplies the last message for announcement, hand-back and delivery
@@ -6050,7 +6130,10 @@ On OpenCode 2.6.7 the skill description run printed
   Successful `knowledge` and `pr-product-feedback` preflight loads preserve the loop but
   cannot start it. Only the step kind (`dispatch` or `running`), pull request number
   and commit cross into the hook for this check.
-  Merge hand-back still requires a turn transcript ([payload fields](#payload-fields)).
+  Merge hand-back reads the `call_actions` row the Bash hook writes for each root shell call, with the call's own exit
+  ([merge hand-back check](../hooks.md#merge-hand-back-no-transcript)): verified live on 2.7.0 with a scripted model, a
+  stub gate's path refusal left out of the report sent back once and its control not
+  (`scripts/opencode-stop-proof.mjs --handback`).
   The draft half reads the `draft_opened` row that the Bash hook writes for a draft `gh pr create`, and a printed review
   result of that pull request closes it ([review-loop check](../hooks.md#review-loop-check)).
   This is verified by fixture through both hooks and has no live reading. Child task ownership and report-only handoff checks have
@@ -6178,7 +6261,7 @@ On OpenCode 2.6.7 the skill description run printed
 - A real Linear connection was read and written through Code Mode on 2.6.7, from a session of an ordinary install
   whose OpenCode config registers this plugin and one MCP server under the registry name `linear`, which
   `servers.any` of the Linear adapter lists. Every call below was made inside `execute`, so each ran wrapped, and
-  each reached the server: this install asks for no session guards, so no blocking hook was registered (that
+  each reached the server: that install asked for no session guards, so no blocking hook was registered (that
   release of the bridge also refused every code-mode call on a blocking route, a refusal since removed). **No tracker rule judged any of these calls**, for two
   independent reasons: that same missing `sessionGuards: true`, and a project that configures no tracker at all.
   Enforcement over a real connection therefore stays unverified, and verifying it needs `sessionGuards: true` in

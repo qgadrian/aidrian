@@ -27,14 +27,15 @@ export function originOf(project) {
 
 // Whether the forge says the default branch and `base` both commit `solo: true`, for `project`. `repo` and `host` name a
 // pull request's repository; without `repo`, origin's, and a null `base` is its default branch. `forge` is the facade,
-// forgeFor's at the project root unless a test passes its own. Any failure is false. It reads no local ref: a caller
-// that has not read one calls soloOf.
+// forgeFor's at the project root unless a test passes its own. Any failure is false, and so is a pointer file on either
+// branch that does not read strictly (pr-auto-merge.mjs soloOn). It reads no local ref: a caller that has not read one
+// calls soloOf.
 export function forgeSolo(project, { forge = null, repo = null, host = null, base = null } = {}) {
   try {
     const where = repo ? { repo, host } : originOf(project);
     const prefix = knownPrefix(project.root);
     if (!where || prefix === null) return false;
-    return soloOn(branchPolicies(forge ?? forgeFor(project.root), { ...where, base }, prefix));
+    return soloOn(branchPolicies(forge ?? forgeFor(project.root), { ...where, base }, prefix), base ?? undefined);
   } catch {
     return false;
   }

@@ -48,7 +48,10 @@
 //   refused a pull request because it changes a path the gate never merges, no merge of it ran after, and no report of
 //   the turn hands it to the Human, rated, for review and merge. The agent is sent back to add the item. It also sends
 //   back, once, a refusal whose `--json` route files what holds the merge, when the turn neither ran it nor pushed. It comes fifth: before the hand-back
-//   check, whose rating it asks for too, so one send-back settles the item. It reads Claude Code transcripts only.
+//   check, whose rating it asks for too, so one send-back settles the item. It folds the turn from a Claude Code
+//   transcript; on a host whose transcript it does not read, it reads the `call_actions` rows the Bash hook wrote for
+//   this session's main thread instead (lib/dispatch-owed.mjs handBackActions), each judged once, by the stop that
+//   checks it, through a watermark note (handBackStep), save where two stops of the session overlap (handBackStep).
 // - The hand-back check (lib/stop-handback.mjs): the last message lists items for the Human, under a label such as
 //   "For Adrian", and an item says nothing of how critical it is. The agent is sent back to try each item, keep only
 //   real blocks, and rate each. It comes sixth: like the announce check, it is about the message the Human reads now.
@@ -101,8 +104,8 @@ import { findProject } from '../lib/project.mjs';
 import { resultHoldReason } from '../lib/project-run-guard.mjs';
 import { recordResumeSample, resumeState, resumeTokens } from '../lib/resume-tokens.mjs';
 import { continuation, foldedReminder, foldedUsage, foldUsage, newUsageFold, sampleReminder, sampleUsage, savedFirst, shownPath, shownStatus, stopMarkerPath } from '../lib/session-length.mjs';
-import { ANNOUNCE_LEAD, announcedWork, QUESTION_TOOL } from '../lib/stop-announce.mjs';
-import { HAND_BACK_LEAD, handBack, INBOX, inboxOwed, MERGE_HAND_BACK_LEAD, mergeHandBack } from '../lib/stop-handback.mjs';
+import { ANNOUNCE_LEAD, announcedWork, backgroundRunning, QUESTION_TOOL } from '../lib/stop-announce.mjs';
+import { HAND_BACK_LEAD, handBack as reportHandBack, INBOX, inboxOwed, MERGE_HAND_BACK_LEAD, mergeHandBack } from '../lib/stop-handback.mjs';
 import { JUDGE_BRIEF_LEAD, judgeBriefDue, judgeBriefOwed } from '../lib/stop-judge-brief.mjs';
 import { REVIEW_LOOP_LEAD, reviewLoopOwed, reviewStepFeedback } from '../lib/stop-review-loop.mjs';
 import { newResumeFold } from '../lib/transcript.mjs';
@@ -157,11 +160,12 @@ async function stopWithTranscript(input, project, config, host, reader) {
     const shared = await sharedReads(project, config, input, host);
     const review = await obligations(project, config, input, host, shared);
     const judge = await judgeOwed(project, config, input, shared);
+    const handBack = await handBackStep(project, config, input, shared);
     const transcript = host.capabilities.transcripts === false ? null : reader;
     const hasReply = typeof review.input.last_assistant_message === 'string' && review.input.last_assistant_message.trim();
     const payload = transcript && !hasReply
       ? { ...review.input, last_assistant_message: transcriptRead(() => lastReplyFile(transcript)) } : review.input;
-    const reason = checkReason(payload, transcript, config, host, review, judge);
+    const reason = checkReason(payload, transcript, config, host, review, judge, handBack);
     if (reason) deny(reason);
   }
   const marker = stopMarkerPath(input.session_id);
@@ -268,8 +272,8 @@ function transcriptRead(read) {
 export const handle = withAttemptWarning('Stop', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
-// What the two log-backed checks share on one stop: the continuation store, the modules that read and write its notes,
-// and one bounded window of the dispatch log's tail. Null where neither check can run, so such a stop imports nothing,
+// What the log-backed checks share on one stop: the continuation store, the modules that read and write its notes,
+// and one bounded window of the dispatch log's tail. Null where no such check can run, so such a stop imports nothing,
 // opens no store, reads no window and makes no git call, exactly as it did before the judge-brief check existed.
 //
 // The order is the whole point of reading them here. `github.judgeBrief` is consulted through judgeBriefDue before any
@@ -277,11 +281,16 @@ if (isMain(import.meta.url)) await runHook(handle);
 // review half keeps its own `github.reviewLoop` gate, which no longer decides whether the judge row is read.
 //
 // Both halves are gated on a settled stop, as the owed read already was: a stop a hook caused reads neither row.
+// The merge hand-back check reads the same window and store on a host whose transcript this hook does not read
+// (handBackStep), by the capability and never by a fold that came back empty, so a Claude Code stop reads no row.
 async function sharedReads(project, config, input, host) {
   const settled = input.stop_hook_active === false;
   const reviewDue = settled && config.github.reviewLoop === 'auto';
   const judgeDue = settled && judgeBriefDue(config, host);
-  if (!reviewDue && !judgeDue) return null;
+  // Accepted residual: a continuation a hook caused can finish unchecked, so its refusal shows only at a later settled
+  // stop of the day's window: a late send-back, or none when no such stop comes.
+  const handBackDue = settled && host.capabilities.transcripts !== true;
+  if (!reviewDue && !judgeDue && !handBackDue) return null;
   const { projectStore } = await import('../lib/handoff-continue.mjs');
   const continuation = await import('../lib/continuation.mjs');
   // Opened on first use alone: projectStore asks git which checkouts the project has, so a stop with nothing supplied
@@ -291,6 +300,7 @@ async function sharedReads(project, config, input, host) {
   return {
     reviewDue,
     judgeDue,
+    handBackDue,
     continuation,
     store: () => (opened ??= projectStore(project, config)),
     // One read of the log's tail a stop, for whichever of the two readers asks first, so adding the second check adds
@@ -476,10 +486,51 @@ async function draftStep(project, config, input, shared) {
   }
 }
 
+// The merge hand-back actions of the session's `call_actions` rows that no settled stop has judged, on a host whose
+// transcript this hook does not read, as `{ actions, retire }`, or null where there are none (lib/dispatch-owed.mjs
+// handBackActions). `retire` writes the cursor of the window the check read, the log file and the byte offset where
+// that read stopped, as the session's watermark (lib/continuation.mjs recordHandBack), so the rows the check judged now
+// are judged no second time, whether the report handed them over or the stop sent them back; the check calls it only
+// once it has judged them. The watermark is where the read stopped, never a time: a writer stamps a row before it
+// appends it, so a row appended after the read, by this stop's clock or by another row's stamp, may hold a time before
+// or equal to one the read held, and any time watermark would skip it for good. The window is read before the store is
+// opened, so a stop with no row pays for no git call. A watermark a later stop of the session wrote past this read's end
+// gives no actions, so this stop writes nothing older (handBackActions), when that watermark is already written as this
+// stop reads the note and names the file this stop read (after a rotation or a truncation between the two reads it can
+// still be overwritten): one written between this stop's read of the note and its write is overwritten, so the rows
+// between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. The read is of
+// the active log alone and of its last 512 KiB, so a row rotated out, or pushed out of that tail, before any stop read it
+// is never judged, and in a log over 512 KiB a row that begins exactly at that tail's first byte is dropped as if cut. `unread` is ignored knowingly, as the owed read's is: the only
+// channel this hook has is the log the read could not read. An unreadable watermark reads as none, which judges the
+// day's rows again, once.
+export async function handBackStep(project, config, input, shared) {
+  if (!shared?.handBackDue) return null;
+  try {
+    const { handBackActions } = await import('../lib/dispatch-owed.mjs');
+    const window = await shared.window();
+    // Taken after the window is read, never before: a row the read held was stamped before it was appended, so before
+    // this, and reads as fresh. A time taken first would call a row appended meanwhile future-dated and drop it, while
+    // the watermark moves past it all the same.
+    const now = Date.now();
+    const read = (after, written = null) => handBackActions(project, config, input.session_id, { now, window, after, written });
+    if (read(null).actions.length === 0) return null;
+    const { handBackNote, recordHandBack } = shared.continuation;
+    // Read against the time of this read of the note, never the window's: a newer stop of the session that wrote its
+    // watermark since is then read as written, not as future-dated and so as none.
+    // Accepted residual: a note written between this clock and the open of the note still reads as future-dated, so the
+    // rows are judged again and that watermark can be overwritten, a repeated send-back.
+    const note = handBackNote(shared.store(), input.session_id, { now: Date.now() });
+    const { actions, cursor } = read(note?.after ?? null, note?.written ?? null);
+    return actions.length ? { actions, retire: () => recordHandBack(shared.store(), input.session_id, cursor, { now }) } : null;
+  } catch {
+    return null;
+  }
+}
+
 // The reason of the first of the five checks that sends this stop back, or null. On a stop a hook caused, a check runs
 // only when sentBack lets it. `transcript` is a captured descriptor reader, or null on a host without a transcript.
 function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [], told: null },
-  judge = { obligation: null, announced: null, told: null }) {
+  judge = { obligation: null, announced: null, told: null }, handBack = null) {
   const { names } = config;
   const { reviewLoop } = config.github;
   const settled = input.stop_hook_active === false;
@@ -517,8 +568,19 @@ function checkReason(input, transcript, config, host, review = { announced: null
     }],
     [JUDGE_BRIEF_LEAD, () => judgeBriefOwed(input, { obligation: judge.obligation, announced: judge.announced,
       told: judge.told, human: names.human })],
-    [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, null, turn(), { human: names.human, unread })],
-    [HAND_BACK_LEAD, () => handBack(input, null, { human: names.human }) ?? (unread() ? inboxOwed(input, null, { human: names.human }) : null)],
+    [MERGE_HAND_BACK_LEAD, () => {
+      // A host with no transcript has no fold, so the `call_actions` rows no stop has judged stand in as the turn's.
+      const actions = turn() ?? handBack?.actions ?? null;
+      const reason = mergeHandBack(input, null, actions, { human: names.human, unread });
+      // Judged once: this stop retires the rows it judged, whatever the check answered. A stop a background task holds
+      // judged none (mergeHandBack waits for its wake), so it leaves them to that wake's stop.
+      // Accepted residual: the whole batch retires. Every missing path refusal goes back in one reason, but a filing
+      // route goes back only with none missing, and only the first, so every other route is dropped unreported, as are
+      // rows a blank final message left unsent.
+      if (handBack && actions === handBack.actions && !backgroundRunning(input)) handBack.retire();
+      return reason;
+    }],
+    [HAND_BACK_LEAD, () => reportHandBack(input, null, { human: names.human }) ?? (unread() ? inboxOwed(input, null, { human: names.human }) : null)],
   ];
   for (const [mark, check] of checks) {
     // The merge hand-back check reads its own send-backs, one per refusal (mergeHandBack), so a refusal after its

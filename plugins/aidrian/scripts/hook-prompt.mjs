@@ -14,9 +14,11 @@ import { namesReminder } from '../lib/names-reminder.mjs';
 import { findProject } from '../lib/project.mjs';
 import { readText } from '../lib/transcript.mjs';
 
-// The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
+// The hook's body, for the payload `input` (lib/hook-io.mjs callHook). scripts/names-reminder.mjs, OpenCode's advisory
+// prompt helper, runs it as it is, without the attempt warning, on every root prompt: there the handoff lines come
+// whatever the turn before ended in, and the names reminder only when a completed reply came with the payload.
 import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
-async function body(input) {
+export async function promptBody(input) {
   if (input.agent_id) return;
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
@@ -30,7 +32,7 @@ async function body(input) {
   if (out.length) print(out.join('\n'));
 }
 
-export const handle = withAttemptWarning('UserPromptSubmit', body);
+export const handle = withAttemptWarning('UserPromptSubmit', promptBody);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The handoff lines, or none. Never throws: a store it cannot read leaves the prompt as it is.

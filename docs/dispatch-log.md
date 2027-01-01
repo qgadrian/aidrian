@@ -280,7 +280,7 @@ join is a hook's silence, not a merge proof, and the floor's proof is untouched.
 conservative direction, and the one residual of this join.
 
 **The read is bounded, and it fails open.** The window is the owed reader's: the last 512 KiB of `dispatch-log.jsonl`,
-never the rotated part, with a partial first line dropped, and the two readers share one read of it a stop rather than
+never the rotated part; a read that starts after the log's first byte drops its first line, even a whole row that begins exactly there, and the two readers share one read of it a stop rather than
 reading it twice. The reader answers no obligation when `telemetry.enabled` is `false`, which also means no closing row
 could have been written; when the log's path is no regular file, so a named pipe there makes no stop wait; when a line
 of the window does not parse, or the window holds no whole line; when the row is older than a day, which is how long
@@ -325,7 +325,7 @@ is the three fields the continuation store validates, with no repository name an
 reaches the model as words.
 
 **The read is bounded.** It falls on nearly every settled main-session stop, so the hook reads the last 512 KiB of
-`dispatch-log.jsonl` alone, never the rotated part, dropping a partial first line. An owed row of the last day, with the
+`dispatch-log.jsonl` alone, never the rotated part; a read that starts after the log's first byte drops its first line, even a whole row that begins exactly there. An owed row of the last day, with the
 rows after it, is far inside that window; one pushed out of it, or into the rotated part at `telemetry.maxMb`, yields no
 obligation, which is a missed reminder and never a false one. The log is opened once, non-blocking, and read only as a
 regular file on that same descriptor, so a named pipe at its path makes no stop wait on it.
@@ -387,6 +387,83 @@ that no draft is owed, and no `draft_settled` row clears it, since none can name
 reader has no numbered draft to name: a numbered draft still owed in the same window is named instead, with no failed
 read. The read fails open in the
 same cases `dispatch_owed`'s does.
+
+### `call_actions`: what a shell call did, for the merge hand-back check
+
+The [PostToolUse hook for Bash](hooks.md#session-ledger) writes this row beside the draft rows, on the same hosts and
+by the same `main_thread` rule. It is what the [merge hand-back check](hooks.md#merge-hand-back-check) reads there in
+place of the transcript fold. It reads each call with `lib/transcript-actions.mjs` `shellActions`, which settles the
+call exactly as the fold settles one (`callActions`), so both paths read the same actions from the same call.
+
+| Row | Fields | Written for |
+| --- | --- | --- |
+| `call_actions` | `ts`, `session_id`, `main_thread`, `actions` | A shell call that yields at least one hand-back action, in the order the fold gives them: `{ kind: "gate", pr, path, plain?, route? }` for each verdict an `aidrian pr auto-merge` of the call printed, `{ kind: "filing", filing, pr, security, repo }` for an `aidrian pr file-residuals` or `file-findings`, `{ kind: "push" }` for a `git push` that updates a remote, and `{ kind: "merge", pr }` for each pull request a `gh pr merge` merged. |
+
+The row names no repository, as the transcript path filters gates by none, so writing it asks git nothing. A call
+that holds several of these, such as `gh pr merge 12 && gh pr merge 13`, writes them all in one row.
+
+**Which exit credits what.** Gate verdicts are what the output printed, whatever the exit. A filing, a push and a
+merge count only when the host reports the call's exit as zero (the adapter's `shellRun` `exitZero`). A filing and a
+push also need a line whose exit shows each command ran and succeeded, as on the transcript path (`callActions`
+requires `settlesEach`): one command, or commands joined by `&&` alone, with no `||`, pipe, substitution or background
+`&`, so `aidrian pr file-residuals 12 --brief || true` credits no filing. A merge is read differently, by the whole
+call's exit alone, so a fallback that succeeds, as in `gh pr merge 12 || echo failed`, credits the failed merge and
+clears its refusal. On OpenCode that is the real exit, so
+a call that exited nonzero, or that OpenCode saw not complete, credits none. Codex reports no exit, so there no filing, push or
+merge is ever credited: a refusal or a route stays open until a later gate answer clears it, and can draw one
+send-back the transcript path would not.
+
+**How the stop reads it.** `lib/dispatch-owed.mjs` `handBackActions` reads it over the same bounded window the other
+readers share, so a stop still reads the log once. It keeps rows of the stopping session's main thread, a day at most,
+past the session's watermark, and drops a row whole when any action has a wrong shape: a route's fields become a
+command the send-back recommends, so each is held to the grammar the gate's reader gives it. The stop hands the actions
+to the check in log order. The settled stop that runs the check then writes where its read of the log stopped as the
+watermark, the log file by its device, inode and birth time and the byte offset the read ended at, in the
+[continuation object](hooks.md#the-continuation-object)'s `handback-<session>.json`, whatever the check answered, so a
+row is judged once whether its report handed the refusal over or the stop sent it back, save where two stops of the
+session overlap, below. A row is past the watermark
+when it begins at or after that offset of that file, so the watermark follows the order rows were appended in, never
+their stamps: the Bash hook stamps a row before it appends it, so a shell call paused in between can append a row
+after the stop read the log with a time before, equal to or after any row that read held, and it is judged at the next
+settled stop all the same, while it is still in `dispatch-log.jsonl` and in the last 512 KiB of it that a stop reads,
+past its first row when the log is over 512 KiB, since a read that starts after the log's first byte drops a row that begins exactly there as if cut, and above the watermark of a log truncated in place that regrew past it before that read:
+the stop reads that tail of the active log alone, so a row no stop read before the log rotated at `telemetry.maxMb` is
+in the rotated part, and one pushed out of the tail is before the read, and neither is ever judged, a missed send-back
+and never a false one. A stop takes the time a row must be fresh by after its read of the log, so a row appended while the
+stop began is not read as future-dated. A watermark of another file, the log having rotated or been replaced since,
+holds nothing of the log read, so every row of the window is past it. A watermark past the end of this stop's read in
+the same file, written at or after the time this stop began its read, is taken as a later stop's of the same session
+whose read went further:
+two stops overlapped, and the older one judges nothing and writes no watermark, so it neither repeats those refusals nor moves the
+watermark back. That catches the older stop only when the newer watermark is already written when it reads the note: a
+newer stop that writes its watermark between the older one's read of the note and its write is overwritten, so the rows
+between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. The stop
+reads the note against a time taken just before that read, so a watermark written after the stop's own clock is read as
+written, not as future-dated and so none, save one written in that instant; and it judges the watermark against the file
+and the time of its own read of the log, never the file now at the log's path, so a rotation after both reads undoes
+nothing, while a rotation or truncation between the two reads can still let the older stop overwrite the newer
+watermark. A watermark past the end of this
+read that was written before the read began, or whose time is unknown, is a file truncated since, even one that grows back
+past the offset after that short read: it is a reset, and every row of the window is past it. One that regrew to or past the offset before
+the read ends past it, so the read takes it as the same file's watermark, and the fresh rows below it are skipped, a missed send-back. A note's time is its stop's clock after
+that stop's read, so a pre-truncation note whose stop took it late, or in the same millisecond, is taken as newer. A file that reuses the inode
+the watermark names, on a filesystem that records no birth time, reads as the same file: that needs the log to rotate
+twice between two stops of the session, and rows below the offset are then taken as judged. The watermark retires the
+whole batch, whatever the check reported. Every path refusal the report left out goes back in one reason, so none of
+those is dropped. A filing route goes back only when no path refusal is missing, and then only the first, so any other
+route in the batch is dropped unreported: with three routes outstanding, the stop reports the first and retires the
+other two. A blank final message retires the rows unsent. A stop an earlier check sent back first, a stop a hook caused, and a stop
+a background task holds judge nothing and leave the rows to the next settled stop, which judges them while they are
+still in that tail of the active log, past its first row when the read starts after byte zero, and above the watermark of a log truncated in place that regrew past it before that read, so a continuation a hook caused can
+finish unchecked, and its refusal shows only at a later settled stop, if one comes within the day. An unreadable
+watermark reads as none, which judges the day's rows again once.
+
+A row is filed in the project of the shell call's folder, which an OpenCode shell `workdir` can set to another
+project's, while the stop reads the session folder's log, so a check run in another project is never sent back.
+
+**It fails open.** Every failed read gives no actions and no send-back, and the reader names which failed:
+`telemetry`, `not-a-file`, `unparsable` or `threw`. With `telemetry.enabled` off the row is never written, so on Codex
+and OpenCode the merge hand-back check has nothing to read and is silent, as the draft half of the review-loop check is.
 
 ### `decision_made` and `decision_escalated`: when `resolve` answers
 

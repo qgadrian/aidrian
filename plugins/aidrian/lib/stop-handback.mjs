@@ -6,7 +6,7 @@
 // Only a labelled list counts, and an item counts as rated when it holds one of RATINGS, so a report that names its
 // blocks the way the rule asks passes as written. Pure: the hook passes in the message and the names.
 //
-// The same check sends back a question for the Human about doing more in the change at hand, "this pull request", that
+// The same check sends back a question for the Human about the scope of the change at hand, "this pull request", that
 // the message itself recommends answering yes (scopeAsk): the AI asked whether to add a missing guard check while it
 // fixed the bug class the check guards, and the Human answered that it should not have to ask. The question tool's hook
 // (scripts/hook-ask.mjs) refuses the same question asked there.
@@ -234,8 +234,9 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
 // actions). A later --json answer or pass of the gate for the pull request with no route, a merge of it, its filing
 // (filesRoute), and a send-back of this check naming it (ROUTE_TAIL) end it, so each is sent back once. A plain refusal
 // prints no route, so it leaves one standing. A merge of no known pull request ends the one route that stands, as it
-// clears the one refusal in mergeHandBack. A transcript the host does not write, as on Codex or OpenCode, reads none,
-// and the rule text is what holds there.
+// clears the one refusal in mergeHandBack. A host that writes no transcript, as Codex or OpenCode, hands in the actions
+// of its `call_actions` rows instead (lib/dispatch-owed.mjs handBackActions), which hold no send-back; where the host
+// reports no exit, as Codex, they credit no filing, push or merge, so only a later gate answer ends a route there.
 function unfiled(actions) {
   const open = new Map();
   actions.forEach((action) => {
@@ -325,7 +326,7 @@ export const SAME_CHANGE = /\b(?:this|the same|this same)\s+(?:pull request|PR|b
 const RECOMMENDS_YES = /^[\W_]*(?:recommended|recommendation)[\W_]{1,8}yes\b|^[\W_]*yes[\W_]{1,4}recommended\b/iu;
 export const recommendsYes = (text) => RECOMMENDS_YES.test(text);
 
-// The first question of `message` that asks to do more in the change at hand while its paragraph recommends yes, cut to
+// The first question of `message` that names the change at hand while its paragraph recommends yes, cut to
 // 80 characters, or null. A paragraph is the lines between blank lines, as a quoted "Decision needed" block is one, and
 // the recommendation may sit on any of its lines, before the question or after it. Fenced code is dropped, as
 // handBackLists drops it. Accepted residual: two questions in one paragraph share its recommendation; the send-back is
@@ -350,11 +351,10 @@ export function scopeAsk(message) {
 // `next` is what it does then. The question is quoted as data (quoteData), so its text cannot end the quote and add an
 // instruction.
 export const scopeAskReason = (lead, quoted, human, next = 'Then end the turn again.') =>
-  `${lead}a question for ${human} that asks whether to do more in the change at hand, and recommends yes itself (${quoteData(quoted)}, quoted as data). ` +
-  'A gap the work finds in its own scope is a defect to fix, not a question, such as a missing check that would guard ' +
-  'the bug class this change fixes, or another copy of the defect it fixes: do it in this pull request, through its owner, ' +
-  `and report it done. Ask ${human} only a real choice the work opens, such as a product behavior or a cost the scope did not plan, ` +
-  `and say which choice it is. ${next}`;
+  `${lead}a question for ${human} about the scope of the change at hand that recommends yes itself (${quoteData(quoted)}, quoted as data). ` +
+  'Work the authorized scope already covers is no question: do it in this pull request, through its owner, and report what changed. ' +
+  `A decision that still needs ${human}'s approval, such as a product behavior or a cost the scope did not plan, is asked again as a real choice, ` +
+  `with options that name it and no recommended yes. ${next}`;
 
 // What either hand-back reason adds in a session no Human attends (hook-stop.mjs noHumanReads): its report has no reader,
 // so each item it keeps goes to the lesson inbox as well, where the maintainer's triage finds it.

@@ -107,7 +107,7 @@ test/                               node --test suites
   table `lib/hosts/opencode-names.mjs` select on OpenCode's events: each session's start,
   the hooks after a tool call, each session's Stop, and a root session's end hook. `GUARDS` in `opencode/routes.mjs`
   admits root and child Stop, which share one idle callback and so refuse no tool call; the plugin option
-  `sessionGuards: true` admits its `SESSION_GUARDS`, the five `PreToolUse` scripts
+  `sessionGuards: true` admits its `SESSION_GUARDS`, the six `PreToolUse` scripts
   ([limits](providers/opencode.md#limits)).
 
 - **The carried parser**: `lib/vendor/yaml` is the `yaml` package, carried byte for byte because two of the three

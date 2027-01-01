@@ -15,7 +15,9 @@ import test from 'node:test';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
-import { checkParents, macAcl, startDelivered, verify } from '../scripts/opencode-proof.mjs';
+import { ASK_CALLS, checkParents, macAcl, startDelivered, verify, verifyAsk } from '../scripts/opencode-proof.mjs';
+import { setupSteps } from '../scripts/opencode-setup-trace.mjs';
+import { UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
 
 test('startup guidance reaches the same model request as the prompt and respects local name precedence', () => {
   const prompt = { role: 'user', content: 'Run the probe' };
@@ -55,6 +57,17 @@ test('probe setup isolates the checkout and pending review from inherited Git pa
   const record = readdirSync(state, { recursive: true }).find((file) => /pr-7-review.*\.json$/u.test(file));
   assert.ok(record);
   assert.equal(JSON.parse(readFileSync(path.join(state, record), 'utf8')).pending[0].kind, 'request');
+});
+
+// The GitHub, child-idle and child-delivery probes import this probe and take `--capture` as their own flag, so a flag
+// this probe reads for itself must not stop their import.
+test('a probe that imports the live proof under its own --capture flag loads it, whatever else its arguments name', () => {
+  const probe = new URL('../scripts/opencode-proof.mjs', import.meta.url);
+  // process-proof: only a real process has the importing script's own arguments on process.argv at import time.
+  const out = execFileSync(process.execPath, ['--input-type=module', '--eval',
+    `const { ASK_CALLS } = await import(${JSON.stringify(probe.href)}); console.log(ASK_CALLS.length);`,
+    '--', '--capture', '--ask', '--child'], { encoding: 'utf8' });
+  assert.equal(out.trim(), '2');
 });
 
 test('the macOS probe detects ACL entries even when extended attributes hide the plus sign', () => {
@@ -147,6 +160,32 @@ test('the live proof rejects an unloaded bridge, a missing refusal, a lost error
   assert.throws(() => proof(trace.filter(({ step }) => step !== 'refuse')), /registration/u);
   assert.throws(() => proof(trace, []), assert.AssertionError);
   assert.throws(() => proof(trace, results, `[core]\n\thooksPath = test\n${config}`), assert.AssertionError);
+});
+
+test('the question probe rebuilds the committed ask pair and rejects a lost refusal, an answered control, or another call', () => {
+  const pair = ['refusal', 'control'].map((name) => JSON.parse(readFileSync(path.join(DIR, `ask-${name}.json`), 'utf8')).pre);
+  const run = (status) => ({ step: 'run', script: 'hook-ask.mjs', status });
+  const trace = [...setupSteps(5, 'registered').map(([step, , status]) => ({ step, status })), { step: 'run', script: 'hook-session-start.mjs', status: 0 },
+    { step: 'run', script: 'names-reminder.mjs', status: 0 }, run(2), { step: 'refuse', status: 'hook' }, run(0)];
+  // The prompt helper's payload follows the start's: the root session, and no reply, since none came before the prompt.
+  const helper = { cwd: '/probe', session_id: 'ses_probe1', opencode: { version: pair[0].opencode.version } };
+  const sent = () => [{ hook_event_name: 'SessionStart' }, { ...helper }, ...pair.map((pre) => ({ ...pre, cwd: '/probe', session_id: 'ses_probe1' }))];
+  const refused = JSON.stringify({ error: { message: 'Blocked: the question says "you". the Human may see only the dialog.' } });
+  const seen = [[refused, JSON.stringify({ error: { message: UNANSWERED_QUESTION } })]];
+  assert.deepEqual(verifyAsk(trace, sent(), seen, '/probe'), pair);
+  assert.deepEqual(pair.map((pre) => pre.tool_input), ASK_CALLS.map(([, input]) => input));
+  assert.throws(() => verifyAsk(trace.filter(({ step }) => step !== 'refuse'), sent(), seen, '/probe'), /question guard registered/u);
+  assert.throws(() => verifyAsk(trace, sent(), [[seen[0][1], seen[0][1]]], '/probe'), assert.AssertionError);
+  assert.throws(() => verifyAsk(trace, sent(), [[refused, JSON.stringify({ output: 'Keep' })]], '/probe'), /asked nobody/u);
+  const other = sent();
+  other[3].tool_input = pair[0].tool_input;
+  assert.throws(() => verifyAsk(trace, other, seen, '/probe'), assert.AssertionError);
+  // The trace and the calls as they read before the helper ran on a prompt with no reply before it.
+  assert.throws(() => verifyAsk(trace.filter(({ script }) => script !== 'names-reminder.mjs'), sent(), seen, '/probe'), /question guard registered/u);
+  assert.throws(() => verifyAsk(trace, sent().toSpliced(1, 1), seen, '/probe'), assert.AssertionError);
+  for (const change of [{ last_assistant_message: 'Done.' }, { opencode: null }, { opencode: { version: '0.0.1' } }]) {
+    assert.throws(() => verifyAsk(trace, sent().with(1, { ...helper, ...change }), seen, '/probe'), assert.AssertionError);
+  }
 });
 
 // A fixture's own keys, as test/adapters.test.mjs reads recorded calls: its provenance, the hook's environment, the

@@ -258,7 +258,7 @@ Run `aidrian` or `aidrian-knowledge` with no arguments to list every subcommand 
 | `aidrian check` | Checks the project folder and its indexes. | [Setting up](docs/project-folder.md#setting-up-and-checking) |
 | `aidrian lint` | Lints the project's skills, agents, paths, knowledge size, banned terms, the review config, and persona docs. | [Setting up](docs/project-folder.md#setting-up-and-checking) |
 | `aidrian state` | Prints the state folder. | [Local state](docs/project-folder.md#local-state) |
-| `aidrian plan` | Marks a local plan's slice, or the plan itself, with its status, and records an outcome that changes no slice. | [Marking a plan](docs/project-folder.md#marking-a-plan) |
+| `aidrian plan` | Marks a local plan's slice, or the plan itself, with its status, and records an outcome that changes no slice. Names the other sessions that marked the plan recently, and refuses nothing by them. | [Marking a plan](docs/project-folder.md#marking-a-plan) |
 | `aidrian mcp` | Reviews and generates project MCP configuration for Claude Code and OpenCode. | [Shared MCP servers](docs/project-folder.md#shared-mcp-servers) |
 | `aidrian worktree new` | Creates a task worktree. | [Task worktrees](docs/project-folder.md#task-worktrees) |
 | `aidrian worktree cleanup` | Removes the task worktrees whose work merged. | [Task worktrees](docs/project-folder.md#task-worktrees) |

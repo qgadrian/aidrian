@@ -44,8 +44,11 @@ greenfield run that is not on OpenCode. The question writes nothing and nothing 
 ask it last, before the report.
 
 That check names one of four install states, in the five shapes its output takes, and the question branches on which.
-Read each quoted sentence as a clause inside the warning, never as its end: the warning puts the same closing
-guidance after every clause, to work only in a task worktree and never merge from it.
+Read each quoted sentence as a clause inside the warning, never as its end: after every clause the warning names the
+guards the check's own plugin copy leaves unrouted there, then closes with guidance to work only in a task worktree. The off state adds "and
+never merge from it". The opted-in and unread states add that a merge from it waits on
+`aidrian pr auto-merge --check --json`, which refuses on this host unless a guard of a registered setup judged a call
+of that session lately.
 Report the decision apart from the state: a decision nobody made is not a setting that is off, so neither line stands
 for the other.
 
@@ -95,7 +98,10 @@ Two choices, in this order:
    machine's switches, and with it the handoff, project-run, confine and attempt-clone guards; the **Bash rules**
    `merge-review`, `ready-hold` and `ready-checks`, which hold a merge and a ready mark; the **GitHub** checks that
    decide the same two on a direct call; the first rule of the **tracker** check, which whatever `tracker.enabled` says
-   lets no session merge or mark a pull request ready through a tracker's own tool. It adds nothing to what a
+   lets no session merge or mark a pull request ready through a tracker's own tool; and the **question guard**, which
+   refuses a question to the Human that says "you" or "I" where it should name both sides, and any question that names
+   this pull request, PR or branch, or the same one, while one of its option labels recommends yes, as
+   "Yes (Recommended)" does, whatever it asks, dropping work from the change included. It adds nothing to what a
    subagent's report is checked for: the child-Stop checks above are already running.
    Three more wait on a key this project may not set, so name the key beside each rather than the check: the per-agent
    **agent gate** on `agents` in config.json or the local file; the **write rules**' refusal of an edit to a tracked

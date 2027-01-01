@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { withGitReadOptions } from '../plugins/aidrian/lib/git.mjs';
-import { hardenedArgs } from '../plugins/aidrian/lib/git.mjs';
+import { hardenedArgs, hardenedEnv } from '../plugins/aidrian/lib/git.mjs';
 import { hookCall } from './hook-call.mjs';
 
 import { checkoutRoots, currentRoot, gateGit, gitConfigFiles, gitFolders, GIT_TIMEOUT_MS, isIgnored, isRefName, knownPrefix, mainRoot, memoGit, readOriginUrl, readPrefix, readRemoteUrls, REF_NAME_MAX_BYTES, repositoryCheckouts, resetGitStall, runGit, showPrefix, stubGitSpawn, underGit, WHOLE_TREE_BUFFER, withGitFacts, withoutGitFacts } from '../plugins/aidrian/lib/git.mjs';
@@ -68,6 +68,34 @@ test('advisory read scope clamps implicit Git, rejects exhausted facts and resto
   } finally {
     stubGitSpawn();
     resetGitStall();
+  }
+});
+
+test('an inherited or passed pathspec setting never reaches git, so each call reads its pathspecs as it spells them', () => {
+  const seen = [];
+  stubGitSpawn((program, args, options) => {
+    seen.push(options.env);
+    return { status: 0, stdout: '', stderr: '' };
+  });
+  const inherited = { literal: process.env.GIT_LITERAL_PATHSPECS, glob: process.env.GIT_GLOB_PATHSPECS };
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  process.env.GIT_GLOB_PATHSPECS = '1';
+  try {
+    // process-proof: the in-process spawn stub sees the environment each call would start git with; no child starts.
+    runGit(['ls-files', '--', ':(literal)a'], '/');
+    // process-proof: the same stub, for a caller that passes its own environment holding the settings.
+    runGit(['ls-files', '--', ':(literal)a'], '/', { env: { ...process.env, GIT_NOGLOB_PATHSPECS: '1', GIT_ICASE_PATHSPECS: '1' } });
+    const names = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
+    assert.equal(seen.length, 2);
+    assert.deepEqual(seen.map((env) => names.filter((name) => Object.hasOwn(env, name))), [[], []]);
+    assert.deepEqual(names.filter((name) => Object.hasOwn(hardenedEnv(), name)), [], 'hardenedEnv, which a direct spawn uses');
+  } finally {
+    stubGitSpawn();
+    resetGitStall();
+    for (const [name, value] of [['GIT_LITERAL_PATHSPECS', inherited.literal], ['GIT_GLOB_PATHSPECS', inherited.glob]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 });
 

@@ -6,6 +6,7 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import path from 'node:path';
 
+import { SAFE, text } from './attribution-value.mjs';
 import { COMMIT_FIELDS, PR_FIELDS } from './config.mjs';
 import { runGit } from './git.mjs';
 import { detectHost, HOSTS, pluginAgentName } from './hosts/index.mjs';
@@ -18,9 +19,6 @@ export const TRAILERS = { agent: 'Agent', model: 'Agent-Model', effort: 'Agent-E
 
 // The end of a transcript is enough for the last request; a whole long session could outlast the hook's timeout.
 const TAIL_BYTES = 1024 * 1024;
-// A value that fits on one trailer line and inside single quotes in the hint.
-const SAFE = /^[\w.:@/[\] -]+$/u;
-const text = (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null);
 
 // An agent's name without the plugin's prefix, in any host's form.
 export const agentName = (name) => (text(name) ? pluginAgentName(text(name)) : null);

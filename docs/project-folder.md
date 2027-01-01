@@ -741,7 +741,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 │   ├── prs.jsonl             the session's pull request ledger, one row per pull request a Bash call touched (hooks.md#session-ledger)
 │   ├── links.jsonl           the worktrees the session's aidrian worktree new calls created, one row each (hooks.md#session-ledger)
 │   ├── checks.jsonl          the session's check-run record, one row per test run a Bash call or aidrian finished (hooks.md#check-runs)
-│   ├── plans.jsonl           the local plans the session marked, a row per aidrian plan set or record that exited 0, unless a retained row of that plan is dated at or before it (#marking-a-plan)
+│   ├── plans.jsonl           the local plans the session marked, a row per aidrian plan set or record that exited 0 (#marking-a-plan)
 │   ├── prs-cache.json        the ledger's pull requests as the forge last answered, and when it was last asked
 │   ├── merged-heads-cache.json  the merged pull requests' head commits, and when the forge was last asked
 │   └── <cache>.<window>.lock  held for a moment while a snapshot records its forge attempt
@@ -853,7 +853,7 @@ its own, so the id is no part of the path there and the folder's last segment id
 the id follows `origin` and the checkout alone, so no setting of `state.dir` moves it. A `--project` that is not a folder
 on this machine has no project to identify, so it prints no id and exits 1, where the folder form still answers, naming
 where that project's state would go whether or not the folder is there yet.
-`aidrian plan` marks a local plan and records outcomes in it ([Marking a plan](#marking-a-plan)).
+`aidrian plan` marks a local plan and records outcomes in it, and names the other sessions that marked it recently ([Marking a plan](#marking-a-plan)).
 `aidrian lesson` adds, lists, resolves, and counts lessons in the inbox ([lessons.md](lessons.md)).
 `aidrian audits` lists the persona audits and records their triage ([personas.md](personas.md#triage)).
 A lesson for the plugin goes to the [plugin's inbox](lessons.md#the-plugins-inbox), in the state folder of the plugin's own repository.
@@ -1161,6 +1161,7 @@ A decision that changes what any slice must do is content, so it never goes in a
 | `aidrian plan set <file> <slice> pending\|in_progress\|complete\|blocked [--note TEXT]` | The slice's `status:` line, and with `--note` a line added to its `notes:` field, which goes after the status when the slice has none. |
 | `aidrian plan set <file> --plan in-progress\|complete\|blocked` | The frontmatter's `status:` line. `in-progress` is taken from `ready` or `in-progress` alone; `complete` needs every slice `complete`. |
 | `aidrian plan record <file> --by <who> (--text TEXT \| --text-file FILE)` | One entry, `- <date>, <who>: <text>`, at the end of `## Revision history`, or that section added at the end of the file. The date is today's in UTC. |
+| `aidrian plan marks <file>` | Nothing: it takes no lock, records no mark, and writes no file. It prints the [warning](#another-session-marked-the-plan), or `no other session marked this plan within 2 hours`. |
 
 - A slice is found by the first word after `### Slice `, outside every code fence, without a colon after it.
   Its own block is the fenced block whose `slice_id` is that word, or the first one under its heading when none there holds a `slice_id`.
@@ -1190,15 +1191,27 @@ A decision that changes what any slice must do is content, so it never goes in a
   session's until it is `complete`, so a session that marks a second live plan shows neither.
 - Exit 0 also records the mark in `plans.jsonl`, as a row `{ at, kind: "plan", plan }`, `plan` the plan's file name, in the folder of the session
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
-  The mark appends no row when a retained row of that plan is dated at or before it. The snapshot ignores rows more
-  than 60 seconds ahead of its own clock, and an ancestor's rows count only up to its handoff time. An append that
-  reaches 16 KB compacts the record, which can drop old rows, a plan's mark included.
-  Exit 0 then prints nothing more, since the record holds the mark.
+  Every mark appends its row, so a plan's newest row is its last mark, which the warning reads, and its first is the
+  one an ancestor's handoff cut reads. The snapshot ignores rows more than 60 seconds ahead of its own clock, and an
+  ancestor's rows count only up to its handoff time. An append that would pass 16 KB rewrites the record as the new
+  row plus the newest earlier rows that fit in 8 KB, which can drop old rows, a plan's mark included, and a session's
+  repeats of one plan bring that rewrite on. The cap counts each row as JSON, with its newline: 58 bytes plus the
+  plan name, and one more for each `"` in it, which JSON escapes. Another plan's only row, of `p` bytes, stays while
+  the `k` rows of repeats after it, each of `r` bytes, leave room for it, `k × r + p ≤ 8192`. So it can go at the
+  repeat after `⌊(8192 − p) / r⌋ + 1` of them, whatever the record held before. On a file system whose names hold 255
+  bytes, the plan's released lock `<name>.lock.<generation>.released` limits every mark: a name of up to 238 bytes
+  can be marked repeatedly, through lock generation 99. An edit also writes a temporary file beside the plan, which
+  holds it to 229 bytes for a seven-digit process id. So the row can go after as few as 16 repeats, where the
+  repeated plan's name is 235 `"` and `.md` and the other's 234 `"` and `a.md`, rows of 531 and 530 bytes; 28 with
+  two 238-byte names of no `"`, 296-byte rows; and 86 with 96-byte rows. Longer serialized rows give lower
+  floors, so 16, for the 531- and 530-byte rows, is the lowest `aidrian plan` can reach. Within 2 hours, the
+  warning then misses that session for the other plan, and the snapshot counts one plan where it marked two.
+  Exit 0 then prints the [warning](#another-session-marked-the-plan) on stderr, when it names anything, and nothing more.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),
   [Codex](providers/codex.md#session-ids), [OpenCode](providers/opencode.md#session-ids)): a mark in a Claude Code
   subagent files under the main session, one in any Codex thread under `CODEX_SESSION_ID`, and one in an OpenCode
   child under the child's own id. A shell whose host names no session, or an id that fails `SESSION_ID`, records nothing
-  and prints nothing.
+  and says nothing of the record; its warning leaves out no session as its own.
   The record is fail-open: one it cannot write, as in a sandbox or where `plans.jsonl` is a symlink or a named pipe,
   leaves the plan marked, stdout and the exit status as they were, and prints one line on stderr naming the session.
   A refusal or a failed write of the plan records nothing.
@@ -1206,6 +1219,37 @@ A decision that changes what any slice must do is content, so it never goes in a
   or no `status:` line it can read, a notes field whose end it cannot tell, `--plan complete` with a slice not complete or with no slice, an empty record,
   two `## Revision history` sections, or a code fence left open before the entry. Exit 1 is an unknown option, an
   invalid config.json, a plan another process keeps locked, or a write the system refuses; the plan stays as it was. The write is one rename under the plan's lock, so two marks at once both land.
+
+#### Another session marked the plan
+
+After a mark, `aidrian plan set` and `record` print on stderr what `aidrian plan marks` prints on stdout
+(`lib/session-plan-marks.mjs` `otherMarks`). It is information: no command, hook, or gate refuses by it, and the
+exit status and stdout stay as they were. Each line is one of:
+
+- `another session marked this plan within 2 hours and may be driving it: <id>, last mark <time>`, one line a root
+  session, newest first. A root is the session an OpenCode child was dispatched from, by the dispatch log's
+  `dispatch` rows, and the session itself when none maps it; a child's marks count as its root's. The caller's own
+  root and the sessions it was [handed off](handoff.md) from are left out. Only a session folder whose `plans.jsonl`
+  changed within the window is read, and the dispatch log only once another session's mark is found.
+- `a recent handoff brief names this plan: <path>`, for at most three briefs in `<state>/handoffs/` changed within
+  the window whose text names the plan's whole file name: the start of the text, a `/`, whitespace, a quote, a
+  backtick, a bracket, or a Markdown emphasis `*` before it, as in `**a.md**`, and one of those, the end, or a
+  sentence's closing `.` after it. `_` is a file name's character, so `_a.md_` is not one. So `new-a.md`,
+  `v2+a.md`, and `a.md.bak` are no reference to `a.md`, and neither is `a.md,`.
+  Each is read as the handoff gate reads one: no symlink, no other user's file.
+  A brief records no writer, so it is listed beside the sessions, never tied to one, and it says nothing about whether
+  the plan was taken over.
+- `could not read <what>`: a session id, `the session folders`, `the dispatch log`, also when it was read only in part,
+  so a child may be named as a root of its own, `the handoff store` when the
+  store is refused, so neither its briefs nor the lineage are read, or a brief's path.
+
+Only session ids, times, and brief paths are printed, never a brief's text. `aidrian plan marks` exits 1 only when
+the sessions folder cannot be listed. The window is two hours and no config key changes it. Its limits: a session
+that marked the plan and stopped is named for up to two hours; one that marks nothing for two hours is missed, and so
+is one whose only mark of this plan its own repeats of another plan compacted away ([above](#marking-a-plan)); on Codex
+every thread has its own id and no dispatch row maps it, so a sibling thread may be named; and the warning reaches an
+earlier session only at its next `plan set` or `record`. An unattended session's [write guard](hooks.md#agent-gates)
+reads `marks` as no plan write.
 
 ## Task worktrees
 

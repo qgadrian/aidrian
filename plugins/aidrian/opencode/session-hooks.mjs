@@ -1,3 +1,4 @@
+import { attributionValue } from '../lib/attribution-value.mjs';
 import { summaryContext } from '../lib/summary-context.mjs';
 
 // The OpenCode bridge's session hooks: the start a session runs once, and what the plugin's text gives the model. Each
@@ -94,7 +95,7 @@ function noticeParts({ notices, bin }) {
 }
 
 // Only what the bridge checked: the folder is gone, so this session's own command is, and the way back.
-const goneNotice = (bin) => `aidrian's installed bin/ folder is gone from disk (${bin}). This session's own aidrian command is unavailable, so a bare aidrian may run another copy on the PATH. Only the folder back at that exact path reaches this session; after opencode service restart a fresh session loads the plugin anew. A checkout that vendors the plugin runs ./plugins/aidrian/bin/aidrian for the command alone, unless session guards are on and their scripts are gone too, which then refuse it.`;
+const goneNotice = (bin) => `aidrian's installed bin/ folder is gone from disk (${bin}). This session's own aidrian command is unavailable, so a bare aidrian may run another copy on the PATH. Only the folder back at that exact path reaches this session; after opencode service restart a fresh session loads the plugin anew. A checkout that vendors the plugin runs ./plugins/aidrian/bin/aidrian for the command alone, unless session guards are on, their blocking route (execute.before) registered, and their scripts are gone too, which then refuse it.`;
 
 export function noticeHook(runner) {
   return settle((event) => addParts(event, noticeParts(runner)));
@@ -128,15 +129,21 @@ const addParts = (event, parts) => {
   if (parts.length > 0 && Array.isArray(event?.system)) event.system.push(...parts);
 };
 
+// The plugin context's `app.version` when the shared attribution check accepts it, the check the start text and the
+// commit guard judge the same value by; anything else, a newline included, is no version and reaches no system part.
+const hostVersion = (context) => attributionValue(context?.app?.version);
+
 // The `context` callback: the session's start, then its system parts on the request. It never rejects.
 export function contextHook(runner) {
   return settle(async (event) => {
     await started(runner, event?.sessionID);
     const parts = await systemParts(runner, event?.sessionID);
-    if (parts.some((part) => /CURRENT_(?:MODEL|PROVIDER)/u.test(part.text))) {
+    if (parts.some((part) => /CURRENT_(?:MODEL|PROVIDER|VERSION)/u.test(part.text))) {
       const { provider, model } = modelIdentity(event.model);
       const instruction = (key, value) => value ? `replace ${key} with ${value}` : `${key} is unavailable`;
-      parts.push(systemPart(`Attribution: ${instruction('CURRENT_PROVIDER', provider)}; ${instruction('CURRENT_MODEL', model)}.`, 'attribution'));
+      const version = hostVersion(runner.context);
+      const host = version ? `the host version is ${version}: replace CURRENT_VERSION with it` : 'CURRENT_VERSION is unavailable';
+      parts.push(systemPart(`Attribution: ${host}; ${instruction('CURRENT_PROVIDER', provider)}; ${instruction('CURRENT_MODEL', model)}.`, 'attribution'));
     }
     addParts(event, parts);
   });
@@ -191,7 +198,8 @@ export function sessionRoutes(runner, hook, standard, { fields = () => ({}), app
   });
 }
 
-// The advisory helper receives only the previous completed root reply. It
+// The advisory helper runs on every root prompt, so the background-handoff line reaches it after any turn; it receives
+// the previous completed root reply when there is one, for the names reminder, and no reply field otherwise. It
 // cannot change the prompt text or issue a blocking verdict.
 export function namesHook(runner, scripts) {
   const script = 'names-reminder.mjs';
@@ -202,8 +210,8 @@ export function namesHook(runner, scripts) {
     const who = await sessionCall(runner, event.sessionID);
     if (who.skip || who.agent || !who.rootDir || who.root !== event.sessionID) return;
     const { last_assistant_message } = await promptFields(null, runner, who);
-    if (!last_assistant_message) return;
-    const payload = () => ({ cwd: who.rootDir, session_id: who.root, opencode: markOf(runner.context, {}), last_assistant_message });
+    const reply = last_assistant_message ? { last_assistant_message } : {};
+    const payload = () => ({ cwd: who.rootDir, session_id: who.root, opencode: markOf(runner.context, {}), ...reply });
     const result = await run(runner, helper, { base: who.rootDir, payload }, 5000);
     if (result.exit === 0 && !result.signal && !result.overflow && result.stdout?.trim()) {
       addPromptPart(event, result.stdout.trim());

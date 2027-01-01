@@ -3209,8 +3209,9 @@ The same run answered a question the shared layer could not: OpenCode delivers a
 turn, and a turn read as beginning at a `user` message alone left every root that dispatched a child and then ran the
 review loop in the turn its children's results woke with no readable turn at all, so no `review_evidence`, so no
 send-back, so the dispatch record never reached the one session it exists for. The probe records each root idle as the
-route sees it and holds both facts: the children's results are synthetic messages inside that turn, and the review step
-is still read from it. A `user` message between the steps is the Human's own and ends the turn as before.
+route sees it and holds both facts: the child's results are synthetic messages after the Human's prompt, and the latest
+of them opens the turn the review step is still read from. A `user` message between the steps is the Human's own and
+ends the turn as before.
 
 `node scripts/opencode-resume-correlation-proof.mjs` checked two `general` children of one
 parent on OpenCode 2.6.6. After separate launches the parent resumed amber and blue in one

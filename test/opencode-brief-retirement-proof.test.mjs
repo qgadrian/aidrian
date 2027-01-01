@@ -47,8 +47,10 @@ const assistant = (name, state, id = `msg_${name}`) => ({ id, type: 'assistant',
 const result = JSON.stringify({ repo: 'o/r', head, pr: 42, status: 'dispatch',
   dispatch: [{ repo: 'o/r', head, pr: 42, agent: 'critic', pass: 'local', brief: 'brief' }] });
 const launch = assistant('subagent', { input: { agent: 'general', prompt: `Handoff file: ${markers[0]}` } }, 'msg_launch');
+// The envelope as OpenCode 2.7.0 wrote it in the live run of 2027-01-01, in the session and the provider shape alike.
+const envelope = '<background-result kind="subagent" sessionID="ses_child" state="completed" description="Review fixture architecture">\nREPLY\n</background-result>';
 const woke = { id: 'msg_woke', type: 'synthetic', metadata: { source: 'subagent', childID: child, agent: 'general', state: 'completed' },
-  text: '<background-result kind="subagent" sessionID="ses_child" state="completed">\nREPLY\n</background-result>' };
+  text: envelope };
 const live = () => [{ type: 'user', id: 'msg_user' }, launch, woke,
   assistant('skill', { input: { id: 'pr-review-loop' } }),
   assistant('shell', { metadata: { status: 'completed', exit: 0, truncated: false },
@@ -77,17 +79,28 @@ test('a child result is a completed result of that child, in the session shape a
     { role: 'user', content: text.replace('state="completed"', 'state="error"') },
     { role: 'user', content: text.replace(child, 'ses_other') },
     { role: 'user', content: `Quoted: ${text}` },
-    { role: 'assistant', content: text }, null]) {
+    { role: 'assistant', content: text }, null,
+    // A message cut off right after the state, before the opening tag closes, or before the closing tag, in each shape.
+    ...[text.slice(0, text.indexOf(' description=')), text.slice(0, text.indexOf('\n')), text.slice(0, text.lastIndexOf('\n'))]
+      .flatMap((cut) => [{ ...woke, text: cut }, { role: 'user', content: cut }])]) {
     assert.equal(childResult(message, child), false, JSON.stringify(message));
   }
 });
 
 test('the idle check holds the woken turn, an empty background list and the review step the route read', () => {
   const row = { sessionID: 'ses_root', background: [], messages: live() };
-  assert.equal(verifyIdle([row], { root: 'ses_root', child, pr: 42, head }), 1);
+  assert.deepEqual(verifyIdle([row], { root: 'ses_root', child, pr: 42, head }), { results: 1, opened: 'msg_woke' });
   // 2.7.0's run: an idle with the child still running comes first, and one after the send-back comes last; the check
   // reads the idle in between, the one the Stop route acted on.
-  assert.equal(verifyIdle([early, row, sentBack(row)], { root: 'ses_root', child, pr: 42, head }), 1);
+  assert.deepEqual(verifyIdle([early, row, sentBack(row)], { root: 'ses_root', child, pr: 42, head }), { results: 1, opened: 'msg_woke' });
+  // The launch and the resume, as the live run has them: two results reach the root, the first opening the turn that
+  // resumed the child and the second the turn the review step is read from, so the second alone is that turn's boundary.
+  const resume = assistant('subagent', { input: { agent: 'general', sessionID: child, prompt: `Handoff file: ${markers[1]}` } }, 'msg_resume');
+  const second = { ...woke, id: 'msg_woke2' };
+  const both = live().toSpliced(3, 0, resume, second);
+  const resumed = { ...early, messages: [...live().slice(0, 3), resume, early.messages.at(-1)] };
+  assert.deepEqual(verifyIdle([early, resumed, { ...row, messages: both }, sentBack({ ...row, messages: both })],
+    { root: 'ses_root', child, pr: 42, head }), { results: 2, opened: 'msg_woke2' });
   for (const rows of [
     // The child is listed only while it runs: dropped from the early idle, or still listed once its result landed.
     [{ ...early, background: [] }, row],

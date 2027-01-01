@@ -28,15 +28,19 @@ export function expectedReason(child, markers, pr, head) {
 // Whether `message` is a completed result of `child`, in either shape this run reads: a `synthetic` message of the
 // session context, whose metadata and text must both name the child, or a `user` message of a provider request, which
 // carries the text alone. Every count and choice of child results in this probe goes through it, so another synthetic
-// message, such as a send-back, or another child's result is never read as this child's.
+// message, such as a send-back, or another child's result is never read as this child's. The text must be one whole
+// envelope, as OpenCode 2.7.0 writes it in both shapes:
+// `<background-result kind="subagent" sessionID="<child>" state="completed" description="…">\n…\n</background-result>`,
+// so a message cut off before its opening tag closes, or before its closing tag, is no result.
 export function childResult(message, child) {
-  const tag = `<background-result kind="subagent" sessionID="${child}" state="completed"`;
+  if (typeof child !== 'string' || !/^ses_[a-zA-Z0-9]+$/u.test(child)) return false;
+  const envelope = new RegExp(`^<background-result kind="subagent" sessionID="${child}" state="completed"(?: [a-z]+="[^"]*")*>\\n[\\s\\S]*\\n</background-result>$`, 'u');
   if (message?.type === 'synthetic') {
     const meta = message.metadata;
     return meta?.source === 'subagent' && meta.state === 'completed' && meta.childID === child
-      && typeof message.text === 'string' && message.text.startsWith(tag);
+      && typeof message.text === 'string' && envelope.test(message.text);
   }
-  return message?.role === 'user' && typeof message.content === 'string' && message.content.startsWith(tag);
+  return message?.role === 'user' && typeof message.content === 'string' && envelope.test(message.content);
 }
 
 // Whether the root still waits on its child at an idle whose context is `messages`: a `subagent` call, the launch or
@@ -67,13 +71,16 @@ export function verifyIdle(rows, { root, child, pr, head }) {
   assert.ok(before.length >= 1, 'no root idle came before the send-back');
   const { background, messages } = before.at(-1);
   assert.deepEqual(background, [], 'a background task was still listed at the idle the route read');
+  // The child's results since the Human's prompt: the launch's result opened the turn that resumed the child, and the
+  // resume's result opened the turn the review step is read from, so only the latest one is that turn's boundary.
   const start = messages.findLastIndex((m) => m.type === 'user');
-  const woken = messages.slice(start + 1).filter((m) => childResult(m, child));
-  assert.ok(woken.length > 0, 'no child result woke the root inside the turn the route read');
+  const results = messages.slice(start + 1).filter((m) => childResult(m, child));
+  assert.ok(results.length > 0, 'no child result woke the root before the idle the route read');
   assert.equal(childTurn(messages), null, 'the live shape no longer needs the synthetic boundary');
   // The turn the review step is read from opens at the child's latest result, not at any later synthetic message.
-  assert.deepEqual(reviewDispatch(messages), { evidence: { kind: 'dispatch', pr, head }, turn: woken.at(-1).id });
-  return woken.length;
+  const opened = results.at(-1).id;
+  assert.deepEqual(reviewDispatch(messages), { evidence: { kind: 'dispatch', pr, head }, turn: opened });
+  return { results: results.length, opened };
 }
 
 // The clauses of criterion 9, read off the text the model actually received and not off the composer: both briefs
@@ -189,11 +196,12 @@ function prepare(project) {
     leafSteps: () => seen.size,
     verify() {
       const rows = readFileSync(idles, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-      const woken = verifyIdle(rows, { root: rows[0].sessionID, child, pr: 7, head });
+      const idle = verifyIdle(rows, { root: rows[0].sessionID, child, pr: 7, head });
       verifyRetirement({ delivered, child, markers, pr: 7, head,
         files: readdirSync(folder).length, launches, receipts });
-      console.log(`OpenCode ${release}: ${woken} child results woke the root inside the turn the Stop route read, and its`,
-        `send-back named both briefs of ${child}, oldest first, retired the superseded one and asked for a fresh child.`);
+      console.log(`OpenCode ${release}: ${idle.results} child results reached the root before the idle the Stop route read,`,
+        `the last of them opened the turn the route read the review step from, and its send-back named both briefs of`,
+        `${child}, oldest first, retired the superseded one and asked for a fresh child.`);
     },
   };
 }

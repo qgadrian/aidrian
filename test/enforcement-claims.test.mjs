@@ -185,7 +185,19 @@ test('the verified-question path runs through human_answer, which a session can 
   // Review of #1511, round 5: the no-dialog hand-over names a template for every option, in each copy; none keeps the
   // singular "its command", which a session can meet with the first option's command alone.
   assert.ok(post.includes('with the `command` of every one of its `options`, one line per option'), 'post-and-ask.md lists every option\'s command');
-  assert.ok(flow.includes('lists each question with the command template of every option its `ask` offers, none filled in'), 'in-a-flow.md lists every option\'s command');
+  assert.ok(flow.includes('lists each question from the item\'s `ask` in `items <n> --json`, with the command template of every option it offers, none filled in'), 'in-a-flow.md lists every option\'s command');
+  // Round 6: `status --json` prints one generic `<decision>` command per item and no question, so no flow path hands
+  // the Human that for a decision: each takes the item's `ask` from `items --json`, and `status` stays for re-checks.
+  const phases = flat('plugins/aidrian/skills/autopilot/references/phases.md');
+  const autopilot = flat('plugins/aidrian/skills/autopilot/SKILL.md');
+  assert.ok(flow.includes('An item that goes to the Human goes with its `ask` from `items <n> --json`: its question and the command template of every option. `owed` has one generic command and no question, so it is never what the Human is handed for a decision.'), 'an unanswered draft hands the Human the `ask`');
+  assert.ok(flow.includes('a fix owed a re-check with its command and what its `outcomes` list, and an item owed the Human\'s decision with its `ask` from `items <n> --json`, every option\'s command template'), 'the ready fallback hands the Human the `ask`');
+  assert.ok(phases.includes('The report lists each fix owed a re-check with its command and what its `outcomes` list, and each item owed the Human\'s decision as a Decision for the Human, with its question and the command template of every option from its `ask` in `items <n> --json`, none filled in.'), 'autopilot\'s ready step hands the Human the `ask`');
+  assert.ok(autopilot.includes('each open product-feedback choice, with every option\'s command from `items --json`'), 'autopilot\'s report hands every option\'s command');
+  for (const [name, text] of [['in-a-flow.md', flow], ['autopilot/references/phases.md', phases], ['autopilot/SKILL.md', autopilot]]) {
+    assert.doesNotMatch(text, /with its command and what its `decisions` or `outcomes` list/u, `${name} hands no decision over with status's one command`);
+    assert.doesNotMatch(text, /product (?:choice|feedback), with its command/u, `${name} hands no choice over with one command`);
+  }
   for (const [name, text] of [['post-and-ask.md', post], ['in-a-flow.md', flow], ['docs/personas.md', personas], ['docs/config.md', config], ['docs/providers/opencode.md', opencode]]) {
     assert.doesNotMatch(text, /each (?:unanswered )?question with its command|choices with their command templates/u, `${name} names a template per option`);
   }

@@ -1077,8 +1077,9 @@ config alone, and must name one URL. A read that fails turns nothing on, and so 
 either branch that does not parse, holds a key other than `dir`, names no usable folder, or names one with no
 `config.json`: `solo` never falls back to the default folder's config.
 The review step's own read of the base commit this checkout fetched refuses a pointer that does not parse, holds a key
-other than `dir`, names no usable folder, or names one with no `config.json` in that commit, so a machine's explicit
-`"unattendedSignoff": "on"` weighs no ruling under one, and a stale default folder left beside it authorizes nothing.
+other than `dir`, names no usable folder, or names one whose `config.json` in that commit is missing or no regular file,
+so a machine's explicit `"unattendedSignoff": "on"` weighs no ruling under one, and a stale default folder left beside it
+authorizes nothing.
 A base with neither the pointer nor a config is the pull request that adopts aidrian, and keeps the default folder.
 A local `off`, or a local file that git tracks or that has an error, always wins.
 

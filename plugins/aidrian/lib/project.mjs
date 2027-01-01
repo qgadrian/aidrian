@@ -345,22 +345,30 @@ export function configFiles(project) {
   return [...new Set(project.checkouts.flatMap((base) => names.map((name) => path.join(base, name))))];
 }
 
-// Whether `commit` lists `name`, from the project root: null when there is no such commit here. Throws as
-// committedConfigFile does.
-function committedLists(project, commit, name, git) {
-  const listed = runGit(['ls-tree', '-z', '--name-only', commit, '--', name], project.root, git());
+// The mode of the entry `commit` holds at exactly `name`, from the project root: '' when it holds none, and null when
+// there is no such commit here. The name is a literal path, never pathspec magic such as a leading colon, and only an
+// entry at that very path counts. The `:(literal)` magic rather than git's --literal-pathspecs keeps the question one
+// whose answer this process keeps (git-answers.mjs). Throws as committedConfigFile does.
+function committedMode(project, commit, name, git) {
+  const listed = runGit(['ls-tree', '-z', commit, '--', `:(literal)${name}`], project.root, git());
   if (listed.status === 128) return null;
   if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${name} failed`);
-  return listed.stdout !== '';
+  const entry = listed.stdout.split('\0').find((line) => line.includes('\t') && line.slice(line.indexOf('\t') + 1) === name);
+  return entry ? entry.split(' ')[0] : '';
 }
 
+// Whether a mode is a regular file's: a folder, symlink or submodule at a name is no file a reader opens there.
+const isFileMode = (mode) => mode === '100644' || mode === '100755';
+
 // The `.aidrian.json` `commit` holds, parsed: undefined when it has none or there is no such commit here, and
-// { broken: true } for text that is no JSON. The commit's own text, with no read of this disk: what the working tree
-// holds at that name cannot change the answer.
+// { broken: true } for text that is no JSON or an entry that is no regular file. The commit's own text, with no read of
+// this disk: what the working tree holds at that name cannot change the answer.
 // Most commits have none, so the commit's own list is asked first: git's answer that a list lacks a name is one this
 // process keeps (git-answers.mjs), and its failure to show a missing file is not.
 function committedPointer(project, commit, git) {
-  if (!committedLists(project, commit, OVERRIDE, git)) return undefined;
+  const mode = committedMode(project, commit, OVERRIDE, git);
+  if (!mode) return undefined;
+  if (!isFileMode(mode)) return { broken: true };
   const shown = runGit(['show', `${commit}:./${OVERRIDE}`, '--'], project.root, git());
   if (shown.status !== 0) throw new Error(`git show ${commit}:./${OVERRIDE} failed`);
   try {
@@ -384,7 +392,7 @@ export function committedConfigFile(project, commit, git = () => undefined) {
   if (pointer.broken || unknownPointerKey(pointer.raw) !== undefined) return null;
   const dir = joinedInside('', pointer.raw?.dir);
   // A folder with no config.json would leave a reader on the default folder's stale file, which the pointer retired.
-  return dir && committedLists(project, commit, `${dir}/config.json`, git) ? `${dir}/config.json` : null;
+  return dir && isFileMode(committedMode(project, commit, `${dir}/config.json`, git)) ? `${dir}/config.json` : null;
 }
 
 // The config.json path a checkout at `commit` opens, as folderDir picks it from that commit's `.aidrian.json`: the default

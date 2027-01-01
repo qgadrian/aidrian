@@ -560,6 +560,13 @@ export async function prepareStep(s) {
   // The plan note for this head (G1, H6): each pass of the plan with its stage, its reviewer, and whether the plan
   // requires the security reviewer for it, and the flows' invariant pairs. The posted copy names only what it holds.
   state.planNote = planNote(plan, map, state.planNote, base);
+  // A pass this head's plan holds for the security reviewer counts every finding it reports, outside the change too
+  // (docs/review.md#findings-outside-the-change): a result classified before a push made the plan require that reviewer
+  // drops its outside flags, opens again, and takes the security mark, so the pass runs again and blocks until fixed.
+  for (const [id, result] of Object.entries(state.passes)) {
+    const securityPass = state.planNote.passes[id]?.security === true || state.dispatched?.[id]?.security === true;
+    if (securityPass && scopeFindings(result, null)) recordFindings(state, id, result, { mint: state.floored === true, securityPass, kept: true, range: closingRange(root, base) });
+  }
   // A finding attest stored without an id, as on a record no step had floored, takes one now, from the same function.
   for (const [id, result] of Object.entries(state.passes)) {
     if (!holdsIdless(result)) continue;

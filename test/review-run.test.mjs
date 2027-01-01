@@ -1847,6 +1847,27 @@ test('an attested medium finding the table says to fix stays open outside the ch
   assert.deepEqual([next.status, readLocalState(r.project, 7).passes[pass.pass].open, next.pre_existing.map((each) => each.title)], ['fix_required', 1, ['other leaks a handle']]);
 });
 
+test('a push that makes the plan require the security reviewer reruns an untouched slice whose reused result held an outside finding', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'] }, login: { files: ['src/auth/**'], require: ['agent:security-engineer'] } };
+  // process-proof: the first change touches the booking flow alone, so the plan holds no security reviewer.
+  const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'src/other.js': 'export const other = 1;\n' }, change: (write) => write('src/booking/a.js', '1\n') });
+  const first = await r.step({ exec: clean });
+  const [pass] = first.dispatch;
+  const attested = JSON.stringify([{ title: elsewhere.title, file: 'src/other.js', line: 1, severity: 'low', likelihood: 'routine', affects: 'users', state: 'open', disposition: 'fix_now' }]);
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: 'code-reviewer', findingsText: attested, verdictsText: holdsAll(pass, 'src/booking/a.js:1') });
+  assert.deepEqual([(await r.step({ exec: clean })).status, readLocalState(r.project, 7).passes[pass.pass].open], ['received', 0]);
+  // process-proof: a real commit that leaves src/booking/ alone selects the login flow, which requires the security reviewer.
+  r.write('src/auth/login.js', '1\n');
+  r.commit();
+  const next = await r.step({ exec: clean });
+  const state = readLocalState(r.project, 7);
+  const listed = state.passes[pass.pass].list[0];
+  assert.equal(state.planNote.passes[pass.pass]?.security, true, JSON.stringify(state.planNote.passes));
+  assert.notEqual(next.status, 'received');
+  assert.ok(next.dispatch?.some((each) => each.pass === pass.pass), JSON.stringify(next.dispatch?.map((each) => each.pass)));
+  assert.deepEqual([Object.hasOwn(listed, 'pre_existing'), listed.security, state.passes[pass.pass].open, next.pre_existing], [false, true, 1, []]);
+});
+
 test('ownChange: a read of the change that fails names the read and git\'s reason, and gives no change', (t) => {
   const r = outsideRepo(t);
   const read = ownChange(r.project.root, 'f'.repeat(40), 'HEAD');

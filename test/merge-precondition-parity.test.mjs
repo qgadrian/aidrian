@@ -94,6 +94,10 @@ function satisfies(side, wants, entries) {
 
 const PRECONDITIONS = [
   { id: 'team-allows', what: 'both branches allow auto-merge', cli: ['refusingBranches'], hook: ['refusingBranches'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  // The deciding call is pinned by its arguments: the unattended waiver's own `pointerProblem` also sits on the guard's
+  // route (review/waiver.mjs waiverGate), and removing only the auto-merge one must still fail here. The guard alone
+  // reads a review trail, so it alone names the pointer the trail held when the REST read that stands in for it fails.
+  { id: 'pointer-strict', what: 'the pointer file on both branches reads strictly, so no key is read from a stale default folder', cli: [/pointer = pointerProblem\(policies, pr\.base\)/u], hook: [/const pointer = pointerProblem\(policies, base \?\? policies\.main\)/u, /const held = trailPointerProblem\(trail, target, prefix\)/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
   { id: 'machine-opted-in', what: 'this machine opted in, and a committed team default is not its consent', cli: ['resolveAutoMerge', 'mergeSwitch'], hook: ['resolveAutoMerge', 'mergeSwitch'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
   { id: 'required-checks-named', what: 'the default branch names github.requiredChecks', cli: [/requiredChecks\.length/u], hook: [/requiredChecks\.length/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
   { id: 'check-lists-equal', what: 'the working copy\'s three check lists are the default branch\'s, since aidrian pr checks reads the working copy', cli: [/const problem = checksProblem\(policy, loadConfig\(project\)/u], hook: [], routes: { cli: ['gateVerdict'], hook: ['check'] } },

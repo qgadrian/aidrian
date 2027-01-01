@@ -372,12 +372,41 @@ export function branchPolicies(forge, pr, prefix = '') {
     unread ??= failed;
     return config;
   };
-  const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
-  // branchConfig reads the located config.json last.
-  const configFile = seen.at(-1);
-  const baseErrors = base === main ? policyErrors : [];
-  const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
-  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread, unreadOn };
+  // Whether the default branch's reads all answered, so a failure after it is the base's own.
+  let mainRead = false;
+  try {
+    const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
+    mainRead = true;
+    // branchConfig reads the located config.json last.
+    const configFile = seen.at(-1);
+    const baseErrors = base === main ? policyErrors : [];
+    const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
+    return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread, unreadOn };
+  } catch (error) {
+    // A read that fails once a pointer file read so far did not read strictly on its own, such as the default folder's
+    // config.json that pointer falls back to: the error still throws, and carries `policies`, the defaults with the reads
+    // kept, so a caller that refuses on the pointer (policiesOrPointer, pointerProblem) names it, not the read.
+    // A read of the default branch that failed leaves the base's reads undone, so the ones its pointer's strict check
+    // needs are made here, once, and no more: a pointer the base holds that does not read strictly is then why,
+    // whichever branch's read failed. A read of the base's own that failed is not made again, and a failure of these
+    // reads too leaves the first error as it is. A default branch whose own pointer already does not read strictly is
+    // the refusal, and pointerProblem names it first, so the base is not read then.
+    if (!mainRead && base !== main && !strictPointerOf(texts, main)?.problem) {
+      try {
+        strictConfigPathIn((name) => {
+          const file = `${prefix}${name}`;
+          const text = branchText(forge, pr, base, file);
+          seen.push(file);
+          texts.push({ branch: base, file, text });
+          return text;
+        });
+      } catch { /* the first failure is the one reported. */ }
+    }
+    if ([main, base].some((branch) => strictPointerOf(texts, branch)?.problem) && error && typeof error === 'object') {
+      error.policies = { main, policy: DEFAULTS, basePolicy: DEFAULTS, policyFiles: [...new Set(seen)], policyErrors: [], baseErrors: [], configFile: seen.at(-1) ?? null, texts, unread: null, unreadOn: [] };
+    }
+    throw error;
+  }
 }
 
 // Why one branch's config.json could not be read, or null, for a read that gave `config` from `text`. `configFromText`
@@ -492,23 +521,68 @@ const POINTER = trailPaths('').pointer;
 // they are.
 export function pointerProblem({ main, texts }, base = main) {
   if (!Array.isArray(texts)) return 'the reads of the team\'s config were not kept';
-  for (const branch of new Set([main, base])) {
-    const read = texts.filter((each) => each?.branch === branch);
-    // branchConfig reads the pointer file first.
-    const pointer = read[0]?.file;
-    if (typeof pointer !== 'string' || !pointer.endsWith(POINTER)) return `the reads of ${branch} were not kept`;
-    const prefix = pointer.slice(0, -POINTER.length);
+  // A pointer that does not read strictly is named before a read that was not kept, on whichever branch: it is the
+  // cause a Human can fix, and the read it left out is its consequence.
+  const found = [...new Set([main, base])].map((branch) => strictPointerOf(texts, branch));
+  return found.find((each) => each?.problem)?.problem ?? found.find(Boolean)?.unread ?? null;
+}
+
+// pointerProblem for one branch: { problem } when its kept reads in `texts` do not read strictly, { unread } when a read
+// the strict check needs was not kept, or null.
+function strictPointerOf(texts, branch) {
+  const read = texts.filter((each) => each?.branch === branch);
+  // branchConfig reads the pointer file first.
+  const pointer = read[0]?.file;
+  if (typeof pointer !== 'string' || !pointer.endsWith(POINTER)) return { unread: `the reads of ${branch} were not kept` };
+  const prefix = pointer.slice(0, -POINTER.length);
+  let missing = null;
+  try {
+    strictConfigPathIn((name) => {
+      const hit = read.find((each) => each.file === `${prefix}${name}`);
+      if (!hit) throw new Error(missing = `${prefix}${name} was not read`);
+      return hit.text;
+    });
+  } catch (error) {
+    const line = `${String(error?.message ?? error).split('\n')[0]}, on ${branch}`;
+    return missing ? { unread: line } : { problem: line };
+  }
+  return null;
+}
+
+// pointerProblem from a review trail's own reads alone, for the branches of `pr`'s base (trailPolicies' `pr`), or null:
+// the merge guard's answer when the REST read that stands in for a trail fails, its deadline included, after the trail
+// already held a pointer that does not read strictly. Only what the trail's texts decide counts: a folder other than the
+// default one, which the trail did not read, is no problem here.
+export function trailPointerProblem(trail, pr, prefix = '') {
+  const { default: main, base } = trail?.branches ?? {};
+  const paths = trailPaths(prefix);
+  for (const files of [main, ...(base?.name === (pr.base ?? main?.name) ? [base] : [])]) {
+    if (typeof files?.name !== 'string' || typeof files.pointer !== 'string') continue;
+    let missing = false;
     try {
       strictConfigPathIn((name) => {
-        const hit = read.find((each) => each.file === `${prefix}${name}`);
-        if (!hit) throw new Error(`${prefix}${name} was not read`);
-        return hit.text;
+        const text = { [paths.pointer]: files.pointer, [paths.config]: files.config }[`${prefix}${name}`];
+        if (typeof text === 'string' || text === null) return text;
+        missing = true;
+        throw new TrailMiss();
       });
     } catch (error) {
-      return `${String(error?.message ?? error).split('\n')[0]}, on ${branch}`;
+      if (!missing) return `${String(error?.message ?? error).split('\n')[0]}, on ${files.name}`;
     }
   }
   return null;
+}
+
+// branchPolicies' answer, or the one its failed read carries when that branch's pointer file did not read strictly on
+// its own (branchPolicies `error.policies`): the pointer is then why, and pointerProblem says so, where the read's
+// failure would hide it. Any other failure throws as branchPolicies does.
+export function policiesOrPointer(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error?.policies) return error.policies;
+    throw error;
+  }
 }
 
 // Whether the team runs the project solo (config.json `solo`): true only when the default branch and the base both commit
@@ -1347,15 +1421,23 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // (lib/merge-consent.mjs). Reported here and nowhere else of this command's: no new forge call, and no surface that
   // cannot read it prints a state for it.
   let consent = null;
+  // Why a pointer file on either branch does not read strictly (pointerProblem), or null. branchPolicies then falls back
+  // to the default folder, whose stale config could read as the team's consent, so none of its values is used: the gate
+  // is off with reason `team`, and every key reads as the defaults, a flow list and a required check included.
+  let pointer = null;
   try {
-    policies = branchPolicies(forge, pr, prefix ?? '');
+    policies = policiesOrPointer(() => branchPolicies(forge, pr, prefix ?? ''));
+    pointer = pointerProblem(policies, pr.base);
+    if (pointer) policies = { ...policies, policy: DEFAULTS, basePolicy: DEFAULTS, policyErrors: [], baseErrors: [] };
     ({ main, policy, policyFiles } = policies);
-    refusing = refusingBranches(policies, pr.base, 'autoMerge');
+    // The pointer's sentence stands for the team's refusal, so no branch is named as refusing the key itself.
+    refusing = pointer ? [] : refusingBranches(policies, pr.base, 'autoMerge');
     includeGuarded = includesGuardedPaths(policies);
     // No policy file merges from another project, whatever the team lifts: the list that lets it merge is one.
     includePolicy = !from && includesPolicyFiles(policies);
-    team = { ...policy.github.autoMerge, allow: refusing.length === 0 };
-    consent = mergeConsent({ repo: pr.repo, base: pr.base, ...policies });
+    team = { ...policy.github.autoMerge, allow: !pointer && refusing.length === 0 };
+    // The grant was not read either: `unreadable`, never `none`, which says the team committed none.
+    consent = mergeConsent({ repo: pr.repo, base: pr.base, ...policies, ...(pointer ? { unread: pointer } : {}) });
   } catch (error) {
     return fail(error.message);
   }
@@ -1456,9 +1538,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let why = { team: allowLine, local: localLine }[reason] ?? null;
   // The other repository's team must list this run's repository, on both branches, before anything else counts.
   // Its files that supply that list are regular files on both branches: the forge's file read follows a link.
-  const unlisted = from ? [...fromProjectsProblems(policies, pr.base, from)] : [];
-  const foreign = from ? unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
-  if (foreign) [effective, reason, why] = [false, 'team', foreign];
+  const unlisted = from && !pointer ? [...fromProjectsProblems(policies, pr.base, from)] : [];
+  const foreign = from ? (pointer ? null : unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo)) : stray;
+  if (pointer) [effective, reason, why] = [false, 'team', `the team's github.autoMerge could not be read (${pointer})`];
+  else if (foreign) [effective, reason, why] = [false, 'team', foreign];
   // A session needs a delivery path for the merge guard before the gate can recommend a command. This is separate from
   // permission to run that command. No affirmative capability, no merge: a process no adapter claims (UNKNOWN_HOST) is
   // one whose host variables may simply have been unset, which an agent controls, so it is refused like any host that
@@ -1823,7 +1906,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
-      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
+      // Under a pointer that does not read strictly no branch's check lists were read, so there is nothing to compare.
+      ['checks', () => !pointer && ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
       // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
       ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],

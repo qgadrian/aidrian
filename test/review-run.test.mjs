@@ -687,7 +687,7 @@ test('a merge at the cap gets no carry when the forge\'s base commit does not ho
   for (const [name, oid] of [['a forge base behind the merged commit', (r) => r.git('rev-parse', 'main~1')], ['no base commit', () => undefined], ['one this checkout has not fetched', () => 'e'.repeat(40)]]) {
     const { r, capped } = await atCapRepo(t);
     r.git('merge', '-q', '--no-edit', 'main');
-    r.forged.oid = oid(r);
+    r.forge.forged.oid = oid(r);
     const step = await r.step({ exec: clean });
     assert.equal(step.carried_from, undefined, name);
     assert.notEqual(readLocalState(r.project, 7).outcome.carried_from, capped.head, name);

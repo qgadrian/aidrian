@@ -55,7 +55,9 @@ export function repo(t, { baseConfig = { version: 1 }, change, headConfig, baseF
   const forge = {
     visibility: () => 'PRIVATE',
     pull: () => ({ author_association: 'MEMBER', base: { repo: { fork: false } } }),
-    // The forge's base commit: main's tip unless a case sets `forged.oid`, which may be any value the forge returns.
+    // The forge's base commit: main's tip unless a case sets `forge.forged.oid`, which may be any value the forge returns.
+    forged,
+    // process-proof: the forge's base commit follows main's tip at every read, as after a push to the base.
     change: () => ({ number: 7, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', baseRefOid: 'oid' in forged ? forged.oid : git('rev-parse', 'main'), url: 'https://github.com/o/r/pull/7', isCrossRepository: false }),
     repo: () => 'o/r',
     conversationComments: () => comments,
@@ -83,7 +85,7 @@ export function repo(t, { baseConfig = { version: 1 }, change, headConfig, baseF
       console.log = log;
     }
   };
-  return { dir, git, write, forge, forged, comments, project, step, cli, commit: (msg = 'next') => (git('add', '-A'), git('commit', '-q', '-m', msg), git('rev-parse', 'HEAD')) };
+  return { dir, git, write, forge, comments, project, step, cli, commit: (msg = 'next') => (git('add', '-A'), git('commit', '-q', '-m', msg), git('rev-parse', 'HEAD')) };
 }
 
 export const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });

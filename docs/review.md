@@ -1233,7 +1233,9 @@ it runs, and the wait asks it to run only on a new head, so threads resolved aft
 All of these must hold on the head: the card reads `has_any_findings` true and `has_unresolved_findings` exactly true
 or false, and where it reads true the resolved threads below are read over it; the card's `security_review` is absent, null, or only nulls, or is completed with
 `has_unresolved_findings` exactly false; the comment is the clean receipt; every review of that commit by the bot is an
-approval with no inline comment; and every review thread the bot opened on the pull request is resolved. The bot's pass
+approval with no inline comment; and every review thread the bot opened on the pull request is resolved, with at least
+one such thread where the card reads `has_unresolved_findings` true, since no bot thread at all, or only other people's,
+shows nothing of the bot's was answered: a finding that lived only in a review body opens no thread. The bot's pass
 then has no open finding, the signal carries `clean` and `settled_finding`, and every step result that counts the
 answer, a clean base merge that carries it included, carries `human_merge`: one line that says the card still records an
 earlier finding, that the bot has nothing left to fix, and that the Human merges, because [merge trust](#merge-trust)
@@ -2427,8 +2429,10 @@ cannot tell refuses. The guard and `aidrian pr auto-merge` both hold it.
    every edit of the card the bot's, its last editor and anyone who deleted an edit from its history included. A card of
    the head with either flag not false is refused with that reason, and no receipt or resolved thread changes that. The
    review loop is looser on one card: with `has_any_findings` true it can settle the head once every bot thread is
-   resolved (a settled bot answer, under [Rounds](#rounds)), and its result says the Human merges. The refusal here says
-   the same, since a later review may never clear that flag. Merge trust does not follow the loop because the threads
+   resolved (a settled bot answer, under [Rounds](#rounds)), and its result says the Human merges. The refusal here
+   says the same only with `has_unresolved_findings` false, since a later review may never clear that flag; with both
+   flags true it says to fix the finding and let the bot review the new head, and that refusal comes before the loop's
+   Human merge line. Merge trust does not follow the loop because the threads
    it would read over the card are ones a session can resolve by hand. A pull request the bot commented on merges
    unattended once the bot's card of the head reads both flags false. A review of that commit by the bot in any other
    state, a dismissed one included, keeps it off. A clean receipt or a 👍 never counts. The receipt names a 10-hex short commit, which a commit ground to

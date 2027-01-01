@@ -168,7 +168,8 @@ const holdsFinding = (review) => review.has_any_findings !== false || review.has
 // Whether the threads may settle a card's finding: `has_any_findings` true beside a `has_unresolved_findings` that is
 // true or false. The card is written when the bot's run ends, so a thread resolved after it leaves the unresolved flag
 // true on an unchanged head until the next run, which only a new head asks for; the live threads are read over that
-// flag. Any other value, a missing one included, settles nothing.
+// flag, and only when at least one of them is the bot's and resolved (threadsResolved `proven`). Any other value, a
+// missing one included, settles nothing.
 const recordsFinding = (review) => recordsEarlierOnly(review) || (review?.has_any_findings === true && review.has_unresolved_findings === true);
 
 // Whether a card's security review leaves the bot nothing to answer: the card has none, holds only nulls for it, or says it
@@ -183,8 +184,10 @@ const inlineOf = (reviewComments, review) => reviewComments.filter((c) => c.pull
 
 // Whether every review thread the reviewer opened is resolved, by `threads()`, the forge's findingThreads of the whole
 // pull request. A read that fails, a list without the thread of one of the reviewer's own comments, and an open thread
-// whose opener is unknown all answer no.
-const threadsResolved = (threads, reviewComments, reviewer) => {
+// whose opener is unknown all answer no. With `proven`, at least one thread the reviewer opened must also be resolved: an
+// empty list, or one of other people's threads alone, shows nothing of the bot's was answered, so it cannot read over a
+// card that still says its finding is unresolved (one that lived only in a review body opened no thread).
+const threadsResolved = (threads, reviewComments, reviewer, proven = false) => {
   let list = null;
   try {
     list = threads?.();
@@ -196,7 +199,9 @@ const threadsResolved = (threads, reviewComments, reviewer) => {
     const opener = thread?.comments?.[0]?.user?.login;
     return typeof opener === 'string' && !sameBot(opener, reviewer);
   };
-  return whole && list.every((thread) => thread?.resolved === true || byAnother(thread));
+  const byReviewer = (thread) => sameBot(thread?.comments?.[0]?.user?.login, reviewer);
+  return whole && list.every((thread) => thread?.resolved === true || byAnother(thread))
+    && (!proven || list.some((thread) => thread?.resolved === true && byReviewer(thread)));
 };
 
 // Process exit code for a terminal status.
@@ -360,7 +365,8 @@ export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], r
   // own, so a receipt beside it is open review work (the bot's earlier threads still stand).
   // `settled_finding`, with `clean`: the card records a finding (recordsFinding) and holds no open security review, the
   // comment is the clean receipt, no review of that commit by the bot says otherwise (one that is not an approval, or has
-  // an inline comment), and every thread of its is resolved, so the bot has nothing left to fix. Merge trust still
+  // an inline comment), and every thread of its is resolved, with at least one of them where the card's unresolved flag
+  // is true, so the bot has nothing left to fix. Merge trust still
   // refuses the card. `threads_open`, with `holds_finding`: the threads alone keep it from that.
   // `card_pending`: a clean receipt with no vouching card while the card still runs a review is not yet an answer, so
   // the wait goes on (`answers`) until the card completes or the wait times out.
@@ -368,7 +374,7 @@ export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], r
   const objected = (sha) => reviews.some((r) => r.user?.login === reviewer && typeof r.commit_id === 'string' && sameCommit(r.commit_id, sha) && (r.state !== 'APPROVED' || inlineOf(reviewComments, r).length > 0));
   const answered = card !== null && recordsFinding(card) && securityDone(cardState(newestCard(issueComments, reviewer).body).security_review)
     && isCleanReceipt(comment.body) && !objected(card.commit_sha);
-  const settled = answered && threadsResolved(threads, reviewComments, reviewer);
+  const settled = answered && threadsResolved(threads, reviewComments, reviewer, card.has_unresolved_findings === true);
   const holds = card !== null && holdsFinding(card) && !settled;
   const receipt = kind === 'comment' && card === null && isCleanReceipt(comment.body);
   const pending = receipt && cardRunning(issueComments, reviewer, commit, since);

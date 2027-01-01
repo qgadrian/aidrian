@@ -1496,6 +1496,11 @@ test('latestBotSignal: a clean receipt beside a card written before its threads 
   assert.deepEqual(read(() => [threadBy(BOT_NAME, false)]), WAITS, 'the only bot thread open');
   assert.deepEqual(read(() => { throw new Error('gh: HTTP 502'); }), WAITS, 'a read that fails');
   assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], { reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 63, user: BOT, pull_request_review_id: 5 }] }), WAITS, 'a bot comment with no thread in the list');
+  // With the unresolved flag true, no resolved bot thread is no evidence the finding was answered: it may have lived only
+  // in a review body, which opens no thread.
+  assert.deepEqual(read(() => [], { reviewComments: [] }), WAITS, 'no thread at all');
+  assert.deepEqual(read(() => [threadBy('adrian', true, 70), threadBy('adrian', false, 71)], { reviewComments: [] }), WAITS, 'only human threads');
+  assert.deepEqual(read(() => [threadBy('adrian', false, 70), threadBy(BOT_NAME, true)]), [true, true, undefined, undefined, head], 'an open human thread beside a resolved bot thread');
   // A review of the head by the bot with an inline comment is a finding of this run, whatever its thread says.
   const onHead = { reviews: [{ id: 6, user: BOT, submitted_at: T(6), commit_id: head, state: 'COMMENTED' }], reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 64, user: BOT, pull_request_review_id: 6 }] };
   assert.deepEqual(read(() => [threadBy(BOT_NAME, true), threadBy(BOT_NAME, true, 64)], onHead), [undefined, undefined, true, undefined, head], 'an inline comment on the head, its thread resolved');

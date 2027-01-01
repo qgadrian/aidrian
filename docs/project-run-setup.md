@@ -216,7 +216,8 @@ named ([Tracker](config.md#tracker)). The preflight cannot read the tracker itse
 adapter lists such names it prints `ask tracker:`, which the driver answers from the tools its own connection
 offers. A connection missing either write tool the line names, `save_issue` or `save_comment` for Linear, is a
 blocker, and so is one that offers only the PascalCase tools. Connect the tracker's server that offers both of the
-run's write tools, or run the issues without a project run. Supporting project runs on that connection is not planned yet.
+run's write tools, or run the issues without a project run.
+Driving a project run through the PascalCase tools would take a separate redesign of how a run names, moves, and labels an issue.
 
 ## The decision label
 

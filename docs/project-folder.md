@@ -1198,9 +1198,12 @@ A decision that changes what any slice must do is content, so it never goes in a
   repeats of one plan bring that rewrite on. The cap counts each row as JSON, with its newline: 58 bytes plus the
   plan name, and one more for each `"` in it, which JSON escapes. Another plan's only row, of `p` bytes, stays while
   the `k` rows of repeats after it, each of `r` bytes, leave room for it, `k × r + p ≤ 8192`. So it can go at the
-  repeat after `⌊(8192 − p) / r⌋ + 1` of them, whatever the record held before: after as few as 15 repeats, where
-  both names are 255 bytes of `"` and the rows 565 and 564 bytes, the longest a plan name makes; 27 with 255-byte
-  names of no `"`, 313-byte rows; and 86 with 96-byte rows, a 38-byte name, a common length. Within 2 hours, the
+  repeat after `⌊(8192 − p) / r⌋ + 1` of them, whatever the record held before. The longest name a mark can record is
+  229 bytes on a file system whose names hold 255: `aidrian plan set` and `record` write the plan through a
+  temporary file `.<name>.<pid>.<12 hex>.tmp` beside it, 26 bytes longer than the name for a 7-digit process id, and
+  a longer name fails there, before any mark. So it can go after as few as 16 repeats, where the repeated plan's name
+  is 226 `"` and `.md`, and the other's 225 `"` and `a.md`, rows of 513 and 512 bytes; 29 with two 229-byte names of
+  no `"`, 287-byte rows; and 86 with 96-byte rows, a 38-byte name, a common length. Within 2 hours, the
   warning then misses that session for the other plan, and the snapshot counts one plan where it marked two.
   Exit 0 then prints the [warning](#another-session-marked-the-plan) on stderr, when it names anything, and nothing more.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),

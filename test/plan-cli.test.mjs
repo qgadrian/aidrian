@@ -698,12 +698,29 @@ test('records the session that marked the plan, on each host, for set and record
   }
 });
 
+// The longest plan name `aidrian plan` can mark on a file system whose names hold 255 bytes: it writes the plan
+// through `.<name>.<pid>.<12 hex>.tmp`, 26 bytes past the name for a 7-digit process id, which is longer than its lock
+// and its released lock (`<name>.lock.1.released`, 16 bytes past it). The record itself takes 255 (isPlanName), so the
+// floors the docs state are for this length.
+const LONGEST_MARKED = 255 - '..0000000.000000000000.tmp'.length;
+
+test('plan set marks a plan of the longest name the CLI can write, all `"`, and records its row', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a \`"\` in a file name` }, async (t) => {
+  const name = `${'"'.repeat(LONGEST_MARKED - 3)}.md`;
+  assert.equal(Buffer.byteLength(name), 229);
+  const fx = fixture(t, PLAN, name);
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_long' };
+  const set = await fx.run.as(env, 'set', fx.file, 'S1', 'in_progress');
+  assert.deepEqual([set.status, set.stderr], [0, ''], 'the plan is marked');
+  assert.deepEqual(planMarks(fx, 'ses_long').map(({ plan }) => plan), [name], 'and the mark recorded');
+});
+
 // Every mark appends, so one plan marked again and again brings on the rewrite at 16 KiB, which keeps the new row and
 // the newest earlier rows that fit in 8 KiB, counted as serialized JSON lines: another plan's only row, of p bytes,
 // goes once k repeat rows of r bytes after it pass k * r + p > 8192. docs/project-folder.md#marking-a-plan states the
-// floor, the fewest repeats after it that can drop it, whatever the record held before, floor((8192 - p) / r) + 2:
-// 15 for the longest rows a plan name makes, 252 `"` and `.md`, which JSON escapes to 565 bytes, beside a 564-byte
-// row; 27 for 255-byte names of no `"` (313 bytes); 86 for 96-byte rows. The case pins each by running the writer:
+// floor, the fewest repeats after it that can drop it, whatever the record held before, floor((8192 - p) / r) + 2,
+// for names of at most LONGEST_MARKED bytes, the longest the CLI marks (the case below): 16 for 226 `"` and `.md`,
+// which JSON escapes to 513 bytes, beside 225 `"` and `a.md`, 512 bytes; 29 for two 229-byte names of no `"`
+// (287 bytes); 86 for 96-byte rows. The case pins each by running the writer:
 // over every size the record can hold before the other plan's mark for the long rows, and for the short ones over
 // the sizes whose first rewrite comes near the floor, since a record that rewrites sooner keeps the row and then
 // needs half the cap's worth of repeats more.
@@ -712,8 +729,8 @@ test('repeats of one plan drop another plan`s only row no sooner than the floor 
   t.after(() => rmSync(state, { recursive: true, force: true }));
   const bytes = (plan) => Buffer.byteLength(`${JSON.stringify({ at: new Date(0).toISOString(), kind: 'plan', plan })}\n`);
   const half = PLANS_MAX_BYTES / 2;
-  // No name makes a longer row: past 255 bytes, or with a `\`, the other character JSON escapes that a name may hold
-  // (a hidden one is refused), the mark is refused.
+  // The record's own bound, beyond the CLI's: past 255 bytes, or with a `\`, the other character JSON escapes that a
+  // name may hold (a hidden one is refused), the mark is refused, so no name escapes to more than two bytes a `"`.
   for (const refused of [`${'"'.repeat(253)}.md`, `${'\\'.repeat(10)}.md`]) assert.equal(recordPlanMark({ state, checkouts: [], session: 'ses_refused', plan: refused }), false);
   let sessions = 0;
   // The repeats of `repeated` after the one mark of `other` that drop that mark, over a record that held `before`
@@ -736,8 +753,8 @@ test('repeats of one plan drop another plan`s only row no sooner than the floor 
     return Infinity;
   };
   const cases = [
-    [`${'"'.repeat(252)}.md`, `${'"'.repeat(251)}a.md`, 565, 564, 15, 'all'],
-    [`${'x'.repeat(252)}.md`, 'other-plan.md', 313, 71, 27, 'all'],
+    [`${'"'.repeat(LONGEST_MARKED - 3)}.md`, `${'"'.repeat(LONGEST_MARKED - 4)}a.md`, 513, 512, 16, 'all'],
+    [`${'x'.repeat(LONGEST_MARKED - 3)}.md`, `${'x'.repeat(LONGEST_MARKED - 4)}a.md`, 287, 287, 29, 'all'],
     [`${'y'.repeat(35)}.md`, 'other-plan.md', 96, 71, 86, 'near'],
     [`${'y'.repeat(31)}"""".md`, `${'y'.repeat(30)}""""z.md`, 100, 100, 82, 'near'],
   ];

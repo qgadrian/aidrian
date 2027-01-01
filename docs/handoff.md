@@ -1350,7 +1350,9 @@ a `reason:` line, exit 0, for a session that:
 - has no session id the host tells the command;
 - runs on a host that cannot end a session from inside it: Codex, where a background session exits once its turn ends,
   and OpenCode, where a session the background route started stays open after its work
-  ([Idle sessions](#idle-sessions)). For this reason alone, a third line follows:
+  ([Idle sessions](#idle-sessions)). A third line follows this reason, and no other, only for a session the
+  background route started, by its chain floor, that no Human typed into since, that is no project run's issue
+  session, and that started no successor and starts none right now, each read as in the list below:
   `safe to close: this session's work is done; close it if it is still open.`;
 - a Human attends, as the host tells it;
 - has no transcript the host keeps where the Stop hook can trust it (the adapter's `trustedTranscript`), as on Claude
@@ -1367,9 +1369,11 @@ An issue a project run's driver started is no next hop: a driver that ends its r
 
 The `session-continue` skill ends its final report with the `safe to close:` line when the command prints it, so the
 person reading the session sees that closing it loses nothing. The line never says the session ended, and never tells
-anyone to close one that exited already. No other reason prints it: a session a Human typed into, or one whose successor
-decides how it ends, is not the person's to close. When the command exits with an error, the skill says so and ends the
-report with the same line, since the work is done and the session may stay open.
+anyone to close one that exited already. No other reason prints it, and on such a host neither does a session the
+handoff route did not start in the background, an ordinary one included: a session a Human typed into, or one whose
+successor decides how it ends, is not the person's to close. When the command exits with an error, the skill says so
+and ends the report with the same line, since the skill's own step runs only in a background continuation whose work
+ended with its final report and no new handoff, so the work is done and the session may stay open.
 
 A request the store cannot record exits 1. A subagent may not run it, and neither a subagent nor a session no Human
 attends may run it with a variable the command line sets, since a session id it chooses would end another session

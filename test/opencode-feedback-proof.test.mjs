@@ -114,8 +114,11 @@ test('the skill text the model receives must keep its draft rule for owed produc
     stripped.replace('leave it a draft and say why.', `leave it a draft and say why.\n### Example\n${example}`),
     skill.replace(/^## \d+\. Summary$/mu, '## 7. Wrap-up'), `${skill}\n${decision}\n`,
     `${stripped}\n\`\`\`markdown\n${decision}\n\`\`\`\n`,
-    skill.replace(decision, `~~~markdown\n${decision}\n~~~`)]) {
+    skill.replace(decision, `~~~markdown\n${decision}\n~~~`), skill.replace(decision, ` \`\`\`markdown\n${decision}\n \`\`\``),
+    `${stripped}\n\`\`\`\`markdown\n\`\`\`\n${decision}\n\`\`\`\`\n`]) {
     assert.ok(text.includes(rule));
     assert.throws(() => verifySkillText(text), assert.AssertionError);
   }
+  // A real Summary after a four-backtick example that holds a literal three-backtick line still counts.
+  verifySkillText(skill.replace(decision, `\`\`\`\`markdown\n\`\`\`\n## 7. Summary\n\`\`\`\`\n\n${decision}`));
 });

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { fencedLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
 
 const read = file => readFileSync(file, 'utf8');
 const repo = 'probe/fixture';
@@ -129,10 +130,11 @@ const READY = ['## 7. Summary', '',
 ].join('\n');
 
 export function verifySkillText(text) {
-  const live = text.replace(/^(```|~~~)[^]*?(?:^\1|(?![^]))/gmu, '').split(/^(?=## )/mu);
-  const sections = live.filter(part => part.startsWith(`${READY.split('\n')[0]}\n`));
-  assert.equal(sections.length, 1, 'the skill text must hold one Summary heading outside code fences');
-  assert.ok(sections[0].startsWith(READY), 'pr-review-loop\'s Summary must start with its ready decision');
+  const lines = text.split(/\r?\n/u);
+  const fenced = fencedLines(text);
+  const at = lines.flatMap((line, i) => (!fenced[i] && line === READY.split('\n')[0] ? [i] : []));
+  assert.equal(at.length, 1, 'the skill text must hold one Summary heading outside code fences');
+  assert.ok(lines.slice(at[0]).join('\n').startsWith(READY), 'pr-review-loop\'s Summary must start with its ready decision');
 }
 
 function prepare(project, auto) {

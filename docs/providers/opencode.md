@@ -6090,8 +6090,10 @@ On OpenCode 2.6.7 the skill description run printed
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
   command in an independent shell. Run Human decisions there too, along with comment updates
-  after a re-check that retained an older record head. For each decision, give the Human the question and the
-  commands that `items --json` lists in the item's `ask`, each value it needs filled in; they run as printed there.
+  after a re-check that retained an older record head. For each decision, follow the skill's
+  [post-and-ask procedure](../../plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md): with the question
+  dialog, ask first, then hand over only the chosen command, filled in; with none, list the unanswered choices with their
+  command templates from the item's `ask`.
   Read in the 2.6.7 source on 2026-12-23, not checked live: the [question tool](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)
   asks through a session form and returns the chosen labels as its result, which `execute.after` gives the plugin. But any
   client with the server's password may answer that form (`POST /api/session/{sessionID}/form/{formID}/reply`), and neither

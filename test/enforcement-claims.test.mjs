@@ -167,6 +167,17 @@ test('the verified-question path runs through human_answer, which a session can 
     assert.doesNotMatch(text, /verified question tool/iu, `${name} asks in the host's dialog, verified or not`);
   }
   assert.doesNotMatch(personas, /on a host whose answers no hook reads, it lists each question/u, 'an attended own-shell run still asks');
+  // Review of #1511, round 3: post-and-ask.md is the one statement of the ask-then-fill procedure and the quoting rule.
+  // A doc links to it and states the two branches; none restates the quoting, which a copy got wrong twice.
+  const opencode = flat('docs/providers/opencode.md');
+  const link = (up) => `[post-and-ask procedure](${up}plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md)`;
+  for (const [name, text, up] of [['docs/config.md', config, '../'], ['docs/providers/opencode.md', opencode, '../../'], ['docs/personas.md', personas, '../']]) {
+    assert.ok(text.includes(link(up)), `${name} links to the one statement`);
+    assert.doesNotMatch(text, /value in single quotes|replaced by `=`|shell-quoted as one argument/u, `${name} restates no quoting rule`);
+  }
+  assert.doesNotMatch(opencode, /give the Human the question and the commands/u, 'the OpenCode guide skips no dialog');
+  assert.ok(config.includes('With the host\'s question dialog, the session asks each decision first, then hands over only the command the Human chose, filled in as that procedure says. With no dialog, it lists the unanswered choices with their command templates.'), 'docs/config.md keeps the two branches apart');
+  assert.ok(opencode.includes('with the question dialog, ask first, then hand over only the chosen command, filled in; with none, list the unanswered choices with their command templates'), 'the OpenCode guide keeps the two branches apart');
   assert.match(flow, /With the Human present, ask each decision first all the same, in the host's question dialog: asking is allowed here, and only recording is the Human's own shell's\. Then hand one filled command per item for their own shell, run from this same project checkout, whose remotes and state the command reads, as the skill's `references\/post-and-ask\.md` says/u);
   assert.match(flow, /then hand the `accepted` command filled with their reason, for their own shell in this same project checkout\./u);
   assert.match(flow, /Leave limited posting there too, even in an attended run\./u);

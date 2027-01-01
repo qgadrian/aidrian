@@ -942,6 +942,8 @@ reads, so it never causes `fix_required` or `round_limit` alone.
 - **A count never hides a finding inside the change.** Once a pass's list holds a finding outside the change, its
   `open` is never below the listed findings that block. So an attest that gives counts alone over the kept list, and
   already leaves the outside finding out, is not lowered a second time when the next step flags that finding again.
+  One exception: when such an attest also counts a finding its list does not name as open, the next step can subtract
+  that unlisted blocker, since the floor counts only listed findings; the gate-level attest still holds the merge.
 - **Security and medium fixes stay blocking.** A finding marked `security`, one of `high` or `critical` severity, one
   from a pass the plan holds to the security reviewer, which marks every finding it reports, and one of `medium`
   severity the table says to fix (`fix_now`) or has not rated (`needs_axis`, or no disposition at all, as an exec
@@ -954,9 +956,12 @@ reads, so it never causes `fix_required` or `round_limit` alone.
 - **Reported.** Every step result that runs the stages carries `pre_existing`, a list of `{ pass, id, title, file,
   line, severity }`, empty when there is none. The summary comment lists them per pass under **Outside this change
   (not counted)**. In the finding index the entry is `accepted` with `pre_existing: true`: its row reads
-  `outside this change`. It gets no inline thread, since only a blocking finding does; a thread an earlier head gave it
-  is answered `Outside this pull request's change.` and resolved. Accepted is no closed state, so a later head that
-  changes the file opens the entry, and any such thread, again.
+  `outside this change`. On a public repository the posted copy drops `pre_existing` from pass findings and index
+  entries, so the public summary has no such section and shows the entry as plainly `accepted`; the local record and a
+  private copy keep it, and a handover on another machine that misreads it refuses.
+  It gets no inline thread, since only a blocking finding does; a thread an earlier head gave it is answered
+  `Outside this pull request's change.` and resolved.
+  Accepted is no closed state, so a later head that changes the file opens the entry, and any such thread, again.
 
 A finding accepted above low by the table keeps its hold on the merge for the Human wherever its file is
 ([The reviewer's axes](#the-reviewers-axes)). Rulings, carried rulings, the review bot's count, and a flow's violated

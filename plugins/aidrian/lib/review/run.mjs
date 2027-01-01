@@ -52,7 +52,7 @@ import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
 import { reviewSettings } from './config.mjs';
 import { baseReviewAt } from './in-force.mjs';
-import { answerPending, CAPPED, emptyState, FINISHED, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
+import { answerPending, CAPPED, emptyState, FINISHED, isSettings, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
@@ -106,6 +106,7 @@ async function stepOnce(opts, { project, config, env = process.env, forge = forg
     quotaStop: (pass, stage, reason, extra) => quotaStop(s, pass, stage, reason, extra),
   });
   const ended = await prepareStep(s);
+  if (!ended) reuseUnderSettings(s);
   const result = ended ?? await runStages(s);
   if (s.independence) result.independence = s.independence();
   return withPosts(s, result);
@@ -298,7 +299,12 @@ function settle({ project, root, repo, n, state, deletes, baseTip, info }, resul
   const decide = (taken) => {
     if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
     const settings = FINISHED.has(result.status) ? plannedSettings(project, baseTip, info?.baseRefName) : null;
-    noteOutcome(state, settings ? { ...result, settings } : result, (a, b) => isAncestor(root, a, b), repo);
+    // A carried review stands on the review it carries: when that one was planned under other settings than the base
+    // holds now, the carry records none, so the gate refuses it. The carry's own check (step.mjs baseReviewMoved) reads
+    // the base from the reviewed head's merge base, which a change made and undone since can hide.
+    const prior = state.outcome;
+    const moved = typeof result.carried_from === 'string' && FINISHED.has(prior?.status) && isSettings(prior.settings) && prior.settings.digest !== settings?.digest;
+    noteOutcome(state, settings && !moved ? { ...result, settings } : result, (a, b) => isAncestor(root, a, b), repo);
   };
   writeLocalState(project, state, { repo, removed, decide, settleExtensions: true });
   return result;
@@ -313,6 +319,26 @@ export function plannedSettings(project, baseTip, branch) {
   if (typeof baseTip !== 'string' || typeof branch !== 'string' || branch === '') return null;
   const review = baseReviewAt(project, baseTip);
   return review ? { branch, ...reviewSettings(review) } : null;
+}
+
+// The pass results the stages of this step may reuse, under the review settings the base holds now: none recorded
+// before those settings were first seen on this record. `state.settingsSeen` is { digest, at }, the digest of the base's
+// `review` group (plannedSettings) and when a step first planned under it; a step that finds another digest, or none
+// on record, sets it to now. A result of this head step.mjs resultFor would reuse, whose `at` is earlier, then runs
+// again, so a review the gate refused for settings that moved (pr-auto-merge.mjs settingsProblem) is not certified
+// again by results judged under the old ones, a reviewer redefined under the same pass id included. A result with no
+// `at` is reused as before. A base with no readable settings leaves reuse as step.mjs decides it.
+function reuseUnderSettings(s) {
+  const now = plannedSettings(s.project, s.baseTip, s.info?.baseRefName);
+  if (!now || !isObject(s.state)) return;
+  const seen = isObject(s.state.settingsSeen) && s.state.settingsSeen.digest === now.digest && typeof s.state.settingsSeen.at === 'string'
+    ? s.state.settingsSeen : { digest: now.digest, at: new Date().toISOString() };
+  s.state.settingsSeen = seen;
+  const reuse = s.resultFor;
+  s.resultFor = (pass) => {
+    const result = reuse(pass);
+    return result && typeof result.at === 'string' && result.at < seen.at ? null : result;
+  };
 }
 
 // The statuses the step returns without deciding on the passes' results: nothing recorded meanwhile changes them.

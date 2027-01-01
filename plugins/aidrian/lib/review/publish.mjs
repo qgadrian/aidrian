@@ -448,8 +448,12 @@ function withoutLocal(state) {
   }
   for (const note of Object.values(isObject(view?.dispatched) ? view.dispatched : {})) if (isObject(note)) delete note.listed;
   // What stopped the review at the round cap, and the judge's agent id and recording session of each waiver, are this
-  // machine's alone: auto-merge reads them here, never from a posted copy.
-  if (isObject(view?.outcome)) delete view.outcome.cap;
+  // machine's alone: auto-merge reads them here, never from a posted copy. So are the review settings a finished review
+  // was planned under (state.mjs noteOutcome `settings`), which auto-merge compares with the branches' now.
+  if (isObject(view?.outcome)) {
+    delete view.outcome.cap;
+    delete view.outcome.settings;
+  }
   for (const round of Array.isArray(view?.rounds) ? view.rounds : []) if (isObject(round)) delete round.cap;
   for (const entry of Array.isArray(view?.waivers) ? view.waivers : []) {
     if (!isObject(entry)) continue;

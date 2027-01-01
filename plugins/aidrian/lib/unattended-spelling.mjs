@@ -5,7 +5,8 @@
 import path from 'node:path';
 
 import { checkDeadline } from './deadline.mjs';
-import { expandKnown, foldCase, globParts, systemPath } from './fs.mjs';
+import { expandKnown } from './expand-known.mjs';
+import { foldCase, globParts, systemPath } from './fs.mjs';
 import { GLOB_WORD } from './glob-links.mjs';
 import { shellPlain } from './shell-lex.mjs';
 
@@ -38,8 +39,8 @@ const BARE_CD = /(?<![\w$./=-])cd(?=[ \t]*(?:[\n;&|<>]|$))/gu;
 
 // `command` with the home folder of each folder change written out, as { command, folders }, since the lexer follows a
 // `cd` to a plain path alone: a relative write after `cd ~/.ssh` was judged in the folder before it. The home folder is
-// the one `env` names, and stays as spelled in a command that sets HOME (fs.mjs expandKnown). `folders` are those a
-// change names, as spelled, that lie past no link, so a `..` from one lands where its text says.
+// the one `env` names, and stays as spelled in a command that sets, clears, or removes HOME (expand-known.mjs).
+// `folders` are those a change names, as spelled, that lie past no link, so a `..` from one lands where its text says.
 export function spellHome(command, env) {
   const home = expandKnown('~', env, command);
   if (!PLAIN_FOLDER.test(home)) return { command, folders: [] };

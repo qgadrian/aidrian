@@ -19,7 +19,8 @@
 
 import path from 'node:path';
 
-import { expandKnown, joinSpelled } from '../fs.mjs';
+import { expandKnown } from '../expand-known.mjs';
+import { joinSpelled } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { fileEditOf, isFileEditTool } from '../hosts/index.mjs';
 import { bashTargets, bashWrites } from './main-checkout/bash-writes.mjs';
@@ -43,15 +44,15 @@ export function check(command, { cwd = process.cwd(), env = process.env } = {}) 
 
 // A write whose target is built from a variable, from a shell that may be in a guarded main checkout: the deny reason,
 // or null. Only `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` are read, from the hook's environment, which the
-// session's shell starts with, unless the command sets that variable itself (fs.mjs expandKnown), so
-// `"$TMPDIR/a"` is judged where it leads. A target that still holds a `$` or a backtick, as `"$S/x"`, a loop's variable,
-// or `$(…)`, is blocked, unless the literal path before its first `$` is an absolute folder outside every guarded main
+// session's shell starts with, unless the command sets, clears, or removes it (expand-known.mjs), so
+// `"$TMPDIR/a"` is judged where it leads. One the line only clears or removes, by `env -i`, `env -u`, or a `sudo`
+// reset, is judged both unread and from the hook's environment, since the outer shell may expand it first.
+// A target that still holds a `$` or a backtick, as `"$S/x"`, a loop's variable, or `$(…)`, is blocked, unless the literal path before its first `$` is an absolute folder outside every guarded main
 // checkout, as `/tmp/$x` is: it may name a tracked file. A variable the line assigns is not read, since whether the
 // assignment runs, and in which shell, the command text does not say.
 function expansionDenial(command, cwd, env) {
   for (const write of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true })) {
     if (!write.expansion) continue;
-    const text = expandKnown(write.text, env, command);
     // After a directory change, the shell is where the rule's own walk says (afterChanges), a worktree's trusted `cd`
     // taken as done; none when the line starts in no guarded main checkout.
     const walk = write.cds.length ? afterChanges(write.cds) : null;
@@ -61,20 +62,29 @@ function expansionDenial(command, cwd, env) {
     const through = (dir) => write.via.reduce((at, token) => path.resolve(at, token.text), dir);
     let dirs = write.dirs.length ? write.dirs : [cwd];
     if (walk) dirs = write.via.some((token) => token.dynamic) ? walk.at : walk.at.map(through);
-    if (!/[$`]/u.test(text)) {
-      const files = dirs.map((dir) => joinSpelled(dir, text));
-      const denial = decide(files, cwd, false, 'this command writes') ?? (REMOVERS.has(write.program) ? holdsMainDenial(files, cwd, 'this command removes or moves') : null);
+    // A variable the line clears for what a command runs may still be expanded by the outer shell with the session's
+    // value, as in `env -i rm -rf "$HOME"`: the target is judged both ways, and either reading's denial stands.
+    const texts = new Set([expandKnown(write.text, env, command), expandKnown(write.text, env, command, { cleared: false })]);
+    for (const text of texts) {
+      const denial = expandedDenial(write, text, dirs, cwd);
       if (denial) return denial;
-      continue;
     }
-    const main = dirs.map((dir) => guardedMain(dir)).find(Boolean);
-    if (!main) continue;
-    const literal = text.slice(0, text.search(/[$`]/u));
-    const folder = literal.endsWith(path.sep) ? literal : path.dirname(literal);
-    if (path.isAbsolute(literal) && !guardedMain(existingFolder(folder))) continue;
-    return reason(`Blocked: this command writes '${write.text}', a path built from a variable this rule cannot read, while the shell may be in the main checkout (${main.roots.main}), where it may name a tracked file. Name the path literally.`, main.project, main.config);
   }
   return null;
+}
+
+// One reading `text` of a variable target `write`, from the shell's folders `dirs`: the deny reason, or null.
+function expandedDenial(write, text, dirs, cwd) {
+  if (!/[$`]/u.test(text)) {
+    const files = dirs.map((dir) => joinSpelled(dir, text));
+    return decide(files, cwd, false, 'this command writes') ?? (REMOVERS.has(write.program) ? holdsMainDenial(files, cwd, 'this command removes or moves') : null);
+  }
+  const main = dirs.map((dir) => guardedMain(dir)).find(Boolean);
+  if (!main) return null;
+  const literal = text.slice(0, text.search(/[$`]/u));
+  const folder = literal.endsWith(path.sep) ? literal : path.dirname(literal);
+  if (path.isAbsolute(literal) && !guardedMain(existingFolder(folder))) return null;
+  return reason(`Blocked: this command writes '${write.text}', a path built from a variable this rule cannot read, while the shell may be in the main checkout (${main.roots.main}), where it may name a tracked file. Name the path literally.`, main.project, main.config);
 }
 
 // What removes or moves a path it names: a folder that holds the main checkout goes with it.

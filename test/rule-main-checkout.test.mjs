@@ -1179,3 +1179,36 @@ test('a write through a variable is judged where it leads, and blocked from the 
   // A resolved removal after a cd, and after a wrapper's folder change, is read where the command runs.
   assert.match(at(`cd ${path.join(repo, 'wt/task')} && env -C ${repo}/src rm -rf "$HOME"`, { HOME: '..' }) ?? '', /path built from a variable|holds the main checkout/u);
 });
+
+// `env -i`, `--ignore-environment`, and `env -u` clear HOME for what they run, so the hook's HOME says nothing of the
+// target: `${HOME}src/app.js` with HOME cleared is `src/app.js` in the main checkout.
+test('a variable the line clears is not read from the hook environment', (t) => {
+  const { repo } = fixture(t);
+  const outside = `${tmpdir()}/`;
+  const at = (command, env = { HOME: outside }) => check(command, { cwd: repo, env });
+  const unread = /^Blocked: this command writes '[^']+', a path built from a variable this rule cannot read/u;
+  for (const wrapper of ['env -i', 'env -u HOME', 'env --ignore-environment']) {
+    const command = `${wrapper} sh -c 'echo x > "\${HOME}src/app.js"'`;
+    assert.match(at(command) ?? '', unread, command);
+  }
+  // A name sudo keeps through its reset is still read, and so is a variable no command on the line changes.
+  assert.equal(at(`sudo --preserve-env=HOME sh -c 'echo x > "$HOME/a"'`), null, 'a kept name is not cleared');
+  assert.equal(at('echo x > "$TMPDIR/a"', { TMPDIR: tmpdir() }), null, 'no change on the line');
+});
+
+// The outer shell expands `$HOME` and `$TMPDIR` with the session's value before `env` or `sudo` runs, so a clearing
+// command on the line leaves the hook's reading standing: from a linked worktree, where an unread target passes, the
+// write or removal is still judged where the session's value leads.
+test('a variable the line clears is still judged by the hook environment from a linked worktree', (t) => {
+  const { base, repo } = fixture(t);
+  const at = (command, env) => check(command, { cwd: path.join(repo, 'wt/task'), env });
+  const above = { HOME: `${base}/` };
+  for (const command of ['env -i rm -rf "$HOME"', 'sudo rm -rf "$HOME"', 'env -u HOME rm -rf "$HOME"', 'env -i true; rm -rf "$HOME"']) {
+    assert.match(at(command, above) ?? '', /which holds the main checkout/u, command);
+  }
+  assert.match(at('sudo rm -rf "${TMPDIR}"', { TMPDIR: repo }) ?? '', /which holds the main checkout/u, 'TMPDIR names the main checkout');
+  for (const command of ['env -i true; echo x > "${HOME}src/app.js"', `sudo tee "\${HOME}src/app.js" </dev/null`]) {
+    assert.match(at(command, { HOME: `${repo}/` }) ?? '', /a tracked file/u, command);
+  }
+  assert.equal(at('env -i rm -rf "$HOME/build"', { HOME: path.join(repo, 'wt/task') }), null, 'a worktree path is allowed');
+});

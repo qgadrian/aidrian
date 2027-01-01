@@ -1482,12 +1482,21 @@ folder or `git.mainCheckout.allowWrites` names it. A removal or move (`rm`, `unl
 main checkout's top folder, or of a folder above it, as `rm -rf <main>` or `rm -rf ..` from inside it, is blocked too,
 from a linked worktree of the same repository as well.
 A target built from a variable is read with `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` expanded from the
-hook's environment, which the session's shell starts with, unless the command sets that variable itself, so
-`"$TMPDIR/a"` is judged where it leads. One that still holds a `$` or a backtick, such as `cat > "$S/x"`, a loop's
-variable, or `$(…)`, is blocked while the shell may be in the main checkout, unless the literal path before its first `$`
-is an absolute folder outside it, as `/tmp/$x` is: it may name a tracked file. A variable the line assigns is not read,
-`S=/tmp/x; echo x > "$S/a"` included, since whether an assignment runs, and in which shell, the text does not say:
-name the path literally.
+hook's environment, which the session's shell starts with, unless the command sets, clears, or removes that variable
+itself, so `"$TMPDIR/a"` is judged where it leads. A variable any command on the line changes for what it runs is not
+read from the hook's environment: one it assigns, one `env -i`, `env -u`, `unset`, or a `sudo` reset clears or removes
+(a name `sudo --preserve-env` keeps is still read), any name when an `export` or `unset` names a variable through
+another, and any name when a shell or `eval` runs text the walk cannot read as command lines, such as what a pipe
+feeds a shell. `eval "$X"`, `source`, and `.` are not among those yet. That reading is line-wide, so
+`env -i true; echo x > "$HOME/src/app.js"` is blocked from the main checkout too. The outer shell still expands a
+variable that `env -i`, `env -u`, or a `sudo` reset clears for the program they run, as in `env -i rm -rf "$HOME"`,
+so the rule judges such a target from the hook's environment as well, and either reading's denial stands: from a linked
+worktree too, where an unread target passes.
+A target that still holds a `$` or a backtick, such as `cat > "$S/x"`, a loop's variable, or `$(…)`, is blocked
+while the shell may be in the main checkout, unless the literal path before its first `$` is an absolute folder
+outside it, as `/tmp/$x` is: it may name a tracked file.
+A variable the line assigns is not read, `S=/tmp/x; echo x > "$S/a"` included, since whether an assignment runs,
+and in which shell, the text does not say: name the path literally.
 A file edit whose payload names no file the host's adapter can read, such as a Write with no path or a patch it cannot
 parse, is blocked from the main checkout too, since the rule cannot tell it writes no tracked file.
 
@@ -2268,11 +2277,12 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
     path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
     is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. A `..` from such a folder is placed when
-    no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
-    `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not followed:
+    no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets,
+    clears, or removes `HOME` (as [Main checkout](#main-checkout) lists), a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not followed:
     a relative target after them is judged by its names.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
-    expanded from the hook's environment, unless the command sets that variable itself. One that still holds `$` or a
+    expanded from the hook's environment, unless the command sets, clears, or removes that variable itself, as `env -i`,
+    `env -u`, `unset`, or a `sudo` reset does ([Main checkout](#main-checkout) lists each, line-wide). One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it
     asks git for, as `"$(git rev-parse --git-common-dir)/hooks/x"` does, and by its literal path before the first `$`,
     which must not meet a refused entry or lie outside the places. A bare `"$f"`, `"$out"`, or `"$dir"` has no such

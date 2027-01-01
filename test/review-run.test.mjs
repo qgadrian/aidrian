@@ -1773,6 +1773,7 @@ test('a round holding a blocking finding and a pre_existing one counts only the 
 });
 
 test('a round finding keeps its body, cut to 600 characters, for the looping signal', async (t) => {
+  // process-proof: noteFindings is private to the review step, which writes the round record from a real pull request checkout.
   const r = repo(t, { change: (write) => write('src/app.js', `export const app = 2;\n${'// pad\n'.repeat(29)}`) });
   const long = `${'The remote is bound to the wrong repository. '.repeat(20)}`;
   await r.step({ exec: async () => found({ ...finding, body: long }, { ...finding, line: 20, title: 'the name reads as a number', body: 'short' }) });

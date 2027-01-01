@@ -7,6 +7,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after } from 'node:test';
 
+import { FACT_READS, gitLog } from './git-call-log.mjs';
+import { hookCall } from './hook-call.mjs';
+
 // The hooks this file runs record their blocks in the state folder; keep those rows out of the real one.
 process.env.XDG_STATE_HOME = mkdtempSync(path.join(tmpdir(), 'aidrian-state-'));
 after(() => rmSync(process.env.XDG_STATE_HOME, { recursive: true, force: true }));
@@ -78,6 +81,30 @@ test('an allowed command, another tool, and any unreadable stdin exit 0 silently
   ]) {
     assert.deepEqual(Object.values((({ status, stdout, stderr }) => ({ status, stdout, stderr }))(bashHook(input))), [0, '', ''], input);
   }
+});
+
+test('one Bash guard call opens the project once for the rules that read its folder', async (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-bash-once-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && !name.startsWith('AIDRIAN_'))) };
+  // process-proof: the project is opened from a real checkout, whose roots and tracked local file the logged calls read.
+  execFileSync('git', ['init', '-q'], { cwd: dir, env, stdio: 'ignore' });
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  // A local file that sets a switch, so opening the project also asks git whether that file is tracked.
+  writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on' } }));
+  const git = gitLog(t);
+  const result = await hookCall(HOOK, { input: bash('ls', dir), cwd: dir, env: { ...env, PATH: git.path } });
+  assert.equal(result.status, 0, result.stderr);
+  // Each line is `<working folder> <arguments>`.
+  const calls = git.calls().map((line) => line.slice(line.indexOf(' ', line.startsWith(dir) ? dir.length : 0) + 1));
+  assert.ok(calls.length > 0, 'the hook reads git');
+  for (const call of calls) assert.match(call, /^(rev-parse|ls-files|config --get|var)\b/u, `a git read: ${call}`);
+  // The hook's own read, and main-checkout's, which opens the project at the folder it judges.
+  const roots = calls.filter((call) => call === FACT_READS.roots);
+  assert.ok(roots.length >= 1 && roots.length <= 2, `the roots are read once for the rules and once for main-checkout: ${roots.length} in ${calls.join(' | ')}`);
+  // 16 on origin/main, when each of seven rules opened the project itself; 4 once the hook opens it for them.
+  assert.ok(calls.length <= 4, `at most 4 git calls for one \`ls\`: ${calls.length} in ${calls.join(' | ')}`);
 });
 
 test('a rule that throws lets only itself through: a later rule still blocks', (t) => {

@@ -206,8 +206,7 @@ export const UNATTENDED_REASON =
 // The deny reason for `command`, or null. On only inside a project. `input` is the hook payload, for its transcript, its
 // agent id, and the host's session id. `unattendedMark` reads the session's unattended mark (lib/unattended-mark.mjs),
 // asked only for a sign-off that records: with one, or from a subagent, the sign-off is refused with no answer route.
-export function check(command, { cwd = process.cwd(), input = {}, unattendedMark = () => readUnattendedMark(input?.session_id), drives = null } = {}) {
-  const project = findProject(cwd);
+export function check(command, { cwd = process.cwd(), project = findProject(cwd), input = {}, unattendedMark = () => readUnattendedMark(input?.session_id), drives = null } = {}) {
   // A session that drove a project run signs off nothing, even after the run's end: the run's sign-offs come from a
   // separate session the Human attends.
   const driver = drives ?? (() => droveRun(input?.session_id));

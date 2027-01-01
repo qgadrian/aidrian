@@ -67,8 +67,7 @@ export function chosen(answers, { pr, choice, since = null, repo = null }) {
 }
 
 // The deny reason for `command`, or null. On only inside a project. `input` is the hook payload, for its transcript.
-export function check(command, { cwd = process.cwd(), input = {} } = {}) {
-  const project = findProject(cwd);
+export function check(command, { cwd = process.cwd(), project = findProject(cwd), input = {} } = {}) {
   if (!project) return null;
   for (const { invocation, unread } of walkCommands(command, null)) {
     if (unread !== undefined && /--quota-fallback\b/u.test(unread)) return reason(null, 'it runs in a shell fed text the rule cannot read as commands; run it as its own command');

@@ -272,8 +272,7 @@ function judge(call, project, input) {
 // The deny reason for `command`, or null. On only inside a project. `input` is the hook payload, for its transcript.
 // Each call in a chain is judged against its own pull request's record, and the deny names every call it refuses, so
 // one retry can fix them all.
-export function check(command, { cwd = process.cwd(), input = {} } = {}) {
-  const project = findProject(cwd);
+export function check(command, { cwd = process.cwd(), project = findProject(cwd), input = {} } = {}) {
   if (!project) return null;
   const denies = [];
   const entries = walkCommands(command, null);

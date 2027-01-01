@@ -155,7 +155,7 @@ test('with full autonomy off, the team`s auto-merge consent backs the security s
     // A finding in a file a security flow selects stays with the Human, by the policies the trail gives.
     ['a security flow`s file', { text: JSON.stringify(team({ review: { record: 'local', flows } })), record: received([lateLow()]) }, /finding R2-1 is in a file of security flow data-security/u],
     // A security finding held only for being open at the round cap is the cap stand-in's, which full autonomy alone backs.
-    ['a security finding open at the round cap', { record: capFinding() }, /R2-1 was left open at the round cap, which only full autonomy's stand-in files, and full autonomy is off/u],
+    ['a security finding open at the round cap', { record: capFinding() }, /the review stopped at the round cap with R2-1 listed open there, and only full autonomy's round cap stand-in clears a cap that holds an acceptance, so filing these security findings would not let the merge through, and full autonomy is off/u],
   ]) {
     r.record(record);
     await assert.rejects(fileResiduals(t, off, BRIEF, { trail: trailOf(text) }), pattern, name);

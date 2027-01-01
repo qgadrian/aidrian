@@ -18,6 +18,8 @@ import { configFromText, DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { machineSwitchWriteDenial } from '../plugins/aidrian/lib/config-guard.mjs';
 import { fullAutonomyLines, residualConsent, resolveFullAutonomy } from '../plugins/aidrian/lib/full-autonomy.mjs';
 import { branchPolicies } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
+import { policyProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 
 const REPO = 'acme/notes';
@@ -309,4 +311,24 @@ test('the residual consent holds only on auto-merge allowed on both branches, re
     const given = { ...policies, basePolicy: { ...policies.basePolicy, github: { ...policies.basePolicy.github, autoMerge: { ...policies.basePolicy.github.autoMerge, allow: truthy } } } };
     closed(consent(given), /does not allow auto-merge \(github\.autoMerge\.allow on release\)$/u, `allow ${JSON.stringify(truthy)}`);
   }
+});
+
+// Review round 3 (R1-3), every copy of the failed-read line: a config.json that does not parse reads as the defaults, so
+// the merge guard's policy check and the unattended waiver's gate name that read, never the team's refusal, and both refuse.
+test('a config.json that does not parse is a failed read in the merge guard`s policy check and the waiver`s gate, and still refuses', () => {
+  const MERGE = { version: 1, github: { autoMerge: { allow: true }, unattendedWaiver: { allow: true } } };
+  const read = (files) => branchPolicies(fakeForge({ main: MERGE, release: MERGE }, { files }), { repo: REPO, host: 'github.com', base: 'release' }, '');
+  const broken = read({ release: { '.aidrian/config.json': '{ "version": 1, ' } });
+  const parse = /could not be read \("\.aidrian\/config\.json" on acme\/notes release does not parse/u;
+  const guarded = policyProblem({ policies: broken, base: 'release' });
+  assert.match(guarded, parse);
+  assert.doesNotMatch(guarded, /does not allow/u);
+  const project = { localUnattendedWaiver: 'on', switchFile: 'local.json', paths: { local: 'local.json' } };
+  const gate = waiverGate({ project, repo: REPO, host: 'github.com', base: 'release', prefix: '', policies: broken });
+  assert.deepEqual([gate.on, gate.reason], [false, 'unread']);
+  assert.match(gate.why, /^the team's github\.unattendedWaiver could not be read \("\.aidrian\/config\.json" on acme\/notes release does not parse/u);
+  // Parsed, the same keys still refuse as the team's answer.
+  const refused = read({ release: { '.aidrian/config.json': JSON.stringify({ version: 1 }) } });
+  assert.match(policyProblem({ policies: refused, base: 'release' }), /^the team does not allow auto-merge \(github\.autoMerge\.allow on release\)/u);
+  assert.equal(waiverGate({ project, repo: REPO, host: 'github.com', base: 'release', prefix: '', policies: refused }).reason, 'team');
 });

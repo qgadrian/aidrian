@@ -149,23 +149,24 @@ const listedIn = (value) => (Array.isArray(value) ? value.filter(isObject) : [])
 const openAt = (state, head) => (cappedOn(state, head) && state.outcome.status === 'round_limit'
   ? [...listedIn(state.rounds?.at(-1)?.findings), ...listedIn(state.outcome.cap?.items)] : []);
 
-// The ids of the security findings on `head` that nothing accepted and that are held only because they were open at the
-// round cap: the security stand-in files them beside the cap's own stand-in, so only full autonomy's consent covers them
-// (standProblem), never `github.autoMerge.allow`'s.
-export function capOnlyAt(state, head) {
-  const secured = securedIn(state);
-  const accepted = acceptedIds(state);
-  return new Set(openAt(state, head).filter(secured).map(idOfFinding).filter((id) => id !== undefined && !accepted.has(id)));
+// Why the round cap on `head` would still hold the merge after the residual and security stand-ins filed what they may,
+// when only the team's auto-merge consent backs them: a sentence, or null when the last outcome on `head` is at no cap.
+// Only full autonomy's round cap stand-in or the unattended waiver clears a cap, and the waiver refuses any acceptance
+// that only the Human lets merge (waiver.mjs), which is what a residual or security stand-in files. So every capped state
+// holds: a finding left open, an acceptance a twin reopened, a finding with no id, a list empty or unknown, and one whose
+// every finding the record holds accepted, since its outcome still reads the cap. It reads the outcome alone, and names
+// what the cap lists. standProblem is its one caller, for either kind.
+export function capHolds(state, head) {
+  const outcome = isObject(state?.outcome) ? state.outcome : null;
+  if (!outcome || typeof outcome.head !== 'string' || typeof head !== 'string' || !sameCommit(outcome.head, head) || !AT_CAP.has(outcome.status)) return null;
+  const listed = [...listedIn(state.rounds?.at(-1)?.findings), ...listedIn(outcome.cap?.items)];
+  const ids = [...new Set(listed.map((finding) => idOfFinding(finding) ?? 'a finding with no id'))];
+  return ids.length
+    ? `the review stopped at the round cap with ${ids.join(', ')} listed open there`
+    : 'the review stopped at the round cap with no open finding on record';
 }
-const acceptedIds = (state) => new Set([...stepAcceptedHeld(state), ...bodyAccepted(state).filter(heldForHuman)].map(idOfFinding).filter(Boolean));
-
-// The findings open at the round cap on `head` that no acceptance holds, security or not, by id, a finding with no id as
-// "a finding with no id", in record order, each once: what is left for the round cap's own stand-in, which only full
-// autonomy backs, once the residual and security stand-ins filed what the review accepted (standProblem).
-export function openCapAfter(state, head) {
-  const accepted = acceptedIds(state);
-  return [...new Set(openAt(state, head).map((finding) => idOfFinding(finding) ?? 'a finding with no id').filter((id) => !accepted.has(id)))];
-}
+// The outcomes at a round cap (step.mjs AT_CAP), a check at it waiting included.
+const AT_CAP = new Set(['round_limit', 'extension_check', 'extension_ask']);
 
 // The findings of `head` the stand-in of `kind` may stand for: { ok: true, residuals } or { ok: false, why }, each residual
 // { id, title, file, line, peak, body }, sorted by id. One the record holds no title, file, or body of, as when another
@@ -500,22 +501,12 @@ export function standProblem({ config, state, head, base, autonomy, policies, tr
   const blocked = standInProblem({ state, head, base, autonomy, consent, policies, trail, forge, repo, host, pr, prefix, signoffs });
   const pending = blocked?.bot?.kind === 'pending';
   if (blocked && !pending) return blocked;
-  // A security finding held only for being open at the round cap is filed beside the cap's own stand-in, which full
-  // autonomy alone backs: the team's auto-merge consent never spends a judge on it.
-  if (kind === SECURITY && consent.by !== 'autonomy') {
-    const scope = residualsAt(state, head, kind);
-    const capOnly = capOnlyAt(state, head);
-    const at = scope.ok ? scope.residuals.map((each) => each.id).filter((id) => capOnly.has(id)) : [];
-    if (at.length) return { problem: `${at.join(', ')} ${at.length === 1 ? 'was' : 'were'} left open at the round cap, which only full autonomy's stand-in files, and ${autonomy?.why ? `full autonomy is off (${autonomy.why})` : 'full autonomy is off'}` };
-  }
-  // Under the team's auto-merge consent, the cap's own open findings still need the Human after filing, since only full
-  // autonomy's round cap stand-in files them: no judge is spent on a head whose merge would still wait.
-  if (consent.by !== 'autonomy') {
-    const open = openCapAfter(state, head);
+  // Under any consent but full autonomy's, a head at the round cap spends no judge: filing these would leave the cap
+  // waiting for the Human (capHolds), whatever the cap lists.
+  const capped = consent.by === 'autonomy' ? null : capHolds(state, head);
+  if (capped) {
     const off = autonomy?.why ? `full autonomy is off (${autonomy.why})` : 'full autonomy is off';
-    if (open.length) return { problem: `${open.join(', ')} ${open.length === 1 ? 'is' : 'are'} still open at the round cap, which only full autonomy's stand-in files, so filing these ${kind.noun} would not let the merge through, and ${off}` };
-    // A cap whose record lists no open finding, empty or unknown, still holds the merge: it fails closed as one left open.
-    if (!openAt(state, head).length && cappedOn(state, head) && state.outcome.status === 'round_limit') return { problem: `the review stopped at the round cap with no open finding on record, and only full autonomy's stand-in files a cap, so filing these ${kind.noun} would not let the merge through, and ${off}` };
+    return { problem: `${capped}, and only full autonomy's round cap stand-in clears a cap that holds an acceptance, so filing these ${kind.noun} would not let the merge through, and ${off}` };
   }
   const unconfirmed = runHost === null ? null : judgeHostProblem({ host: runHost, config });
   let held = unconfirmed ?? acceptanceProblem(state, head, trailAccepts(trail, policies), claimsAt(state, head));

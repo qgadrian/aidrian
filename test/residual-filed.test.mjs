@@ -18,7 +18,7 @@ import { sessionIdentity } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { isJudged, JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
 import { judgeMark } from '../plugins/aidrian/lib/review/judge-mark.mjs';
 import { stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
-import { briefFor, judgeEvidence, residualFor, residualHash, residualsAt, RESIDUAL_FILED, verdictOf } from '../plugins/aidrian/lib/review/residual-filed.mjs';
+import { briefFor, capHolds, judgeEvidence, residualFor, residualHash, residualsAt, RESIDUAL_FILED, verdictOf } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { SUBSTITUTE_LABEL, substitutedRow } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as findingsFiled, RESIDUAL_REASON } from '../plugins/aidrian/lib/rules/findings-filed.mjs';
@@ -308,9 +308,9 @@ test('with full autonomy off, the team\'s auto-merge consent lets the residual s
     ['no pass of the review bot', { passed: false }, /never stands in for the review bot/u],
     // At the round cap, a finding left open that nothing accepted is the round cap stand-in's, which only full autonomy
     // backs: filing the residuals would leave the merge waiting, so no judge is spent (review round 1, the capped dead end).
-    ['an open finding at the round cap beside the residual', { record: cappedWith([tableAccepted('R2-1', 'medium')], [finding('R2-2', 'low', { body: 'What is left.' })]) }, /R2-2 is still open at the round cap, which only full autonomy's stand-in files, so filing these residuals would not let the merge through/u],
+    ['an open finding at the round cap beside the residual', { record: cappedWith([tableAccepted('R2-1', 'medium')], [finding('R2-2', 'low', { body: 'What is left.' })]) }, /the review stopped at the round cap with R2-2 listed open there, and only full autonomy's round cap stand-in clears a cap that holds an acceptance, so filing these residuals would not let the merge through/u],
     // A cap whose record lists no open finding, as when a required check failed in its last round, is open all the same.
-    ['a round cap with no open finding on record', { record: cappedWith([tableAccepted('R2-1', 'medium')], []) }, /the review stopped at the round cap with no open finding on record, and only full autonomy's stand-in files a cap, so filing these residuals would not let the merge through/u],
+    ['a round cap with no open finding on record', { record: cappedWith([tableAccepted('R2-1', 'medium')], []) }, /the review stopped at the round cap with no open finding on record, and only full autonomy's round cap stand-in clears a cap that holds an acceptance, so filing these residuals would not let the merge through/u],
   ]) {
     r.record(findings ? received(findings) : record);
     await assert.rejects(fileResiduals(t, off, args, { trail: passed ? passedTrail(r) : trailOf(r.text, { comments: [] }) }), pattern, name);
@@ -328,3 +328,45 @@ const cappedWith = (accepted, open) => (state) => {
   capped(open)(state);
   state.passes = { 'agent:code-reviewer': { head: HEAD, list: accepted.map((each) => ({ ...each })) } };
 };
+
+// Review round 3 of the capped dead end (R1-2, back a third time): under the team's auto-merge consent alone, the capped
+// check is one predicate, capHolds, that fails closed on every capped state, since only full autonomy's cap stand-in
+// clears a cap and the unattended waiver refuses an acceptance the Human holds. Each row spends no judge, and each fails
+// without the fix: the two reopened ones were offered a brief, and the rest were refused with a sentence that named no cap.
+test('with full autonomy off, every state of a review stopped at the round cap spends no judge', async (t) => {
+  // process-proof: the writer reads the head's tree and the base's decision records from a real checkout's git
+  const r = repo(t, team({ autonomy: { full: { allow: false } } }));
+  const off = optIn(r, false);
+  const accepted = tableAccepted('R2-1', 'medium');
+  // A table acceptance a security twin marked since: the record opens it again and keeps its acceptance (findings.mjs holdUnacceptable).
+  const marked = tableAccepted('R2-1', 'medium', { security: true });
+  const unknown = (state) => {
+    cappedWith([accepted], [finding('R2-2', 'low')])(state);
+    delete state.rounds.at(-1).findings;
+    state.outcome.cap = null;
+  };
+  const REFUSED = (listed, noun = 'residuals') => new RegExp(`the review stopped at the round cap with ${listed}, and only full autonomy's round cap stand-in clears a cap that holds an acceptance, so filing these ${noun} would not let the merge through, and full autonomy is off`, 'u');
+  for (const [name, { record, args = ['--brief'], n }, pattern] of [
+    ['a finding left open that nothing accepted', { record: cappedWith([accepted], [finding('R2-2', 'low', { body: 'What is left.' })]) }, REFUSED('R2-2 listed open there')],
+    ['a table acceptance the cap lists open again', { record: cappedWith([accepted], [finding('R2-1', 'medium')]) }, REFUSED('R2-1 listed open there')],
+    ['a table acceptance a security twin reopened', { record: cappedWith([marked], [finding('R2-1', 'medium', { security: true })]), args: ['--security', '--brief'] }, REFUSED('R2-1 listed open there', 'security findings')],
+    ['a finding with no id listed open', { record: cappedWith([accepted], [{ title: 'no id', file: 'src/a.js', line: 3, severity: 'low' }]) }, REFUSED('a finding with no id listed open there')],
+    ['an empty list at the cap', { record: cappedWith([accepted], []) }, REFUSED('no open finding on record')],
+    ['a cap whose list is unknown', { record: unknown }, REFUSED('no open finding on record')],
+  ].map((row, n) => [row[0], { ...row[1], n }, row[2]])) {
+    // Each row a review of its own, by its first round's time, so a record with another pass list replaces the last.
+    r.record((state) => {
+      record(state);
+      state.rounds[0].at = new Date(Date.parse(T0) - (n + 1) * 1000).toISOString();
+    });
+    await assert.rejects(fileResiduals(t, off, args, { trail: passedTrail(r) }), pattern, name);
+    assert.equal(readLocalState(r.project, 7).residualBriefs, undefined, `${name}: no brief recorded`);
+  }
+  // The predicate itself, on the outcome alone: every status at the cap holds, and no other outcome does.
+  const stateOf = (status, list = []) => ({ outcome: { status, head: HEAD, cap: { items: list } }, rounds: [] });
+  for (const status of ['round_limit', 'extension_check', 'extension_ask']) assert.match(capHolds(stateOf(status), HEAD), /no open finding on record/u, status);
+  assert.match(capHolds(stateOf('round_limit', [{ id: 'R2-1' }, { id: 'R2-1' }, {}]), HEAD), /with R2-1, a finding with no id listed open there/u);
+  for (const status of ['received', 'none_needed', 'fix_required']) assert.equal(capHolds(stateOf(status), HEAD), null, status);
+  assert.equal(capHolds(stateOf('round_limit'), 'f'.repeat(40)), null, 'another head');
+  assert.equal(capHolds({}, HEAD), null, 'no outcome');
+});

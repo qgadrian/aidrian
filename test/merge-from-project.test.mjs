@@ -214,6 +214,20 @@ test('a merge from another project is refused when that repository`s team does n
   assert.match(guard(fx, { source: () => null }) ?? '', /it names github\.com\/acme\/notes, and this session works in acme\/widgets/u);
 });
 
+// Review round 3 (R1-3): a config.json that does not parse reads as the defaults, whose list is empty. The gate and the
+// merge guard name the failed read first, never the team's refusal, and both still refuse.
+test('a merge from another project whose team config does not parse is refused as a failed read, never as a list that omits the run', (t) => {
+  const fx = fixture(t);
+  fx.bRecord(fx.received());
+  fx.text = '{ not json';
+  const denied = guard(fx) ?? '';
+  assert.match(denied, /^Blocked: no Human attends this session, and this merges pull request #7, but acme\/notes's github\.autoMerge\.fromProjects could not be read \(.*does not parse.*\)/u);
+  const off = gate(t, fx);
+  assert.deepEqual([off.code, off.result.allow, off.result.reason], [1, false, 'team']);
+  assert.match(off.result.why, /^acme\/notes's github\.autoMerge\.fromProjects could not be read \(.*does not parse.*\), so this project run of acme\/widgets may not merge in it$/u);
+  assert.doesNotMatch(off.result.why, /does not list/u);
+});
+
 test('a merge from another project never merges a change to that repository`s policy files, whatever its team lifts', (t) => {
   const fx = fixture(t, { team: teamOf({ includeGuardedPaths: true, includePolicyFiles: true }) });
   fx.bRecord(fx.received());

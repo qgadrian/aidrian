@@ -705,6 +705,33 @@ test('a name a shell would read is passed as one argument and never printed: the
   assert.equal(startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run: twinRun, start: judgedFolder(setting, twinRun) }).name, null);
 });
 
+// A start that printed the short id `abcd1234`, after which the listing holds `rows` as new background sessions in the
+// start folder, none with an exact `id`: the session startBackground binds.
+function boundBy(t, rows) {
+  const setting = setup(t);
+  const base = fakeRun({ own: setting.dir, lag: Infinity });
+  let begun = false;
+  const run = (command, args, options) => {
+    const answer = base.run(command, args, options);
+    if (args[0] === '--bg') begun = true;
+    if (args[0] !== 'agents' || !begun) return answer;
+    return { ...answer, stdout: JSON.stringify([...JSON.parse(answer.stdout), ...rows.map((row) => ({ kind: 'background', cwd: setting.dir, ...row }))]) };
+  };
+  return startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run, start: judgedFolder(setting, run) }).session;
+}
+
+test('a launched session binds by its id prefix only when its name is the launch\'s: of two that start with the printed id, the one named so', (t) => {
+  const named = 'abcd1234-0000-4000-8000-00000000000b';
+  assert.equal(boundBy(t, [
+    { sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' },
+    { sessionId: named, name: 'harness-handoff · 1' },
+  ]), named);
+});
+
+test('a listed session whose id starts with the printed id but whose name is not the launch\'s is not bound', (t) => {
+  assert.equal(boundBy(t, [{ sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' }]), null);
+});
+
 test('the new session never starts in the brief\'s worktree, whatever config and settings it carries', (t) => {
   const setting = setup(t);
   const worktree = path.join(setting.root, 'widget-tree');

@@ -129,11 +129,12 @@ function listed(run, claude, cwd, extra = []) {
 }
 
 // The one listed background session the start made: a `sessionId` the listing before it did not hold, in `cwd`, with
-// the short `id` the start printed, else with `name`. null when none, or more than one, fits.
+// the short `id` the start printed as its `id`, or a `sessionId` that starts with it and `name`, since a prefix alone
+// can fit another session; with no printed id, with `name`. null when none, or more than one, fits.
 function newSession(list, { before, cwd, id, name }) {
   const fits = (list ?? []).filter((each) => each.kind === 'background' && typeof each.sessionId === 'string' && ID.test(each.sessionId)
     && !before.has(each.sessionId) && each.cwd === cwd
-    && (id ? each.id === id || each.sessionId.startsWith(id) : each.name === name));
+    && (id ? each.id === id || (each.sessionId.startsWith(id) && each.name === name) : each.name === name));
   return fits.length === 1 ? fits[0] : null;
 }
 

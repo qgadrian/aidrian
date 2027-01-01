@@ -11,7 +11,6 @@ import test from 'node:test';
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { configFromText } from '../plugins/aidrian/lib/config.mjs';
 import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
-import { baseReviewAt } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { plannedSettings } from '../plugins/aidrian/lib/review/run.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
@@ -1743,27 +1742,18 @@ test('noteOutcome keeps the review settings on a received or none_needed outcome
   }
 });
 
-test('the review step and the gate read one branch\'s review group into one digest, whatever the key order', (t) => {
-  // process-proof: baseReviewAt reads a committed config.json through git, as the review step does at the base tip.
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-settings-')));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' }).trim();
-  git('init', '-q', '-b', 'main');
-  mkdirSync(path.join(dir, '.aidrian'));
+test('the review step\'s reader and the gate\'s read one review group into one digest, whatever the key order', () => {
+  // The step reads a branch's group as in-force.mjs baseReviewAt does, checkReview over the file's `review`, or over {}
+  // with none; the gate through configFromText. The step test below holds baseReviewAt itself to it at a real commit.
   const texts = [
     { version: 1 },
     { version: 1, review: {} },
     { version: 1, review: { flows: { pay: { files: ['src/pay/**'], signoff: 'human', invariants: [{ id: 'p1', text: 'never twice' }] } }, rules: [{ when: { anyFiles: ['src/**'] }, depth: 'split' }] } },
     { version: 1, review: { ignore: ['dist/**'], nonBehaviour: ['**/*.md', 're:('], planCommand: 'node plan.mjs', approvals: { allow: true } } },
-  ].map((config) => JSON.stringify(config));
-  const project = projectAt(dir);
-  for (const text of texts) {
-    writeFileSync(path.join(dir, '.aidrian/config.json'), text);
-    git('add', '-A');
-    git('commit', '-q', '--allow-empty', '-m', 'config');
-    const step = reviewSettings(baseReviewAt(project, git('rev-parse', 'HEAD')));
-    assert.deepEqual(step, reviewSettings(configFromText(text, '.aidrian/config.json').review), text);
-    assert.deepEqual(plannedSettings(project, git('rev-parse', 'HEAD'), 'main'), { branch: 'main', ...step }, text);
+  ];
+  for (const config of texts) {
+    const step = reviewSettings(checkReview(config.review ?? {}, '.aidrian/config.json', []));
+    assert.deepEqual(step, reviewSettings(configFromText(JSON.stringify(config), '.aidrian/config.json').review), JSON.stringify(config));
   }
   const a = reviewSettings(checkReview({ flows: { pay: { files: ['a'], signoff: 'human' } }, ignore: ['x'] }, 'c', []));
   const b = reviewSettings(checkReview({ ignore: ['x'], flows: { pay: { signoff: 'human', files: ['a'] } } }, 'c', []));
@@ -1771,30 +1761,31 @@ test('the review step and the gate read one branch\'s review group into one dige
   const c = reviewSettings(checkReview({ flows: { pay: { files: ['a'], signoff: 'human' } }, ignore: ['y'] }, 'c', []));
   assert.notEqual(a.digest, c.digest);
   assert.deepEqual(Object.keys(a.keys).filter((key) => a.keys[key] !== c.keys[key]), ['ignore'], 'the key that changed, alone');
-  assert.equal(plannedSettings(project, 'f'.repeat(40), 'main'), null, 'a base with no config there gives none');
-  assert.equal(plannedSettings(project, git('rev-parse', 'HEAD'), ''), null, 'no branch name gives none');
 });
 
 test('a finished review step records the base branch and the digest of its review group, a carried review as its carry was checked', async (t) => {
-  const baseConfig = { version: 1, review: { flows: { booking: { files: ['src/booking/**'] } } } };
+  const baseConfig = { version: 1, review: { flows: { booking: { files: ['src/booking/**'] } }, rules: [{ when: { anyFiles: ['src/**'] }, depth: 'single' }], ignore: ['dist/**'] } };
+  // What the gate reads from the same file: the step's reader must give the same digest (in-force.mjs baseReviewAt).
+  const expected = { branch: 'main', ...reviewSettings(configFromText(JSON.stringify(baseConfig), '.aidrian/config.json').review) };
+  // process-proof: the review step reads the base branch's committed config.json at its tip through git, which an in-process fake cannot stand in for.
   const docs = runRepo(t, { baseConfig, change: (write) => write('docs/guide.md', 'hello\n') });
   assert.equal((await docs.step({ exec: runClean })).status, 'none_needed');
-  const main = docs.git('rev-parse', 'main');
-  const expected = { branch: 'main', ...reviewSettings(baseReviewAt(docs.project, main)) };
   assert.deepEqual(readLocalState(docs.project, 7).outcome.settings, expected, 'none_needed');
+  assert.equal(plannedSettings(docs.project, 'f'.repeat(40), 'main'), null, 'a base commit with no config there gives none');
+  assert.equal(plannedSettings(docs.project, readLocalState(docs.project, 7).outcome.head, ''), null, 'no branch name gives none');
+  // process-proof: a received review needs a real reviewed head, and the carry below a real merge commit from main onto it.
   const code = runRepo(t, { baseConfig, change: (write) => write('src/app.js', 'export const app = 2;\n') });
   assert.equal((await code.step({ exec: runClean })).status, 'received');
   assert.deepEqual(readLocalState(code.project, 7).outcome.settings, expected, 'received');
   // A clean merge from main carries the review: the settings are main's at the tip the carry was checked against.
+  // process-proof: main moves past the reviewed head's base with a real commit, which the clean merge then brings in.
   code.git('switch', '-q', 'main');
   code.write('src/lib.js', 'export const lib = 1;\n');
-  code.git('add', '-A');
-  code.git('commit', '-q', '-m', 'lib');
-  code.git('switch', '-q', 'feat');
-  code.git('merge', '-q', '--no-edit', 'main');
+  // process-proof: the commit on main, then the merge of main onto the reviewed branch, as the review step reads them from git.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'lib'], ['switch', '-q', 'feat'], ['merge', '-q', '--no-edit', 'main']]) code.git(...args);
   const carried = await code.step({ exec: runClean });
   assert.deepEqual([carried.status, typeof carried.carried_from], ['received', 'string']);
-  assert.deepEqual(readLocalState(code.project, 7).outcome.settings, { branch: 'main', ...reviewSettings(baseReviewAt(code.project, code.git('rev-parse', 'main'))) }, 'carried');
+  assert.deepEqual(readLocalState(code.project, 7).outcome.settings, expected, 'carried');
   // An outcome that is no finished review keeps none.
   noteLocalOutcome(code.project, 7, 'o/r', { status: 'incomplete', head: carried.head, reason: 'stopped' });
   assert.equal(Object.hasOwn(readLocalState(code.project, 7).outcome, 'settings'), false);

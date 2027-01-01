@@ -912,11 +912,15 @@ test('a second run on the same bytes starts nothing and says the same, and the o
 });
 
 // The line that names abcd1234, the session the first start made, as fakeRun names it, as the owner of the work, with
-// what the host's listing said of it: false, null for no answer, or undefined when it was not read.
-const busyLine = (answer, name = 'harness-handoff · 1') => {
+// what the host's listing said of it: false, null for no answer, or undefined when it was not read. `short`: the record
+// holds only the short id the start printed, so only its lapse lifts the refusal.
+const busyLine = (answer, name = 'harness-handoff · 1', short = false) => {
   const listing = { null: ": the host's listing gave no answer, so the gate counts that session as running", false: ": the host's listing does not show that session as done, so the gate counts it as running" }[String(answer)] ?? '';
+  const lifts = short
+    ? "The gate knows that session by its short id alone, which another session can share, so it lifts only 24 hours after its start, when the gate's record of it lapses"
+    : "It lifts once the host lists that session as done, or 24 hours after its start, when the gate's record of it lapses";
   return `this session already started the background session abcd1234 for the brief widget, which owns the work, so no other starts and no clear is armed beside it${listing}. ` +
-    `It lifts once the host lists that session as done, or 24 hours after its start, when the gate's record of it lapses: \`claude attach abcd1234\` opens it, or \`claude attach '${name}'\` by its name, and \`claude agents\` lists it. A person can resume the brief widget by hand. ${OWNED_ELSEWHERE}`;
+    `${lifts}: \`claude attach abcd1234\` opens it, or \`claude attach '${name}'\` by its name, and \`claude agents\` lists it. A person can resume the brief widget by hand. ${OWNED_ELSEWHERE}`;
 };
 
 // fakeRun, whose `claude agents --json --all` gives the started session the state `stateOf()` returns, and answers
@@ -957,6 +961,25 @@ test('a session starts another background session only once the host lists the o
   assert.equal(readStarted(setting.store, SESSION, {}).sha256, sha(brief(0).replace('Ship it.', 'Ship it now.')), 'the second start is the one recorded');
 });
 
+test('a start known by its printed short id alone says that only the record\'s lapse lifts the refusal, as a done row under that id does not', (t) => {
+  const setting = setup(t);
+  passCheck(setting);
+  const lagging = fakeRun({ own: setting.dir, lag: Infinity });
+  assert.equal(gate(setting, { run: lagging.run }).out[0], 'continue: background');
+  assert.equal(readStarted(setting.store, SESSION).session, null, 'the listing lagged, so the record holds the short id alone');
+  const done = { id: 'abcd1234', sessionId: NEW_SESSION, name: 'harness-handoff · 1', kind: 'background', state: 'done', cwd: setting.dir };
+  const run = (command, args, options) => (args[0] === 'agents' && args.includes('--all')
+    ? { status: 0, stdout: JSON.stringify([done]), stderr: '' }
+    : lagging.run(command, args, options));
+  rerun(setting, brief(0).replace('Ship it.', 'Ship it now.'));
+  const refused = gate(setting, { run });
+  assert.equal(refused.out[0], 'continue: none');
+  assert.equal(refused.out[1].replace(/: `claude attach abcd1234`.*$/u, ''), `fallback: ${busyLine(false, undefined, true).replace(/: `claude attach abcd1234`.*$/u, '')}`);
+  assert.doesNotMatch(refused.out[1], /host lists that session as done/u, 'no release the gate cannot see');
+  assert.match(refused.out[1], /A person can resume the brief widget by hand/u);
+  assert.equal(bgCalls(lagging.calls).length, 1, 'one start');
+});
+
 test('a second start fails closed: a listing that gives no answer, or does not name the started session, refuses it', (t) => {
   const answers = [
     [() => ({ status: 1, stdout: '', stderr: 'supervisor down' }), null],
@@ -985,7 +1008,7 @@ test('the host reads a started session as ended only when every row that names i
   assert.equal(ended([done], { id: 'abcd1234', session: null }), false, 'the short id the start printed alone names no row, even its own');
   assert.equal(ended([{ ...done, state: 'working' }], { id: 'abcd1234', session: NEW_SESSION }), false);
   assert.equal(ended([{ ...done, state: undefined }], { id: 'abcd1234', session: NEW_SESSION }), false, 'no state is no end');
-  assert.equal(ended([done, { ...done, sessionId: `${NEW_SESSION.slice(0, 8)}-other`, id: undefined, state: 'working' }], { id: 'abcd1234', session: null }), false, 'a short id that names a running session too');
+  assert.equal(ended([done, { ...done, id: undefined, state: 'working' }], { id: 'abcd1234', session: NEW_SESSION }), false, 'a full id that a running row names too');
   assert.equal(ended([{ ...done, kind: 'interactive' }], { id: 'abcd1234', session: NEW_SESSION }), false);
   assert.equal(ended([], { id: 'abcd1234', session: NEW_SESSION }), false, 'not listed');
   assert.equal(sessionEnded({ id: 'abcd1234', session: NEW_SESSION, env: {}, run: () => ({ status: 1 }), resolve: () => '/bin/claude' }), null, 'no answer');

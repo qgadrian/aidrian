@@ -312,7 +312,8 @@ whatever the config says, and `background` only when the config says `"backgroun
    the full id the record holds: a record that holds only the short id a host printed, as when its listing lagged,
    names none, since another session can share that prefix, so it counts as running until it lapses
    ([Claude Code](providers/claude-code.md#the-background-route)). The refusal lifts once the host
-   lists the session as done, or when the record lapses; a person can resume the brief by hand at any time.
+   lists the session as done, or when the record lapses; for a record that holds only the short id, only its lapse
+   lifts it, and the `fallback:` line says so. A person can resume the brief by hand at any time.
    The gate checks this at its hold, just before the host would start a session, so a start that cannot run for
    another reason, such as no host command on PATH, still names that reason, and arms no clear while the record lives.
    To prevent duplicate starts, the hold first takes the session's claim in the
@@ -687,7 +688,8 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    cannot be read while the store's folder is there makes the line one of these; only a store whose folder is not
    there holds none.
 6. It records the start for this session, which stops the session from starting another until the host lists the
-   started one as ended, and prints `continue: background` and a `say:` line that names the new
+   started one as ended or the record lapses, the one release for a record that holds only a short id,
+   and prints `continue: background` and a `say:` line that names the new
    session by its id, and by its name when that is plain text no other listed session has, where it started, and the
    host's command to open it. It then says what the start asked for, never what the session runs in, such as
    `The start asked for the model claude-opus-5-5 (the handing-off session's) and no effort (the host's default).`

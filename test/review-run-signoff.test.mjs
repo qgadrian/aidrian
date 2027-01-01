@@ -978,6 +978,27 @@ test('the capture step edits a member`s captures comment of an older head in pla
   assert.equal(r.comments.find((c) => c.id === 91).body.split('\n')[1], `### Visual capture: \`${head.slice(0, 7)}\``);
 });
 
+test('a member`s captures comment the session`s token cannot edit never blocks the capture: the step posts its own and keeps it', async (t) => {
+  const r = capturesRepo(t);
+  r.comments.push(planted(91, 'amy', 'MEMBER', '1234567'));
+  const edit = r.forge.editComment;
+  r.forge.editComment = (...args) => {
+    if (args[1] === 91) throw new Error('gh: HTTP 403 Resource not accessible by integration');
+    return edit(...args);
+  };
+  const first = await r.step({ exec: clean });
+  assert.match(r.comments.find((c) => c.id === 91).body, /planted$/u, 'the refused comment is left as it was');
+  const own = marked(r).filter((c) => c.id !== 91);
+  assert.equal(own.length, 1, 'a captures comment of its own is posted');
+  assert.equal(own[0].body.split('\n')[1], `### Visual capture: \`${first.head.slice(0, 7)}\``);
+  assert.equal(readLocalState(r.project, 7).visual.error, undefined, 'the captures were published, so no error is recorded');
+  // The next steps edit the posted comment instead of posting again, and settle it once the visual pass has its result.
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([{ flow: 'look', invariant: 'matches-design', verdict: 'holds', evidence: 'src/ui/a.js:1' }]) });
+  await r.step({ exec: clean });
+  assert.deepEqual(marked(r).map((c) => c.id), [91, own[0].id], 'no second captures comment is posted');
+  assert.match(own[0].body, /the visual passes reviewed this head without the capture\./u);
+});
+
 test('the capture step edits the session`s own captures comment in any letter case, and with no login only a member`s', async (t) => {
   const own = capturesRepo(t);
   own.forge.viewer = () => 'session-bot';

@@ -67,15 +67,13 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
   const measured = new Map();
   const rows = new Map();
 
-  // The session's transcript as `{ path }`, or `{ failure }`: not found when every root answered that it has no copy,
-  // unreadable when no copy was found and a root or a candidate could not be read, as with a permission-denied folder.
-  // A root that cannot be read never stops the search of the others.
-  async function locate(session) {
+  // Every copy of the session's transcript, the remembered one first, then each match under each root in order. A root
+  // or a candidate that cannot be examined marks `seen.unreadable` and never stops the search of the others.
+  async function* candidates(session, seen) {
     const known = paths.get(session);
-    if (known) return { path: known };
-    let unreadable = false;
+    if (known) yield known;
     const missing = (error) => {
-      if (!ABSENT.has(error?.code)) unreadable = true;
+      if (!ABSENT.has(error?.code)) seen.unreadable = true;
     };
     for (const dir of dirs?.() ?? []) {
       const projects = join(dir, 'projects');
@@ -89,60 +87,76 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
       for (const folder of folders) {
         if (!folder.isDirectory()) continue;
         const path = join(projects, folder.name, `${session}.jsonl`);
+        if (path === known) continue;
         try {
           if (!(await fs.stat(path)).isFile()) continue;
         } catch (error) {
           missing(error);
           continue;
         }
-        paths.set(session, path);
-        return { path };
+        yield path;
       }
     }
-    return { failure: unreadable ? UNREADABLE : NOT_FOUND };
   }
 
+  // The reply's lifetime from the end of one transcript. Throws when the file cannot be read.
+  async function readCopy(path, reply) {
+    let tail = await readTail(fs, path, tailBytes);
+    let answer = replyCacheTtl(tail.text, reply);
+    // A partial tail answers for certain only with a written bucket: the target row can be inside it while the row of
+    // the same request that holds the write was cut, so anything less reads the wider end before it is concluded.
+    if (answer.source !== 'written' && !tail.whole && wideTailBytes > tailBytes) {
+      tail = await readTail(fs, path, wideTailBytes);
+      answer = replyCacheTtl(tail.text, reply);
+    }
+    return answer;
+  }
+
+  // The first copy that can be read answers; a copy that passes `stat` and still fails to open or read, as with a
+  // permission-denied file, hands over to the next. Not found when every root answered that it has no copy, unreadable
+  // when no copy could be read and a root, a candidate or a read failed.
   async function read(key) {
     const [session, reply] = key.split(' ');
-    const { path, failure } = await locate(session);
-    if (!path) return { key, failure };
-    let answer;
-    try {
-      let tail = await readTail(fs, path, tailBytes);
-      answer = replyCacheTtl(tail.text, reply);
-      // A partial tail answers for certain only with a written bucket: the target row can be inside it while the row of
-      // the same request that holds the write was cut, so anything less reads the wider end before it is concluded.
-      if (answer.source !== 'written' && !tail.whole && wideTailBytes > tailBytes) {
-        tail = await readTail(fs, path, wideTailBytes);
-        answer = replyCacheTtl(tail.text, reply);
+    const seen = { unreadable: false };
+    for await (const path of candidates(session, seen)) {
+      let answer;
+      try {
+        answer = await readCopy(path, reply);
+      } catch {
+        seen.unreadable = true;
+        if (paths.get(session) === path) paths.delete(session);
+        continue;
       }
-    } catch {
-      // The file moved or went away: look for it again next time.
-      paths.delete(session);
-      return { key, failure: UNREADABLE };
+      paths.set(session, path);
+      if (!answer.found) return { key, failure: NOT_IN_TRANSCRIPT };
+      if (answer.ttl === null) return { key, failure: NOT_RECORDED };
+      return { key, ttl: answer.ttl };
     }
-    if (!answer.found) return { key, failure: NOT_IN_TRANSCRIPT };
-    if (answer.ttl === null) return { key, failure: NOT_RECORDED };
-    return { key, ttl: answer.ttl };
+    return { key, failure: seen.unreadable ? UNREADABLE : NOT_FOUND };
   }
 
-  // `generation` is the cockpit's refresh count: a lifetime kept from an older one is read again, once for every view
-  // that asks at the new count.
-  async function storedRow(session, message) {
-    const known = rows.get(message);
-    if (known) return { row: known };
-    let reply;
-    try {
-      reply = await storedReply?.(session, message);
-    } catch {
-      return { failure: STORED_UNREADABLE };
-    }
-    if (!reply || typeof reply !== 'object') return { failure: STORED_UNREADABLE };
-    const row = transcriptKey(reply);
-    if (row === null) return { failure: NO_ROW };
-    rows.set(message, row);
+  // The row a stored reply names. Clocks that ask for one reply at once share the server read in flight, so one reply
+  // is read from the server once; a failed read is dropped, so the next ask tries again.
+  function storedRow(session, message) {
+    const kept = rows.get(message);
+    if (kept) return kept;
+    const answer = (async () => {
+      let reply;
+      try {
+        reply = await storedReply?.(session, message);
+      } catch {
+        return { failure: STORED_UNREADABLE };
+      }
+      if (!reply || typeof reply !== 'object') return { failure: STORED_UNREADABLE };
+      const row = transcriptKey(reply);
+      return row === null ? { failure: NO_ROW } : { row };
+    })().then(value => {
+      if (!value.row && rows.get(message) === answer) rows.delete(message);
+      return value;
+    });
+    rows.set(message, answer);
     if (rows.size > 256) rows.delete(rows.keys().next().value);
-    return { row };
+    return answer;
   }
 
   function lifetime(key, generation = 0, session) {
@@ -157,6 +171,8 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
     return rowLifetime(key, generation);
   }
 
+  // `generation` is the cockpit's refresh count: a lifetime kept from an older one is read again, once for every view
+  // that asks at the new count.
   function rowLifetime(key, generation = 0) {
     // Only a key `transcriptKey` would give is looked up, so no key can name a file outside `projects/`.
     const [sessionID, messageID] = typeof key === 'string' ? key.split(' ') : [];
@@ -176,5 +192,5 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
     return entry.answer;
   }
 
-  return { lifetime, locate };
+  return { lifetime };
 }

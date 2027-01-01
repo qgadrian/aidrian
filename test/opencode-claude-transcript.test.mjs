@@ -114,6 +114,57 @@ test('a Claude reply with no live row is resolved through its stored copy, and e
   assert.deepEqual(await claudeTranscripts({ dirs: () => [dir] }).lifetime('stored msg_text', 0, 'ses_opencode'), { key: 'stored msg_text', failure: STORED_UNREADABLE }, 'with no stored read there is no answer to pass off');
 });
 
+test('clocks that ask for one stored reply at once share one server read, and a failed one is tried again later', async () => {
+  const dir = configDir({ 'claude-session.jsonl': [row('row-7', '1h')] });
+  const stored = { id: 'msg_text', content: [{ type: 'text', native: { sessionID: 'claude-session', messageID: 'row-7' } }] };
+  let calls = 0;
+  let fail = true;
+  const owed = [];
+  const storedReply = () => {
+    calls++;
+    return new Promise((resolve, reject) => owed.push(() => (fail ? reject(new Error('503')) : resolve(stored))));
+  };
+  const reader = claudeTranscripts({ dirs: () => [dir], storedReply });
+  const settle = () => { while (owed.length) owed.shift()(); };
+
+  // The sidebar and the detailed cockpit mount together, and the server fails: both clocks say the same thing.
+  const failed = [reader.lifetime('stored msg_text', 0, 'ses_opencode'), reader.lifetime('stored msg_text', 0, 'ses_opencode')];
+  settle();
+  assert.deepEqual(await Promise.all(failed), [{ key: 'stored msg_text', failure: STORED_UNREADABLE }, { key: 'stored msg_text', failure: STORED_UNREADABLE }]);
+  assert.equal(calls, 1, 'the two clocks shared one server read');
+
+  // The failure was dropped, so the next ask reads again, once for both clocks.
+  fail = false;
+  const measured = [reader.lifetime('stored msg_text', 0, 'ses_opencode'), reader.lifetime('stored msg_text', 0, 'ses_opencode')];
+  settle();
+  assert.deepEqual(await Promise.all(measured), [{ key: 'stored msg_text', ttl: 3_600_000 }, { key: 'stored msg_text', ttl: 3_600_000 }]);
+  assert.equal(calls, 2);
+});
+
+test('a copy that passes stat but cannot be opened hands over to the next copy, at the first read and after it', async () => {
+  const first = configDir({ 'sess.jsonl': [row('r1', '1h')] });
+  const second = configDir({ 'sess.jsonl': [row('r1', '5m')] });
+  const locked = new Set();
+  const fsWithLocks = {
+    readdir, stat,
+    open: (file, ...rest) => (locked.has(file) ? Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' })) : open(file, ...rest)),
+  };
+  const firstCopy = path.join(first, 'projects', '-work-sess', 'sess.jsonl');
+  const secondCopy = path.join(second, 'projects', '-work-sess', 'sess.jsonl');
+
+  locked.add(firstCopy);
+  const reader = claudeTranscripts({ dirs: () => [first, second], fs: fsWithLocks });
+  assert.deepEqual(await reader.lifetime('sess r1', 0), { key: 'sess r1', ttl: 300_000 }, 'the second root answers when the first copy cannot be opened');
+
+  // The remembered copy goes unreadable before a refresh: the search goes on to the copy that still opens.
+  locked.delete(firstCopy);
+  locked.add(secondCopy);
+  assert.deepEqual(await reader.lifetime('sess r1', 1), { key: 'sess r1', ttl: 3_600_000 });
+
+  locked.add(firstCopy);
+  assert.deepEqual(await reader.lifetime('sess r1', 2), { key: 'sess r1', failure: UNREADABLE }, 'unreadable only when no copy could be read');
+});
+
 test('a refresh reads a kept lifetime again, once for every view that asks at the new refresh', async () => {
   const dir = configDir({ 'fresh.jsonl': [row('r1', '1h')] });
   const file = path.join(dir, 'projects', '-work-fresh', 'fresh.jsonl');

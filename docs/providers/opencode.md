@@ -2082,8 +2082,10 @@ session and transcript row on the reply's text, tool and reasoning parts as `nat
 copy of a reply keeps it on tool and reasoning parts only: in OpenCode 2.7.0 its handler for a finished
 text part returns before it copies `native`, and the reply's own `native` holds only the rate limit.
 So a reply whose live copy names no row, such as a text-only answer, is read back once from the server
-with the plugin client's `session.message.get`, whose stored copy names the row on its text part too;
-a failed read says `stored reply unreadable`, and a stored copy that still names none
+with the plugin client's `session.message.get`, whose stored copy names the row on its text part too.
+Every clock showing that reply, such as the sidebar and the detailed cockpit, shares the one read in
+flight, so they never disagree; a failed read is dropped and tried again at the next ask.
+A failed read says `stored reply unreadable`, and a stored copy that still names none
 `reply names no transcript row`. The cockpit then finds that session's `<session>.jsonl` under
 `projects/` of each Claude config folder:
 `$CLAUDE_CONFIG_DIR`, then `~/.claude`, then any listed in `claudeConfigDirs` alongside `binary`, such
@@ -2093,8 +2095,8 @@ did, else the `promptCacheRequested` it asked for, read from the rows of that re
 never from the last row. The path is remembered per session and only the last 64 KB is read, once per
 new measured reply and on **Refresh cockpit**, never on the five-second clock. When those 64 KB hold no
 written bucket for the request, because the reply is further back or the row with the write was cut,
-one read of the last megabyte comes before the requested value is taken. A subagent's row reads its own session's transcript. OpenCode
-subagents on Claude are separate SDK conversations and ask for one hour, like the root: the
+one read of the last megabyte comes before the requested value is taken.
+A subagent's row reads its own session's transcript. OpenCode subagents on Claude are separate SDK conversations and ask for one hour, like the root: the
 five-minute lifetime belongs to Claude Code's own internal subagents.
 
 Without a measured lifetime, the cockpit falls back to `cacheTtlSeconds` alongside `binary`, with
@@ -2104,9 +2106,10 @@ estimates for the direct `anthropic` provider, which has no transcript. These se
 provider caching. With neither, the row says `TTL unknown`, and names the read that failed when one
 did: `TTL unknown · transcript not found`, `· reply not in transcript`, `· transcript unreadable`, or
 `· lifetime not recorded`, or `· transcript reader unavailable` when the reader itself could not load.
-`transcript not found` means every config folder answered that it holds no copy; a folder or file that
-could not be read, such as one denied permission, is `transcript unreadable` when no readable copy turned
-up in another folder.
+`transcript not found` means every config folder answered that it holds no copy.
+A folder or file that cannot be listed, examined or opened, such as one denied permission, hands the search
+to the next copy, the remembered one included at a refresh, and the row says `transcript unreadable` only
+when no copy could be read.
 A failed read is never shown as a lifetime, and a reply still being read never shows the lifetime of
 the reply before it. The countdown runs from the request start and the server can evict early, so
 `left` is a maximum.

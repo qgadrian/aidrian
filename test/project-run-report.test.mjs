@@ -678,6 +678,13 @@ test('preflight names every blocker at once, and starts nothing', (t) => {
   assert.deepEqual(ok.out.filter((line) => !/^(ask|note) /u.test(line)), ['ok repository', 'ok state', 'ok run', 'ok instructions', 'ok commit', 'ok policy', 'ok machine', 'ok host', 'ok trust', 'ok access', 'ok token-reads', 'ok usage-limit', 'ok tracker', 'ok auto-merge', 'ok handoff', 'ok reviewer', 'ok reviewer-seen', 'ok ci', 'ok runners', 'ok branch-protection', 'ok release-tags', 'ok workflow-secrets'], ok.out.join('\n'));
   assert.equal(ok.exitCode, 0);
   assert.deepEqual(ok.out.filter((line) => line.startsWith('ask ')).map((line) => line.split(':')[0]), ['ask tracker', 'ask labels']);
+  // With a Linear tracker, the driver confirms its connection offers the run's issue tool; one with only the PascalCase
+  // tools, which the guard refuses a run, is a blocker, said before `ask labels` names a label read that connection lacks.
+  const connection = ok.out.find((line) => line.startsWith('ask tracker:'));
+  assert.ok(connection.includes(`offers ${linear.run.issue.tool}, `), connection);
+  assert.ok(connection.includes(`offers only ${linear.run.otherNames.map((each) => each.name).join(', ')} `), connection);
+  for (const name of ['save_issue', 'CreateIssue', 'UpdateIssue', 'PostComment', 'ListIssues', 'ListIssueLabels']) assert.ok(connection.includes(name), `${name}: ${connection}`);
+  assert.match(connection, /so such a connection is a blocker \(setup: \S+#the-tracker-connection\)$/u);
   assert.equal(ready.claude.starts().length, 0);
   const mergeNote = (out) => out.filter((line) => line.startsWith('note merge-permission:'));
   assert.deepEqual(mergeNote(ok.out).length, 1, 'one note, and it blocks nothing');
@@ -766,18 +773,6 @@ test('the setup doc gives the Human\'s choices for a merge the host blocks, leav
   const order = ['**Leave it.**', '`autoMode.allow`', '`permissions.allow`', 'documentation only'].map((each) => section.indexOf(each));
   assert.ok(order.every((at) => at !== -1), order.join(' '));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
-});
-
-test('with a Linear tracker, preflight asks before the labels ask for a connection offering the run\'s issue tool, and names the PascalCase-only one a blocker', (t) => {
-  const ready = runFixture(t, { init: false, ...READY });
-  const out = ready.cmd(['preflight']).out;
-  const asks = out.filter((line) => line.startsWith('ask '));
-  assert.deepEqual(asks.map((line) => line.split(':')[0]).slice(-2), ['ask tracker', 'ask labels'], out.join('\n'));
-  const line = asks.find((each) => each.startsWith('ask tracker:'));
-  assert.ok(line.includes(`offers ${linear.run.issue.tool}, `), line);
-  assert.ok(line.includes(`offers only ${linear.run.otherNames.map((each) => each.name).join(', ')} `), line);
-  for (const name of ['save_issue', 'CreateIssue', 'UpdateIssue', 'PostComment', 'ListIssues', 'ListIssueLabels']) assert.ok(line.includes(name), `${name}: ${line}`);
-  assert.match(line, /so such a connection is a blocker \(setup: \S+#the-tracker-connection\)$/u);
 });
 
 test('the tracker ask comes from the adapter: one with no other names, or no issue tool, asks nothing', () => {

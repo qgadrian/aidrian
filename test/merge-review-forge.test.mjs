@@ -735,6 +735,22 @@ test('for a session no Human attends, the merge guard asks auto-merge`s policy o
   off({}, /this machine has not opted in to auto-merge/u);
 });
 
+test('for a session no Human attends, the merge guard passes an empty requiredChecks only where both branches declare github.checks "none"', (t) => {
+  // process-proof: the guard reads the machine's switch and the working copy from a real checkout
+  const none = JSON.stringify(configOf({ github: { checks: 'none', autoMerge: TEAM } }));
+  const r = repo(t, JSON.parse(none));
+  r.record(forged());
+  const at = (over = {}, base = none) => trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: null, config: base } }, base: 'release', ...over });
+  assert.equal(merge(r, MERGE, { trail: at() }), null, 'no check on the forge, declared on both branches');
+  // A check the forge does report is still judged.
+  assert.match(merge(r, MERGE, { trail: at({ checks: { head: HEAD, rows: [{ name: 'deploy', state: 'FAILURE' }], complete: true } }) }) ?? '', /are failing/u);
+  assert.match(merge(r, MERGE, { trail: at({ checks: { head: HEAD, rows: [{ name: 'deploy', state: 'IN_PROGRESS' }], complete: true } }) }) ?? '', /are pending/u);
+  // A base that does not declare it keeps the refusal, as does a default branch that does not.
+  const expected = JSON.stringify(configOf({ github: { autoMerge: TEAM } }));
+  assert.match(merge(r, MERGE, { trail: at({}, expected) }) ?? '', /names no required checks/u);
+  assert.match(merge(r, MERGE, { trail: at({ branches: { default: { name: 'main', pointer: null, config: expected, knowledge: null }, base: { name: 'release', pointer: null, config: none } } }) }) ?? '', /names no required checks/u);
+});
+
 test('for a session no Human attends, a committed github.autoMerge.default of "on" is no consent from this machine', (t) => {
   // The team commits the default that opts a machine in, and this machine holds no local file at all: before this, the
   // absent file read as consent, so deleting it withdrew nothing. A merge no Human asks for needs this machine's word.

@@ -1668,6 +1668,23 @@ test('no required checks named on the default branch is off (checks): a check th
   assert.deepEqual(reasonOf(t, r, { view: { baseRefName: 'feat/stack' }, files: onBase }), [1, 'checks']);
 });
 
+test('checks: an empty requiredChecks passes where the default branch and the base both declare github.checks "none", and neither alone lifts it', (t) => {
+  const NONE = { checks: 'none' };
+  // The working copy declares it on every case, so only the two committed branches decide.
+  const r = repo(t, { lists: NONE });
+  r.record((state) => finished(state));
+  const at = (main, base = null) => ({
+    ...(base ? { view: { baseRefName: 'feat/stack' } } : {}),
+    files: { 'acme/notes@main:.aidrian/config.json': configText(TEAM, main), ...(base ? { 'acme/notes@feat/stack:.aidrian/config.json': configText(TEAM, base) } : {}) },
+  });
+  assert.deepEqual(reasonOf(t, r, at(NONE)), [0, null], 'a default branch that is the base and declares none');
+  assert.deepEqual(reasonOf(t, r, at(NONE, NONE)), [0, null], 'a feature base that declares it too');
+  assert.deepEqual(reasonOf(t, r, at(NONE, {})), [1, 'checks'], 'a base that does not declare it keeps it off');
+  assert.deepEqual(reasonOf(t, r, at({}, NONE)), [1, 'checks'], 'a default branch that does not declare it keeps it off');
+  const off = run(t, r, ['7'], at({}));
+  assert.match(off.out[0], /names no required checks .*declares github\.checks "none" on the default branch and the base instead/u);
+});
+
 test('a working copy that relaxes a check list, committed or uncommitted, is off (checks)', (t) => {
   for (const [key, weaker] of [['requiredChecks', ['unit']], ['conditionalChecks', ['docs', 'e2e']], ['ignoreCancelledChecks', ['preview', 'e2e']]]) {
     const committed = repo(t, { lists: { ...CHECKS, [key]: weaker } });

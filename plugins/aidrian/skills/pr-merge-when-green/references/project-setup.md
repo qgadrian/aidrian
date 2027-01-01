@@ -46,9 +46,12 @@ step 2 then needs one thing more than a `ready` verdict does:
 - **The report never calls that head green, checked, or verified.** Quote the verdict line as printed, which says the
   forge reports no check, and name the run beside it.
 
-A merge no Human asked for cannot reach any of this: auto-merge stays off in such a repository, since its `checks`
-condition is the default branch naming a required check, and this key names none — so `requiredChecks` must be empty
-beside it, which is a config error when it is not. Only the declaration tells a repository with no checks from one
+An unattended run, one where `aidrian pr auto-merge --check` exited 0, asks no one: the first two bullets are for
+the Human's run alone, and the gate stands in for them, since its `checks` condition counts the declaration only where
+the default branch and the base both hold it, as read from the forge, and step 2 reads the gate again right before
+the merge. The third holds as written: the report names the project's own CI, such as the pre-push run that let
+`<sha>` reach the forge, as the evidence. `requiredChecks` must be empty beside the
+key, which is a config error when it is not. Only the declaration tells a repository with no checks from one
 whose workflows are merely late to register, so never infer it from a wait. And no branch grants it to itself: the command reads
 that key from the checkout it runs in, as it reads these lists, and counts it only where the branch the pull request
 merges into declares it too, read from the forge (docs/config.md § No forge checks). A check the forge does report there, such as a deploy app's status, is judged by these lists as always
@@ -61,7 +64,8 @@ and `others` the rest known so far, which may not be all:
 
 - `team`: config.json `github.autoMerge.allow` is true on both the repository's default branch and the pull request's base.
   It reads them from GitHub as each branch commits them now, never from the checkout, so a branch cannot raise them.
-- `checks`: the default branch names `github.requiredChecks`, and this checkout's three check lists equal the default
+- `checks`: the default branch names `github.requiredChecks`, or it and the base both declare `github.checks` `"none"`
+  (§ An `unchecked` verdict), and this checkout's three check lists equal the default
   branch's, as sets, and its `state.dir` too. A named check that has not registered is pending, not passed;
   `aidrian pr checks` reads this checkout, so equal lists make its verdict the default branch's policy.
   A config this checkout cannot read is off too.

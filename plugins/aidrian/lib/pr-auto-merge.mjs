@@ -8,7 +8,8 @@
 //      the cleanup come from the default branch. For a project run's driver no Human attends, a pull request of another
 //      repository than its run's is a merge from another project (review/from-projects.mjs): `team` also needs both
 //      branches to list the run's repository in `github.autoMerge.fromProjects`, and gateVerdict holds the rest to it.
-//   2. checks: the default branch names `github.requiredChecks`, and the working copy's three check lists and its
+//   2. checks: the default branch names `github.requiredChecks`, or it and the base both declare `github.checks` "none"
+//      (declaresNoChecks), where no check is expected to register, and the working copy's three check lists and its
 //      `state.dir` are the default branch's. A named check that has not registered is pending, and a draft none of them
 //      passed on is unproven, so naming them keeps a draft's partial set of checks from reading as ready. `aidrian pr checks` reads the working copy, so equal lists
 //      make its verdict the default branch's policy, and a branch cannot relax the lists that judge its own merge. The
@@ -139,6 +140,7 @@
 
 import path from 'node:path';
 
+import { NO_CHECKS } from './config-schema.mjs';
 import { configFromText, DEFAULTS, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { hostGuardReceipt, writesGuardReceipt } from './guard-receipt.mjs';
@@ -513,6 +515,17 @@ export const soloOn = (policies, base = policies.main) =>
 // commit `github.autoMerge.includeGuardedPaths` true, read as `allow` is, never from the working copy.
 export const includesGuardedPaths = ({ policy, basePolicy }) =>
   policy.github.autoMerge.includeGuardedPaths === true && basePolicy.github.autoMerge.includeGuardedPaths === true;
+
+// Whether the team runs no check on the forge (config.json `github.checks` "none", docs/config.md#no-forge-checks): true
+// only when the default branch and the base both commit it, read as `allow` is, never from the working copy. Then an
+// empty `requiredChecks` is the team's declared answer, not a list nobody filled in, so the checks row passes on it
+// (checksProblems, and the merge guard's policyProblem): no check is expected to register, and a check the forge does
+// report is still judged, as every row is. The proof of such a head is the project's own CI, such as a pre-push hook
+// the git hook bypass rule keeps a session from skipping, and the review that must stand on exactly that head. A value
+// that fails its check reads as the default, "expected", and the pair with a non-empty `requiredChecks` is a config
+// error that keeps the list, so neither passes here. `basePolicy` absent is the default branch itself.
+export const declaresNoChecks = ({ policy, basePolicy = policy }) =>
+  policy.github.checks === NO_CHECKS && basePolicy.github.checks === NO_CHECKS;
 
 // Whether the team lets a policy file through the paths gate too: true only when includesGuardedPaths is, and the default
 // branch and the base both commit `github.autoMerge.includePolicyFiles` true, read as `allow` is. The gate reads its
@@ -976,12 +989,14 @@ function* bodyProblems(state, head, accepts, covered = null) {
 }
 
 // Why the check policy keeps auto-merge off, or null. `config` is the default branch's config, `working` is loadConfig's
-// answer for the checkout `aidrian pr checks` and the review record read, and `where` names the default branch in the message.
-export const checksProblem = (policy, working, where) => checksProblems(policy, working, where).next().value ?? null;
+// answer for the checkout `aidrian pr checks` and the review record read, `where` names the default branch in the
+// message, and `base` is the pull request's base's config, for declaresNoChecks.
+export const checksProblem = (policy, working, where, base = policy) => checksProblems(policy, working, where, base).next().value ?? null;
 
 // Each of those: an error of the working copy's config has its own, and its lists are compared only when it can be read.
-function* checksProblems({ github: policy, state }, working, where) {
-  if (!policy.requiredChecks.length) yield `the default branch names no required checks (github.requiredChecks on ${where}), so a check that has not registered would read as passed`;
+function* checksProblems(config, working, where, base = config) {
+  const { github: policy, state } = config;
+  if (!policy.requiredChecks.length && !declaresNoChecks({ policy: config, basePolicy: base })) yield `the default branch names no required checks (github.requiredChecks on ${where}), so a check that has not registered would read as passed; a repository whose CI runs off the forge declares github.checks "none" on the default branch and the base instead`;
   for (const error of working.errors) yield `the working copy's config cannot be read, and aidrian pr checks reads it: ${JSON.stringify(error)}`;
   if (working.errors.length) return;
   if (!working.current) return yield 'the working copy\'s config cannot be read, and aidrian pr checks reads it';
@@ -1490,7 +1505,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let settled;
   const signoffArgs = (state = recordOf()) => signoffInputs(pr, listed, policies, prefix, state);
   if (reason !== 'team') {
-    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
+    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`, policies.basePolicy);
     if (problem) [effective, reason, why] = [false, 'checks', problem];
     else {
       listed = prefix === null ? pr : wholeFiles(forge, pr);
@@ -1804,7 +1819,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
-      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
+      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`, policies.basePolicy)]],
       // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
       ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],

@@ -65,7 +65,9 @@ async function body(input) {
   if (project) {
     // Each forge's reader of its own command, by its adapter's id.
     const readers = { [calls.FORGE]: calls };
-    const exitZero = detectHost({ input }).shellRun?.(input.tool_response)?.exitZero === true;
+    // A call the host saw finish with exit 0: Claude Code reports exit 0 for one started in the background, which has not.
+    const run = detectHost({ input }).shellRun?.(input.tool_response);
+    const exitZero = run?.finished === true && run.exitZero === true;
     const rows = ledgerRows({ command, cwd: input.cwd, output: response.output, exitZero, env: process.env, forge: forgeFor(input.cwd), readers, agentId: input.agent_id });
     const folder = rows.length ? folderOf(project) : null;
     if (folder) appendLedger(folder, rows);

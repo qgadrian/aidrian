@@ -20,7 +20,7 @@ import { SESSION_ID } from './handoff-markers.mjs';
 import { hasHidden } from './hidden-text.mjs';
 import { SHA_FULL } from './review/state.mjs';
 import { appendRows, readRows } from './session-rows.mjs';
-import { changesVariable, commandLines, lexCommand, readGit, readInvocation, shellRedirections, walkCommands } from './shell-lex.mjs';
+import { changesVariable, commandLines, lexCommand, lexPipeline, readGit, readInvocation, shellRedirections, walkCommands } from './shell-lex.mjs';
 
 // The ledger's name in the session folder (lib/session-folder.mjs APPENDED_FILES).
 export const LEDGER = 'prs.jsonl';
@@ -174,20 +174,41 @@ function createdRows(call, folder, folders, hosts, links) {
     .map(({ repo, number }) => ({ kind: 'created', repo, number, branch: null, cwd: folder }));
 }
 
-// A create's row when its output links none it may record: its head, the branch `--head` names, else the folder's
-// current branch, in the repository a touched call's would be (touchedRows), an `<owner>:` head in that owner's. The
-// snapshot resolves the branch to its pull request. Only for a create the host saw exit 0 as the line's last command,
-// so the exit is its own and no later command, such as a `git checkout`, moved the branch read after the line.
+// Whether the walked command `entry` is the last segment of the line `command` and its exit the line's: run in the
+// foreground (no `&` after it), not negated (`!`), and not after `||`, where a zero exit may be the command before it.
+// A create in braces or a subshell is not the last segment, so it never counts.
+const tokensOf = (segment) => JSON.stringify(segment.map(({ text }) => text));
+function ownsExit(entry, command) {
+  const { segments, separators } = lexPipeline(command);
+  const last = segments.length - 1;
+  return last >= 0 && entry.line === command && tokensOf(segments[last]) === tokensOf(entry.segment) && !entry.invocation.negated
+    && separators[last] !== '&' && separators[last - 1] !== '||';
+}
+
+// A create's row when its output links none it may record: its head, in the repository a touched call's would be
+// (touchedRows), an `<owner>:` head in that owner's. The snapshot resolves the branch to its pull request.
+// Only for a create the host saw finish with exit 0 whose exit is the line's (ownsExit), and the line's last command,
+// so no later command, such as a `git checkout`, moved the branch read after the line.
+// A head `--head` names is taken as gh takes it. With none, gh takes the branch the folder's branch tracks, in the
+// repository of the remote it tracks: so only a folder whose remotes name one repository on a declared host, which any
+// `-R` or GH_REPO must name too, and whose branch tracks nothing or the branch of its own name, records the current
+// branch. Anything else records nothing.
 function createdBranchRows(call, entry, folder, context) {
   const { folders, forge, reader, entries, command, exitZero } = context;
   const { head } = call;
-  if (exitZero !== true || head === false || entries.filter(({ line }) => line === command).at(-1) !== entry) return [];
+  if (exitZero !== true || head === false || entries.filter(({ line }) => line === command).at(-1) !== entry || !ownsExit(entry, command)) return [];
   const declared = declaredRepos(folders, folder, forge.hosts);
+  if (head === null) {
+    const branch = folders.branch(folder);
+    const merge = branch ? folders.config(folder).branches.get(branch)?.merge : undefined;
+    if (!branch || declared.length !== 1 || (call.repo && !sameRepo(call.repo, declared[0]))) return [];
+    if (merge !== undefined && merge !== `refs/heads/${branch}`) return [];
+    return [{ kind: 'created', repo: declared[0], number: null, branch, cwd: folder }];
+  }
   const base = call.repo ?? (declared.length === 1 ? declared[0] : null);
-  const branch = head?.branch ?? folders.branch(folder);
-  if (!base || !branch || (head?.owner && !reader.headRepository)) return [];
-  const repo = head?.owner ? reader.headRepository(base, head.owner) : base;
-  return [{ kind: 'created', repo, number: null, branch, cwd: folder }];
+  if (!base || (head.owner && !reader.headRepository)) return [];
+  const repo = head.owner ? reader.headRepository(base, head.owner) : base;
+  return [{ kind: 'created', repo, number: null, branch: head.branch, cwd: folder }];
 }
 
 // The bounded tail of a call's output, its first line dropped when the cut fell inside it.
@@ -275,7 +296,8 @@ function entryRows(entry, index, folder, context) {
 // readers by id, each with `readCall(invocation, env)`, `createdChanges(output)`, and `variables`, the environment
 // names its command reads. A line that changes a variable git reads its repository or config from, or reads a shell
 // file into the shell (`source`, `.`), which may set any, records nothing.
-// `exitZero` is whether the host reported the line exited 0, which a create's branch row needs (createdBranchRows).
+// `exitZero` is whether the host reported the line finished with exit 0, which a create's branch row needs
+// (createdBranchRows); `output` null means the output could not be read, which gives no numbered created row.
 // `read` runs git, which a test may replace, and `now` is the time a push's record is read against (PUSH_WINDOW_MS).
 export function ledgerRows({ command, cwd, output = null, exitZero = false, env = {}, forge, readers, agentId = null, at = new Date().toISOString(), now = Date.now(), read = runGit }) {
   const reader = forge && Object.hasOwn(readers ?? {}, forge.id) ? readers[forge.id] : null;

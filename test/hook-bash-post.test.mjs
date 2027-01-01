@@ -187,7 +187,7 @@ test('in a fork checkout, gh pr create printing the parent`s URL records the par
 });
 
 test('with -R or GH_REPO, the created URL`s repository must equal it', async () => {
-  assert.deepEqual(await rows('gh pr create -R acme/other --fill', { stdout: `${URL_OF('acme/widgets', 12)}\n` }), [createdHead('acme/other')], 'no number; the head branch in acme/other');
+  assert.deepEqual(await rows('gh pr create -R acme/other --fill', { stdout: `${URL_OF('acme/widgets', 12)}\n` }), [], 'no number, and no branch: with no --head, gh may take the head from the folder`s own remote');
   assert.deepEqual(await rows('gh pr create -R acme/other --fill', { stdout: `${URL_OF('acme/other', 2)}\n` }), [created('acme/other', 2)]);
   assert.deepEqual(await rows('GH_REPO=acme/other gh pr create --fill', { stdout: `${URL_OF('acme/other', 3)}\n` }), [created('acme/other', 3)]);
   assert.deepEqual(await rows('gh pr create --fill', { stdout: `${URL_OF('acme/other', 4)}\n` }, { GH_REPO: 'acme/other' }), [created('acme/other', 4)]);
@@ -629,6 +629,36 @@ test('a create that exited 0 with no link it may record writes a created row of 
   assert.deepEqual(create('gh pr create --fill; echo done'), [], 'a later command`s exit is the line`s');
   assert.deepEqual(create('gh pr create --head 12 --fill'), [], 'a head the reader cannot read as a branch');
   assert.deepEqual(unit('gh pr create --fill', '/w', fakeGit({ origin: ORIGIN.origin, upstream: 'https://github.com/acme/parent.git' }).read, quiet, true), [], 'two repositories and no -R: none to name');
+});
+
+test('a create records its head branch only when the line`s zero exit is its own, in the foreground', () => {
+  const { read } = fakeGit(ORIGIN);
+  const create = (command) => unit(command, '/w', read, '', true);
+  assert.deepEqual(create('git fetch && gh pr create --fill'), [createdHead('acme/widgets', 'feat', '/w')], 'after &&');
+  for (const command of ['true || gh pr create --fill', '! gh pr create --fill', 'gh pr create --fill &', '{ gh pr create --fill; } &', '(gh pr create --fill) &']) {
+    assert.deepEqual(create(command), [], command);
+  }
+});
+
+test('with no --head, a create records the current branch only where gh takes that branch of the folder`s one repository', () => {
+  const create = (command, config = []) => unit(command, '/w', fakeGit(ORIGIN, 'feat', config).read, '', true);
+  assert.deepEqual(create('gh pr create --fill', ['branch.feat.merge refs/heads/feat']), [createdHead('acme/widgets', 'feat', '/w')], 'tracks its own name');
+  assert.deepEqual(create('gh pr create --fill', ['branch.feat.merge refs/heads/published-feat']), [], 'tracks another name, which gh may take');
+  assert.deepEqual(create('gh pr create -R acme/widgets --fill'), [createdHead('acme/widgets', 'feat', '/w')], '-R names the folder`s repository');
+  assert.deepEqual(create('gh pr create -R acme/other --fill'), [], '-R names another: the head may be in the folder`s');
+  assert.deepEqual(create('gh pr create -R acme/other --head fix/x --fill'), [createdHead('acme/other', 'fix/x', '/w')], 'a named head is taken as gh takes it');
+});
+
+test('a create in browser mode creates nothing, so it records nothing', () => {
+  const { read } = fakeGit(ORIGIN);
+  for (const flag of ['--web', '-w', '--web=true']) assert.deepEqual(unit(`gh pr create ${flag} --fill`, '/w', read, '', true), [], flag);
+  assert.deepEqual(unit('gh pr create --web=false --fill', '/w', read, '', true), [createdHead('acme/widgets', 'feat', '/w')], '--web=false');
+});
+
+test('a Claude Code create started in the background records no head branch, since its end is not seen', async () => {
+  const response = (extra) => ({ stdout: 'Command running in background\n', stderr: '', interrupted: false, isImage: false, noOutputExpected: false, ...extra });
+  assert.deepEqual(await rows('gh pr create --draft --fill', { response: response({ backgroundTaskId: 'b1' }) }), []);
+  assert.deepEqual(await rows('gh pr create --draft --fill', { response: response({}) }), [createdHead('acme/widgets')], 'one that finished');
 });
 
 test('an OpenCode create that printed no link records its head branch, and a failed one records none', async () => {

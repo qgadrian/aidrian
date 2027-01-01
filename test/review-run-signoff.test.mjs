@@ -998,21 +998,15 @@ test('the capture step edits the session`s own captures comment in any letter ca
   unread.comments.push(planted(90, 'session-bot', 'NONE', '1234567'));
   await unread.step({ exec: clean });
   assert.equal(marked(unread).length, 2);
-  const why = /only a member's captures comment could be edited, because the session's account login could not be read \(gh: HTTP 403 Resource not accessible by integration\)/u;
+  const why = /only a member's captures comment could be edited, because the session's account login could not be read$/mu;
   assert.match(readLocalState(unread.project, 7).visual.error, why);
-  assert.match(marked(unread).find((c) => c.id !== 90).body, why);
+  const posted = marked(unread).find((c) => c.id !== 90).body;
+  assert.match(posted, why);
+  assert.doesNotMatch(posted, /HTTP 403/u, 'the public comment carries no forge error');
   assert.match(summaryOf(unread), why);
-
-  // A failed write of that comment is said beside the failed read, never replaced by it.
-  const lost = capturesRepo(t);
-  lost.forge.viewer = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
-  lost.forge.postComment = ((post) => (repoName, n, body) => (body.startsWith(MARKED) ? (() => { throw new Error('gh: HTTP 502'); })() : post(repoName, n, body)))(lost.forge.postComment);
-  lost.comments.push(planted(90, 'session-bot', 'NONE', '1234567'));
-  await lost.step({ exec: clean });
-  assert.match(readLocalState(lost.project, 7).visual.error, /^the captures comment was not written: gh: HTTP 502; only a member's captures comment could be edited, because the session's account login could not be read/u);
 });
 
-test('an upload error and a failed captures comment write are both recorded', async (t) => {
+test('the failed login read is said beside an upload error, never in place of it', async (t) => {
   const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
   const r = capturesRepo(t);
   r.write('.aidrian.local.json', JSON.stringify({ review: { visual: { baseUrl: 'http://localhost:3000' } } }));
@@ -1026,10 +1020,11 @@ test('an upload error and a failed captures comment write are both recorded', as
     return { status: 0, stdout: JSON.stringify({ results }), stderr: '' };
   };
   r.forge.uploadImages = () => { throw new Error('gh-image: HTTP 500'); };
-  r.forge.postComment = ((post) => (repoName, n, body) => (body.startsWith(MARKED) ? (() => { throw new Error('gh: HTTP 502'); })() : post(repoName, n, body)))(r.forge.postComment);
+  r.forge.viewer = () => { throw new Error('gh: HTTP 403'); };
+  r.comments.push(planted(90, 'session-bot', 'NONE', '1234567'));
   await r.step({ exec: clean, captureSpawn });
   const error = readLocalState(r.project, 7).visual.error ?? '';
-  assert.match(error, /.; the captures comment was not written: gh: HTTP 502$/u, `the write failure follows the upload error: ${error}`);
+  assert.match(error, /.; only a member's captures comment could be edited, because the session's account login could not be read$/u, `the note follows the upload error: ${error}`);
 });
 
 // The late order: the images are ingested after the visual reviewer answered. The step dispatches no visual reviewer

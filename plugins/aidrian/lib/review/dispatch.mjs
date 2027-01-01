@@ -29,15 +29,15 @@ import { inBaseWorktree, runHook } from './base-worktree.mjs';
 // The pull request's captures comment that aidrian may edit: the first that opens with the marker and that a member or
 // the session's own account posted (forges/index.mjs ownComment). Anyone can post a comment opening with the marker, and
 // an outsider's is never edited, whatever its heading says; with none of aidrian's own, the caller posts a new one.
-// `unread`: why the session's login could not be read when a marker comment no member posted was looked at, else null,
-// so a caller that finds none says the account's own comment may have been passed over.
+// `unread`: true when none was found and the session's login could not be read for a marker comment no member posted,
+// so the caller says the account's own comment may have been passed over.
 const capturesComment = (comments, forge) => {
   const own = ownComment(forge);
   const known = (comments ?? []).find((comment) => typeof comment?.body === 'string' && comment.body.startsWith(VISUAL_MARKER) && own(comment)) ?? null;
-  return { known, unread: known ? null : own.viewerFailure() };
+  return { known, unread: !known && own.viewerFailure() !== null };
 };
-// The note a step records when it found no captures comment of its own because the login read failed.
-const unreadNote = (unread) => `only a member's captures comment could be edited, because ${unread}`;
+// The note of that failed read, in fixed words: the captures comment is public text, so no forge error goes in it.
+export const UNREAD_NOTE = "only a member's captures comment could be edited, because the session's account login could not be read";
 
 // Captures this head once, then attaches the images as the attach mode allows and writes the captures comment. The
 // repository's visibility is read now, at upload time: a repository made public since the config was written stops
@@ -68,15 +68,13 @@ export async function captureAndAttach(s) {
   }
   if (mode !== 'off' && onPr) {
     const { known, unread } = capturesComment(comments, forge);
-    // An upload error, a failed write, and a failed login read are each said, none in place of another.
-    const noted = (...notes) => notes.filter(Boolean).join('; ') || null;
-    const body = capturesBody(manifest, state.captures ?? {}, { mode, visibility, error: noted(uploadError, unread && unreadNote(unread)) });
+    if (unread) uploadError = uploadError ? `${uploadError}; ${UNREAD_NOTE}` : UNREAD_NOTE;
+    const body = capturesBody(manifest, state.captures ?? {}, { mode, visibility, error: uploadError });
     try {
       if (known) forge.editComment(repo, known.id, body);
       else forge.postComment(repo, n, body);
-      uploadError = noted(uploadError, unread && unreadNote(unread));
     } catch (error) {
-      uploadError = noted(uploadError, `the captures comment was not written: ${error.message}`, unread && unreadNote(unread));
+      uploadError = uploadError ?? `the captures comment was not written: ${error.message}`;
     }
   }
   // `passes`: the visual passes the capture was taken for, whose result on this head ends a failure's ask

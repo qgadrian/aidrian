@@ -24,6 +24,7 @@ and `--project <dir>` reads another project than the current folder. The output 
 - `problems`, ranked worst first. Each has `kind`; `subject`, the agent, doc, or rule, or null; `value` and `threshold`;
   `sample`, its `n` and what it counts; `summary`, one sentence with the numbers; `fix`, a row of the table in step 3;
   `lesson`, the labels for a lesson, or null when the problem is a lesson already;
+  on a `sent-back` problem, `cause`, its send-back cause, whose `lesson.key` may be an old key a lesson holds;
   and `resolved` and `since_resolution`, null unless a resolved lesson holds `lesson.key` (step 4).
 - `signals`: the knowledge budget, doc reads, agents, reviews, unreviewed drafts, hook denies, decisions, session cost, model prices, and lessons,
   each with its `status` (`ok`, `problem`, `not_enough_data`, or `unavailable`) and its sample.

@@ -264,8 +264,10 @@ as `persona-audit` does, then:
    that page lists, such as a record a session forges. With no Human to answer, the skill posts nothing, leaves the comment
    in the state folder's `tmp`, and reports the `post` command for the Human's own shell. Then it asks the Human about each open
    product choice, one question at a time, in the words `items --json` prints for it (its [`ask`](config.md#the-commands)), and
-   records the answer with `--by human`; with no Human present, or on a host whose answers no hook reads, it lists each
-   question and its command instead.
+   records the answer with `--by human`; on a host whose answers no hook reads, it asks the same way and hands over only the
+   chosen command, filled in, as its [post-and-ask procedure](../plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md)
+   says; with no Human present, or no dialog, it lists each unanswered question with the command template of each
+   option it offers instead.
 
 A later run with a record and no `--full` re-walks only the items answered `fix-now` whose fix has no re-check, records
 each as confirmed or reopened at the current head with `aidrian pr product-feedback recheck`, and edits the comment: it

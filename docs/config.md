@@ -1675,6 +1675,12 @@ answer the [answer rule](hooks.md#bash-rules) can read, so no session can prove 
 names the host and says that asking again records nothing, and `answer`'s prints the command for the Human's own shell.
 `status --json` and `items --json` say the same before anything is asked, as `human_answer`: `session` where a verified
 question answer can be read here, and `own-shell` where it cannot. The text output of both prints one line on `own-shell`.
+On `own-shell`, the skill's [post-and-ask procedure](../plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md)
+is the one statement of how a session asks and fills in a command. With the host's question dialog, the session asks each
+decision first, then hands over only the command the Human chose, filled in as that procedure says. With no dialog, it
+lists each unanswered choice with the command template of every option it offers, none filled in.
+The pasted command records the decision; a dialog answer records nothing.
+The Human runs them from a shell in the same checkout, whose remotes the URL is held to and whose state the command reads.
 A post needs an unrestricted record at the current head and a fresh forge read that still
 shows a team change. Run limited posts and Human decisions in an independent shell.
 After a fix is pushed, `recheck` updates the item's `rechecked.head` and leaves `recorded_head` at the
@@ -1698,7 +1704,8 @@ A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, 
 Each of the two is null on every other item.
 A fix waiting for its re-check also gives `accepted`, the one answer that ends it without a fix:
 `answer <PR URL> <item> defer --by <human or product-manager> --reason '<why>'`, null on every other item. It names the
-pull request by its URL, as `ask`'s commands do, and its `<why>` is a placeholder `answer` refuses until the reason, shell-quoted as one argument, takes the place of the whole `'<why>'`.
+pull request by its URL, as `ask`'s commands do, and its `<why>` is a placeholder `answer` refuses unfilled: how and when it is
+filled in is the [post-and-ask procedure](../plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md)'s.
 It names `--by human` where the team lets the Human alone decide, and wherever the fix-now it would replace is the Human's
 own, which only the Human changes; `--by product-manager` only where the team delegates and the fix-now is not the Human's.
 It records the Human's or a dispatched product manager's ruling, never a blocked session's own, and its words say so.
@@ -1714,8 +1721,9 @@ it and `status` counts it as no answer, so an item put off always says why.
 quote inside the title written as a single one, and `options`, one for each decision the item takes now. Each option has its `label`, to
 which only ` (Recommended)` may be added, its `decision`, what it `needs`, and a `command` that records it `--by human`, with the pull
 request's URL, the item, and the decision written out. A decision that needs a value has a quoted placeholder there, such as
-`--reason '<why>'`: fill it in before running or handing over the command, which refuses it unfilled. An answer to that question with one of those labels is what the
-[answer rule](hooks.md#bash-rules) takes, on a host whose answers it reads.
+`--reason '<why>'`, which the command refuses unfilled: how and when it is filled in is the
+[post-and-ask procedure](../plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md)'s.
+An answer to that question with one of those labels is what the [answer rule](hooks.md#bash-rules) takes, on a host whose answers it reads.
 `status` gives each item's command, `decisions`, `outcomes`, and `accepted` too.
 Its text prints those values on lines of their own under the command, and the ready hold's deny names them beside it.
 `diff` writes the pull request's diff, read with `--repo <host>/<owner>/<name>`, to `diff.patch` beside the record, a path held

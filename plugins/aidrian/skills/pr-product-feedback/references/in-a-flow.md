@@ -27,7 +27,10 @@ In a project run's issue session, follow § In a project run's issue session ins
 After the skill runs, run `status <n> --json` again; on `unanswered`, use the output already in hand. Answer each
 `unanswered` item with the command it prints in `owed`:
 each `defect` with `fix-now`, and each `minor` with `defer` and a `--reason`, or as a question to the Human.
-A `choice` is the Human's, as § Before `gh pr ready` says. Then route each `fix-now` item to its owner as any other
+A `choice` is the Human's, as § Before `gh pr ready` says. An item that goes to the Human goes with its `ask` from
+`items <n> --json`: its question and the command template of every option, unless the Human already picked one in
+the dialog, which keeps its one filled command. `owed` has one generic command and no
+question, so it is never what the Human is handed for a decision. Then route each `fix-now` item to its owner as any other
 finding, by the `orchestration` skill's § 4, and push the fix with the next round.
 
 When `status --json` gives `decided_by` `product-manager`, the team lets the product manager settle what is the Human's
@@ -47,14 +50,17 @@ Record each verdict with the item's command and `--by product-manager`, never `-
 3. Exit 2 with `reason` `stale_read`: the read a project run's session handed over is of an earlier diff. Run the skill
    on `<n>` and answer what it found, as § After the draft opens says, then `status` again.
 4. Any other non-zero exit, or reopened after the re-check: leave the draft. Report what is owed, each item by its
-   title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
+   title: a fix owed a re-check with its command and what its `outcomes` list, and an item owed the Human's decision
+   with its `ask` from `items <n> --json`, every option's command template, or the one filled command of an option
+   already picked in the dialog, as below: the same end as an open product choice.
    A fix re-checked `reopened` is owed a re-check again, so another re-check is the way on only while the fix is still
    coming: a finding that is real and deliberately not being fixed in this pull request is accepted unfixed instead,
-   with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, the whole `'<why>'` replaced by the
-   reason, shell-quoted as one argument.
+   with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`,
+   its placeholder filled with the reason as [post-and-ask.md](post-and-ask.md) says, such as `--reason='- revisit after launch'`.
    That reason is the record of it, and the comment prints it. Never `confirmed`, which would say a fix holds that
    nobody made. Where the acceptance is the Human's, report it as a decision for them, with that command, and leave
-   the draft: no session records it for them.
+   the draft: no session records it for them. On `human_answer` `own-shell` with the Human present, ask for that
+   acceptance first, then hand the `accepted` command filled with their reason, for their own shell in this same project checkout.
 5. Last, once the feedback is clear, run `aidrian pr reviewed-head <n>`, the coverage check. Green checks say nothing of
    whether the review covered this head, and ready says it did. A fix the steps above pushed moves the head, so this
    step always comes after them. Exit 0: the review record certifies this head, so mark it ready as the flow says.
@@ -64,15 +70,18 @@ Record each verdict with the item's command and `--by product-manager`, never `-
 A product choice is the Human's, unless `decided_by` is `product-manager`, as § After the draft opens says.
 `status --json` says where that decision can be recorded from, as `human_answer`, so no session has to guess:
 
-- `session`: the answer rule can read a verified question answer here. With the Human present, ask with the verified
-  question tool (such as `AskUserQuestion`), as the `pr-product-feedback` skill's step 5 says.
+- `session`: the answer rule can read a verified question answer here. With the Human present, ask in the host's
+  question dialog (such as `AskUserQuestion`), as the `pr-product-feedback` skill's step 5 says.
 - `own-shell`: this host writes no answer that rule can read, and the CLI refuses `--by human` from every session here,
-  whatever question was asked and whatever the Human picked. Asking it again records nothing either. Hand the Human the
-  command the refusal prints, for their own shell, and leave the draft until they run it. Leave limited posting there too,
-  even in an attended run.
+  whatever question was asked and whatever the Human picked. Asking it again records nothing either. With the Human
+  present, ask each decision first all the same, in the host's question dialog: asking is allowed here, and only
+  recording is the Human's own shell's. Then hand one filled command per item for their own shell, run from this same
+  project checkout, whose remotes and state the command reads, as the skill's `references/post-and-ask.md` says, and
+  leave the draft until they run them; with no dialog or no Human, as below. Leave limited posting there too, even in an attended run.
 
-In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command and
-each decision with the value it `needs`, as a decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.
+In an unattended run, ask nothing: the draft stays a draft, and the report lists each question from the item's `ask`
+in `items <n> --json`, with the command template of every option it offers, none filled in, and each decision with the value it `needs`, as a decision
+for the Human, as the skill's `references/post-and-ask.md` says. When `reason` is `opted_out`, say in the report that this machine opted out.
 
 In a project run's issue session, mark it ready only on exit 0, by § In a project run's issue session.
 

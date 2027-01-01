@@ -176,7 +176,7 @@ export function verifyCandidate(dir, paths, trace, results) {
     ...lookups.map(() => ['run', gate, 0]), ['run', hooks[2], 0],
   ], new ProbeFailure('unexpected candidate trace'));
   verifyPackage(dir, gateFirst(paths, entry => path.basename(entry)), runs.map(row => row.script),
-    ['opencode/routes.mjs', 'opencode/guard-rows.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
+    ['opencode/routes.mjs', 'lib/hosts/opencode-guard-rows.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
   verifyContents(path.dirname(path.dirname(paths[0])), [skill], [handoffFiles[0]]);
 }
 
@@ -408,7 +408,7 @@ export function verifyStopCandidate(dir, paths, trace, observations) {
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
     ...setupSteps(5, 'unregistered'), ['run', hooks[0], 0], helperStep, ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
   ], new ProbeFailure('unexpected Stop trace'));
-  verifyPackage(dir, paths, [hooks[0], PROMPT_HELPER, stop, stop], ['opencode/routes.mjs', 'opencode/guard-rows.mjs', 'lib/stop-announce.mjs']);
+  verifyPackage(dir, paths, [hooks[0], PROMPT_HELPER, stop, stop], ['opencode/routes.mjs', 'lib/hosts/opencode-guard-rows.mjs', 'lib/stop-announce.mjs']);
 }
 
 function isStop(candidate) {
@@ -439,7 +439,7 @@ export function verifyMode(dir, paths, trace, turns, mode) {
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), steps, new ProbeFailure('unexpected mode trace'));
   assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), expected ? 'first\nretry\n' : 'first\n',
     new ProbeFailure('unexpected ceiling sample or retry'));
-  verifyPackage(dir, paths, scripts, ['lib/session-length.mjs', 'lib/hosts/opencode-transcript.mjs', 'opencode/routes.mjs', 'opencode/guard-rows.mjs']);
+  verifyPackage(dir, paths, scripts, ['lib/session-length.mjs', 'lib/hosts/opencode-transcript.mjs', 'opencode/routes.mjs', 'lib/hosts/opencode-guard-rows.mjs']);
   assert.equal(turns.length, expected ? 2 : 1, new ProbeFailure('unexpected mode turn count'));
   for (const [i, messages] of turns.entries()) {
     assert.deepEqual(conversation(messages), history.slice(0, i ? 3 : 1), new ProbeFailure('unexpected mode delivery'));

@@ -11,7 +11,7 @@
 // EVENTS selects callbacks. admits selects individual scripts before any callback sees the generated list.
 
 import { canBlock } from '../lib/hook-result.mjs';
-import { GUARDS } from './guard-rows.mjs';
+import { GUARDS } from '../lib/hosts/opencode-guard-rows.mjs';
 
 // The OpenCode event, not a hook, that SessionEnd runs on.
 export const DELETED_EVENT = 'session.deleted';
@@ -28,9 +28,9 @@ export const HOOKS = Object.freeze({
   SessionEnd: DELETED_EVENT,
 });
 
-// The route rows, GUARDS and SESSION_GUARDS, and the stand-ins, live in guard-rows.mjs, a leaf the OpenCode adapter
+// The route rows, GUARDS and SESSION_GUARDS, and the stand-ins, live in lib/hosts/opencode-guard-rows.mjs, a leaf the OpenCode adapter
 // reads too, and are re-exported here unchanged.
-export { GUARDS, SESSION_GUARDS, STAND_INS } from './guard-rows.mjs';
+export { GUARDS, SESSION_GUARDS, STAND_INS } from '../lib/hosts/opencode-guard-rows.mjs';
 
 export function eventsFor(guards) {
   return Object.freeze(Object.fromEntries(Object.entries(HOOKS).filter(([event]) =>

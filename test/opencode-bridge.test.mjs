@@ -1436,6 +1436,8 @@ const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
 const LIB_LEAVES = ['lib/merge-narrowings.mjs', 'lib/linked-checkout.mjs', 'lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs',
   'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs', 'lib/review-dispatch.mjs',
+  // The route rows, which the OpenCode adapter reads as well, and an adapter imports only leaf modules.
+  'lib/hosts/opencode-guard-rows.mjs',
   // The bridge reads `reviewStepTold` from the review-loop check itself, so one module owns the leads a send-back is
   // known by. It qualifies because the check is pure and imports nothing; the next test holds it to that.
   'lib/stop-review-loop.mjs',
@@ -1454,7 +1456,7 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.deepEqual(readdirSync(path.join(dir, 'skill-bodies')).filter(name => !/\.(?:md|description)$/u.test(name)), [],
     'skill-bodies holds a body and its shown description, and no code');
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
-  assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'embedded.mjs', 'environment.mjs', 'guard-rows.mjs', 'install.mjs',
+  assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'embedded.mjs', 'environment.mjs', 'install.mjs',
     'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs', 'skill-catalog.mjs', 'triage-confirm.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
   allowed.add('../lib/hosts/opencode-move.mjs');
@@ -1492,7 +1494,7 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'output.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')), ['../lib/hook-result.mjs']);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'call.mjs'), 'utf8')).filter(each => !each.startsWith('node:')), ['../lib/review-dispatch.mjs']);
   // The route rows, which the OpenCode adapter reads as well, and an adapter imports only leaf modules: no import at all.
-  assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'guard-rows.mjs'), 'utf8')), []);
+  assert.deepEqual(specifiersOf(readFileSync(path.join(PLUGIN, 'lib/hosts/opencode-guard-rows.mjs'), 'utf8')), []);
   for (const half of ['agents.mjs', 'route-select.mjs', 'skill-catalog.mjs']) {
     assert.deepEqual(specifiersOf(readFileSync(path.join(dir, half), 'utf8')).filter((each) => !each.startsWith('node:')), [], `${half} imports node: built-ins alone`);
   }

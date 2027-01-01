@@ -1,6 +1,7 @@
 // The route rows of the OpenCode bridge, as data alone: no import, so the OpenCode adapter (lib/hosts/opencode.mjs),
 // which may import only leaf modules, reads the same rows the bridge runs by. opencode/routes.mjs re-exports them
-// beside the event map and the selection they feed.
+// beside the event map and the selection they feed. They sit in lib/ so the adapter, which nearly every command loads,
+// reaches nothing outside lib/.
 
 // Each entry needs { event, script, fixture } and the prerequisites in docs/providers/opencode.md#limits.
 // The build checks the fixture pair. Recording evidence alone never turns a guard on.

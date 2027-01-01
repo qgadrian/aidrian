@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { GUARDS, SESSION_GUARDS, STAND_INS } from '../../opencode/guard-rows.mjs';
+import { GUARDS, SESSION_GUARDS, STAND_INS } from './opencode-guard-rows.mjs';
 import { foldPath } from '../fs.mjs';
 import { attachCommand, attachLine, findLine, sessionEnded, startBackground, startFolder, stopBackground, stopLine } from './opencode-background.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
@@ -424,7 +424,7 @@ export default {
     // install asks for and never that a callback is live, which no config file holds; an install whose setup registered
     // nothing is therefore the opt-in it is written as, and `unguarded.what` names that path uncovered.
     sessionGuardsOption,
-    // The bridge's route rows and stand-ins, from the leaf opencode/guard-rows.mjs that opencode/routes.mjs re-exports:
+    // The bridge's route rows and stand-ins, from the leaf lib/hosts/opencode-guard-rows.mjs that opencode/routes.mjs re-exports:
     // `aidrian check` names each blocking script of hooks.json that `guards`, or `sessionGuards` where
     // `sessionGuardsOption` answers 'on', leaves unrouted, and no stand-in (lib/tracker-check.mjs unroutedGuards).
     guardRoutes: { guards: GUARDS, sessionGuards: SESSION_GUARDS, standIns: STAND_INS },

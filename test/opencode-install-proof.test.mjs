@@ -694,7 +694,7 @@ for (const mode of ['auto', 'ask', 'off']) test(`installed ${mode} requires exac
   trace.push(stop(0));
   const scripts = trace.filter(row => row.step === 'run').map(row => row.script);
   const { dir, paths, installed } = packagePair(t, scripts,
-    ['lib/session-length.mjs', 'lib/hosts/opencode-transcript.mjs', 'opencode/routes.mjs', 'opencode/guard-rows.mjs']);
+    ['lib/session-length.mjs', 'lib/hosts/opencode-transcript.mjs', 'opencode/routes.mjs', 'lib/hosts/opencode-guard-rows.mjs']);
   const check = (requests = turns, steps = trace) => verifyMode(dir, paths, steps, requests, mode);
   const verdict = path.join(dir, 'verdict');
   writeFileSync(verdict, 'first\ninvalid\n');
@@ -717,7 +717,7 @@ for (const mode of ['auto', 'ask', 'off']) test(`installed ${mode} requires exac
 
 test('the installed Stop candidate requires one send-back followed by a clean idle', t => {
   const scripts = ['hook-session-start.mjs', 'names-reminder.mjs', 'hook-stop.mjs', 'hook-stop.mjs'];
-  const { dir, paths, installed } = packagePair(t, scripts, ['opencode/routes.mjs', 'opencode/guard-rows.mjs', 'lib/stop-announce.mjs']);
+  const { dir, paths, installed } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/hosts/opencode-guard-rows.mjs', 'lib/stop-announce.mjs']);
   const runs = scripts.map((script, i) => ({ step: 'run', script, status: i === 2 ? 2 : 0 }));
   runs.splice(3, 0, { step: 'send-back', status: 'stop' });
   const trace = [...defaultSetup, ...runs];
@@ -734,8 +734,8 @@ test('the installed Stop candidate requires one send-back followed by a clean id
   assert.throws(() => check(trace.with(at(3), { step: 'refuse', status: 'hook' })));
   assert.throws(() => check(trace.toSpliced(at(1), 1)), /unexpected Stop trace/u, 'the prompt ran no helper');
   // The route rows live in their own leaf, so an installed copy of it that differs from Git fails as routes.mjs does.
-  writeFileSync(path.join(installed, 'opencode/guard-rows.mjs'), 'changed');
-  assert.throws(() => check(), /installed opencode\/guard-rows.mjs differs/u);
+  writeFileSync(path.join(installed, 'lib/hosts/opencode-guard-rows.mjs'), 'changed');
+  assert.throws(() => check(), /installed lib\/hosts\/opencode-guard-rows.mjs differs/u);
 });
 
 test('candidate requires both effects, model delivery and ordered installed hook runs', t => {
@@ -744,7 +744,7 @@ test('candidate requires both effects, model delivery and ordered installed hook
   const write = 'hook-write.mjs';
   const scripts = ['hook-session-start.mjs', 'names-reminder.mjs', gate, bash, gate, bash, 'hook-bash-post.mjs',
     gate, write, gate, write, gate, write, 'hook-markdown-wrap.mjs', gate, gate, gate, gate, 'hook-stop.mjs'];
-  const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'opencode/guard-rows.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
+  const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/hosts/opencode-guard-rows.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
   mkdirSync(path.join(dir, 'project'));
   const tracked = path.join(dir, 'project/tracked.txt');
   const control = path.join(dir, 'project/control.txt');

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { bodyProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
-import { blocks, BODY_ACCEPTED, bodyAccepted, heldForHuman, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
+import { blocks, BODY_ACCEPTED, bodyAccepted, bodyAcceptedHeld, heldForHuman, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { findingsTable } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { acceptByBody, bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
@@ -284,6 +284,18 @@ test('a security mark a twin brings blocks a body-accepted exec dropped low on t
   const [finding] = state.passes['engine:codex-local'].list;
   assert.deepEqual([finding.security, finding.accepted_by, blocks(finding), state.passes['engine:codex-local'].open], [true, BODY_ACCEPTED, true, 1]);
   assert.equal(state.index['R1-4'].state, 'open');
+  assert.equal(bodyAcceptedHeld(state)?.id, 'R1-4', 'the gates hold it for the Human');
+  // An attest that replaces the result and leaves the finding out keeps the hold in `carried`, exec or itemized open.
+  recordFindings(state, 'engine:codex-local', { head: HEAD, list: [], open: 0 }, { released: new Map() });
+  assert.deepEqual(state.passes['engine:codex-local'].carried?.map((each) => [each.id, each.accepted_by]), [['R1-4', BODY_ACCEPTED]], 'the replacement carries the hold');
+  assert.equal(bodyAcceptedHeld(state)?.id, 'R1-4', 'the hold stands after the replacement');
+  const open = itemized([{ ...DROPPED, state: 'open' }]);
+  acceptByBody(open, body([lineFor(DROPPED)]));
+  open.passes['agent:security'] = { head: HEAD, itemized: true, open: 0, list: [{ title: DROPPED.title, file: FILE, severity: 'low', disposition: 'fix_now', state: 'fixed', security: true }] };
+  recordFindings(open);
+  assert.equal(open.passes['agent:ux'].list[0].state, 'open');
+  recordFindings(open, 'agent:ux', { head: HEAD, itemized: true, list: [], open: 0 }, { released: new Map() });
+  assert.equal(bodyAcceptedHeld(open)?.title, DROPPED.title, 'an itemized open one keeps its hold too');
 });
 
 test('the review step: an exec reviewer\'s dropped low reaches received on the same head once a body line names it', async (t) => {

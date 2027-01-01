@@ -51,6 +51,8 @@ Fixes <ISSUE-KEY, such as ABC-12 or #12>
   When the `queue` that `aidrian decisions list --added-since` prints is `report`, it stays out of the body.
 - **Accepted residuals** come from `aidrian pr disposition` verdicts of `accepted_residual`, and from a `fix_now` finding
   of `medium` or `low` severity, no security finding, that its reviewer recorded `accepted` on a ruling: the line says who ruled.
+  So does an uncited `drop_unless_cited` finding with no security mark that `aidrian pr review` lists in `open`, as
+  `<title> (<file>): <why>`. A security-marked finding never goes in the body: the summary withholds its text and place.
   Its line is what stops it blocking, and the next review step reads it
   ([review-rules](../../orchestration/references/review-rules.md#disposition-actions)).
   A residual records a fact about the change and the check: what is not covered, and what it would cost.

@@ -452,8 +452,12 @@ export function recordedFindings(state) {
 // mark it had.
 export function bodyAccepted(state) {
   return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject).flatMap((result) => [...listOf(result.list), ...listOf(result.carried)])
-    .filter((finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && (finding.state === 'accepted' || droppedLow(finding)));
+    .filter(isBodyAccepted);
 }
+// Whether a finding carries a residual line's acceptance the gates read: marked BODY_ACCEPTED, and recorded as accepted
+// or an uncited dropped low whatever its state. bodyAccepted and holdsMerge both read this one predicate, so what a gate
+// holds for the Human an attest that replaces the result carries too.
+const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && (finding.state === 'accepted' || droppedLow(finding));
 
 // The first of those above low severity, or that no longer qualifies (bodyAcceptable), such as one a security twin
 // marked since, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` and a judge's
@@ -489,7 +493,7 @@ const stepHeld = (finding) => finding.ended !== true
     || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security)));
 // Whether a pass's entry holds the merge for the Human: the step accepted it (stepAcceptedHeld), or a residual line of
 // the body did (bodyAcceptedHeld).
-export const holdsMerge = (finding) => stepHeld(finding) || (finding.accepted_by === BODY_ACCEPTED && finding.state === 'accepted' && heldForHuman(finding));
+export const holdsMerge = (finding) => stepHeld(finding) || (isBodyAccepted(finding) && heldForHuman(finding));
 // The id of the finding a hold is for: the one it names, or its own. And a filter that passes each such finding once, by
 // that id, or by title and file where it has none.
 export const heldId = (finding) => [finding?.ruled_id, finding?.id].find(isFindingId);

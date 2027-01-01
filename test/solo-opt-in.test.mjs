@@ -194,6 +194,7 @@ test('a tracked or broken local file wins over solo', (t) => {
     assert.deepEqual(onOff(switches(project, fakeForge())), ALL_OFF, name);
   }
   // An inherited GIT_LITERAL_PATHSPECS would read the `:(icase)` magic as name text, and git would say it tracks nothing.
+  // process-proof: only a real git index answers whether it tracks the local file under the inherited pathspec setting.
   const tracked = repo(t, { local: {}, tracked: true });
   const inherited = process.env.GIT_LITERAL_PATHSPECS;
   process.env.GIT_LITERAL_PATHSPECS = '1';

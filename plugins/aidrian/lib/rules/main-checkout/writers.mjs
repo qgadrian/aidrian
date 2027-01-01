@@ -99,6 +99,10 @@ const remotePart = (token) => ({ ...token, text: token.text.slice(SHELL_REMOTE.e
 const isHomeWord = ({ text, literal = false, quotedTilde = false }) => !literal && !quotedTilde && (text === '~' || text.startsWith('~/'));
 // The home folder and the rest as spelled, with no `..` folded away, for a guard that reads where the system lands.
 export const expandHome = (token) => (isHomeWord(token) ? `${homedir()}${token.text.slice(1)}` : token.text);
+// A token without its `quotedTilde` mark. Only a word read alone takes the mark: a path this rule joins to a folder
+// (an interpreter's -C or -x, a backup, a copy's destination name) reads its `~` as it did before the mark, so a
+// component's mark never reaches a path whose leading `~` another component may supply.
+const unmarked = ({ quotedTilde, ...token }) => token;
 
 // The flags and operands of a call of `program` with `args`, its options read as `written` reads them: none after `--`,
 // and a value option's value, the rest of its word or the next word, is neither, so `cp -S -local a b` has the flags
@@ -154,7 +158,7 @@ export function written(program, args, valueFlags = WRITERS.get(program), invoca
       if (CHANGES_FOLDER.get(program)?.includes(value?.option)) {
         // ruby changes folder at each option, so `ruby -C one -C two` runs in one/two; perl keeps only its last -x.
         const next = value.attached === null ? args[i + 1] ?? null : { text: value.attached, dynamic: args[i].dynamic, literal: true };
-        const compose = program === 'ruby' && folder !== null && next && !path.isAbsolute(next.text) && !isHomeWord(next);
+        const compose = program === 'ruby' && folder !== null && next && !path.isAbsolute(next.text) && !isHomeWord(unmarked(next));
         // A bare perl -x keeps the folder an earlier -x chose.
         if (next && next.text !== '') folder = compose ? { text: path.join(folder.text, next.text), dynamic: folder.dynamic || next.dynamic, literal: folder.literal } : next;
       }
@@ -189,11 +193,11 @@ export function written(program, args, valueFlags = WRITERS.get(program), invoca
     if (!flags.includes('-i') || flags.includes('-c')) return [];
     const edited = flags.some((flag) => SCRIPT_OPTIONS.get(program).includes(flag)) ? operands : operands.slice(1);
     // A suffix also writes a backup: `-i.bak` beside each file, `-i'old/*'` with `*` for the file's name.
-    const backups = suffix?.text ? edited.map((token) => ({ ...token, dynamic: token.dynamic || suffix.dynamic, text: backupOf(program, expandHome(token), suffix.text), literal: true })) : [];
+    const backups = suffix?.text ? edited.map((token) => ({ ...unmarked(token), dynamic: token.dynamic || suffix.dynamic, text: backupOf(program, expandHome(unmarked(token)), suffix.text), literal: true })) : [];
     const files = [...edited, ...backups];
     // ruby -C and -x, and perl -x, run in the folder they name: a relative file is read from there.
     if (folder === null || folder.text === '') return files;
-    return files.map((token) => (path.isAbsolute(token.text) || isHomeWord(token) ? token : { ...token, text: path.join(folder.text, token.text), dynamic: token.dynamic || folder.dynamic, literal: folder.literal }));
+    return files.map(unmarked).map((token) => (path.isAbsolute(token.text) || isHomeWord(token) ? token : { ...token, text: path.join(folder.text, token.text), dynamic: token.dynamic || folder.dynamic, literal: folder.literal }));
   }
   if (program !== 'sed') return operands;
   // GNU sed takes a prefix of a long option: `--i` is `--in-place`, `--e` is `--expression`, `--fi` is `--file`.
@@ -253,12 +257,12 @@ function joinedNames(sources, into, certain, name = path.basename) {
   return sources
     .map((source) => name(source.text))
     .filter((each) => each !== '' && !NO_NAME.test(each))
-    .map((each) => ({ text: joinedText(into, each), dynamic: into.dynamic, literal: into.literal, joined: { into, certain } }));
+    .map((each) => ({ text: joinedText(into, each), dynamic: into.dynamic, literal: into.literal, joined: { into: unmarked(into), certain } }));
 }
 
 // The text of `name` inside the destination token `into`. A destination built from a variable or led by `~` is joined as
 // written, not normalized, so `$TMPDIR/../t/x` and `~/../t/x` keep the part the reader expands; path.join folds them to `t/x`.
-const joinedText = (into, name) => (into.dynamic || isHomeWord(into) ? `${into.text.replace(/\/+$/u, '')}/${name}` : path.join(into.text, name));
+const joinedText = (into, name) => (into.dynamic || isHomeWord(unmarked(into)) ? `${into.text.replace(/\/+$/u, '')}/${name}` : path.join(into.text, name));
 
 // The backup an in-place edit with `suffix` writes for `file`, as each interpreter does it (checked by running both):
 // perl puts the file, as written, in place of each `*` (`-i'old/*'` on `src/f` writes `old/src/f`) and otherwise

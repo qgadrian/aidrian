@@ -231,6 +231,21 @@ test('a quoted tilde names a folder called ~ in the shell folder', (t) => {
   assert.equal(at('echo x > ~/t.txt'), null, 'an unquoted ~/t.txt is in the home folder');
 });
 
+// Only a word read alone takes the quoted-tilde mark: a path joined to a folder reads its `~` as before the mark, so a
+// quoted operand under an unquoted `ruby -C ~` stays in the home folder, and a quoted destination keeps its `..`.
+test('a path joined to a folder reads its tilde as it did before the quoted-tilde mark', (t) => {
+  const home = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = home;
+  });
+  process.env.HOME = '/h';
+  const texts = (command) => bashWrites(command, '/work').map(({ text }) => text);
+  assert.deepEqual(texts('ruby -C ~ -i -pe x "~/app.js"'), ['/h/app.js'], 'a quoted operand under ruby -C ~');
+  assert.deepEqual(texts("ruby -C ~ -C '~/sub' -i -pe x a.js"), ['/h/sub/a.js'], 'a quoted later ruby -C reads as before');
+  assert.deepEqual(texts('cp src/app.js "~/jump/../"'), ['~/jump/../', '/h/jump/../app.js'], 'a quoted destination keeps its parent step');
+  assert.deepEqual(texts("ruby -i.bak -pe x '~/a.js'"), ['~/a.js', '/h/a.js.bak'], 'a backup reads the tilde as before');
+});
+
 test('in a repository whose git folder is separate, the main checkout is still guarded', (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-guard-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));

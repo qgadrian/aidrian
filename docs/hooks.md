@@ -1491,7 +1491,8 @@ name the path literally.
 A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
 as bash, zsh, and sh read it: `rm -rf "~"` removes no home folder, `echo x > "~/t.txt"` is a
 write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built from a variable. Accepted residual: a
-partly quoted `~"/x"`, `~\/x`, or `""~/x`, which zsh expands and bash and sh do not, is read as the home folder.
+partly quoted `~"/x"`, `~\/x`, or `""~/x`, which zsh expands and bash and sh do not, is read as the home folder, and so
+is a quoted `~` in a path the rule joins to a folder, such as a file under `ruby -C`, a backup, or a name `cp` makes.
 A file edit whose payload names no file the host's adapter can read, such as a Write with no path or a patch it cannot
 parse, is blocked from the main checkout too, since the rule cannot tell it writes no tracked file.
 

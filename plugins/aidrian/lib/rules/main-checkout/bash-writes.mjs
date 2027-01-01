@@ -104,12 +104,12 @@ export function bashWrites(command, cwd, { followCd = false, shells = false, she
 // shell's folders `dirs`, so a rename onto a path that is no folder yields no joined name. One built at run time is none.
 const intoFolder = (into, dirs) => !into.dynamic && isFolderIn(expandHome(into), dirs);
 
-// Whether the path `text` is a folder on the disk, absolute or from one of the folders `dirs`, spelled with no `..` folded
-// away, as the system climbs it after a link: one stat each, under the guards' deadline. A relative path with no folder to read it from is none. unattended-shell.mjs shellWrites asks it of
+// Whether the path `text` is a folder on the disk, absolute or from one of the folders `dirs`: one stat each, under the
+// guards' deadline. A relative path with no folder to read it from is none. unattended-shell.mjs shellWrites asks it of
 // a destination it expanded.
 export function isFolderIn(text, dirs) {
   checkDeadline();
-  return path.isAbsolute(text) ? isDirectory(text) : dirs.some((dir) => isDirectory(joinSpelled(dir, text)));
+  return path.isAbsolute(text) ? isDirectory(text) : dirs.some((dir) => isDirectory(path.resolve(dir, text)));
 }
 
 // The shell's folder once a `cd` may have moved it anywhere: no folder is certain.

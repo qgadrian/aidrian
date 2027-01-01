@@ -1490,13 +1490,7 @@ is an absolute folder outside it, as `/tmp/$x` is: it may name a tracked file. A
 name the path literally.
 A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
 as bash, zsh, and sh read it: `rm -rf "~"` removes no home folder, `echo x > "~/t.txt"` is a
-write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built from a variable. A name a writer joins
-to a folder, as `cp x "~/"` makes `~/x` and `ruby -C ~ -i -pe s "~/a"` edits `a` in a folder called `~` in the home
-folder, reads its `~` as the folder it was joined to spells it. The join folds nothing away, so a `.` folder, as in
-`ruby -C . -i -pe s "~/a"` or `cp --parents "~/a" .`, keeps the quoted `~` a folder in the shell's folder, and
-`ruby -C ~ -i -pe s ../a` is read beside the home folder; a `.` folder adds nothing, so `ruby -C . -i -pe s "$TMPDIR/a"`
-is read where `$TMPDIR` leads. A destination folder is probed as spelled, a `..` after a link climbing from its target.
-Accepted residual: a
+write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built from a variable. Accepted residual: a
 partly quoted `~"/x"`, `~\/x`, or `""~/x`, which zsh expands and bash and sh do not, is read as the home folder.
 A file edit whose payload names no file the host's adapter can read, such as a Write with no path or a patch it cannot
 parse, is blocked from the main checkout too, since the rule cannot tell it writes no tracked file.

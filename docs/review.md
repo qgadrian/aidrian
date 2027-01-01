@@ -765,8 +765,9 @@ facts measured in the page: horizontal overflow, text cut off by its box, and co
   [gh-image](https://github.com/drogers0/gh-image) extension, with no confirmation, into one captures comment edited
   in place: the first comment opening with the captures marker that a member (`OWNER`, `MEMBER`, or `COLLABORATOR`)
   or the session's own account posted, the login compared in any letter case. Anyone can post a comment opening with
-  the marker, so any other is left alone, whatever its heading says, and a new captures comment is posted; a login
-  the forge cannot read counts only a member's. It uploads only images this capture wrote and listed, checked by hash and PNG signature, and each hash
+  the marker, so any other is left alone, whatever its heading says, and a new captures comment is posted. A login
+  the forge cannot read counts only a member's, and when no member's is found the review summary and the new comment
+  say which read failed. It uploads only images this capture wrote and listed, checked by hash and PNG signature, and each hash
   once. The visibility is read at upload time, so a repository made public later stops uploading by itself, and the
   review summary shows the mode and the visibility. Without gh-image the images stay local and the review goes on.
 - `review.visual`, `login`, and `preview` are the base branch's, like the plan command: a pull request cannot switch

@@ -1159,7 +1159,7 @@ test('a recorded cap counts only from a member`s or the session`s own request, u
   const wait = async (comments, viewer) => {
     const forge = fakeForge([{ reviews: rounds(12), issueComments: comments }], { head: 'bbb', viewer });
     const r = await awaitReview({ pr: '42', repo: null, reviewer: DEFAULT_REVIEWER, request: true, keepRecordedCap: true, timeoutSec: 60, intervalSec: 60 }, { forge, ...clock() });
-    return [r.status, forge.posts.length];
+    return r.recorded_cap_unread ? [r.status, forge.posts.length, r.recorded_cap_unread] : [r.status, forge.posts.length];
   };
   // An outsider's 999 raises nothing: the cap the run was given holds, and nothing is asked.
   assert.deepEqual(await wait([request('mallory', 'NONE')]), ['round_limit', 0]);
@@ -1167,9 +1167,10 @@ test('a recorded cap counts only from a member`s or the session`s own request, u
   assert.deepEqual(await wait([request('Session-Bot', 'NONE', 15)]), ['timed_out', 1]);
   // A login that cannot be read matches no one: a member's marker still counts, an outsider's does not.
   const broken = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
-  assert.deepEqual(await wait([request('mallory', 'NONE')], broken), ['round_limit', 0]);
-  assert.deepEqual(await wait([request('amy', 'COLLABORATOR', 15)], broken), ['timed_out', 1]);
-  assert.deepEqual(await wait([request('mallory', 'NONE')], () => null), ['round_limit', 0]);
+  // The result names the failed read, since the cap it reports may not be the one recorded.
+  assert.deepEqual(await wait([request('mallory', 'NONE')], broken), ['round_limit', 0, "the session's account login could not be read (gh: HTTP 403 Resource not accessible by integration)"]);
+  assert.deepEqual(await wait([request('amy', 'COLLABORATOR', 15)], broken), ['timed_out', 1], 'no comment needed the login, so nothing failed');
+  assert.deepEqual(await wait([request('mallory', 'NONE')], () => null), ['round_limit', 0, "the forge named no login for the session's account"]);
 });
 
 test('ownComment reads the login once, only for a comment no member wrote, and an empty or failed read matches no one', () => {

@@ -559,6 +559,8 @@ export const awaitReview = async (opts, { forge = awaitForge(), git = localGit()
       pushed_head: pushed,
       // GitHub still reported a head older than the push when the wait ended: re-run once it catches up.
       ...(status === 'timed_out' && lagging() ? { head_lag: true } : {}),
+      // A recorded cap counted only from members' requests, because the session's login could not be read.
+      ...(opts.keepRecordedCap && ownRequest.viewerFailure() ? { recorded_cap_unread: ownRequest.viewerFailure() } : {}),
       head_committed_at: s.headCommittedAt,
       trigger_at: since,
       requested,

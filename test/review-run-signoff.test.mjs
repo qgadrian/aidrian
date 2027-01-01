@@ -990,6 +990,18 @@ test('the capture step edits the session`s own captures comment in any letter ca
   assert.deepEqual(marked(broken).map((c) => c.id), [90, 91]);
   assert.match(broken.comments.find((c) => c.id === 90).body, /planted$/u, 'a login that cannot be read matches no one');
   assert.doesNotMatch(broken.comments.find((c) => c.id === 91).body, /planted$/u, 'a member`s comment is still edited');
+  assert.equal(readLocalState(broken.project, 7).visual.error, undefined, 'a member`s comment was found, so the failed read changed nothing');
+
+  // With only the session's own comment, whose login cannot be read, a new comment is posted and says which read failed.
+  const unread = capturesRepo(t);
+  unread.forge.viewer = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
+  unread.comments.push(planted(90, 'session-bot', 'NONE', '1234567'));
+  await unread.step({ exec: clean });
+  assert.equal(marked(unread).length, 2);
+  const why = /only a member's captures comment could be edited, because the session's account login could not be read \(gh: HTTP 403 Resource not accessible by integration\)/u;
+  assert.match(readLocalState(unread.project, 7).visual.error, why);
+  assert.match(marked(unread).find((c) => c.id !== 90).body, why);
+  assert.match(summaryOf(unread), why);
 });
 
 // The late order: the images are ingested after the visual reviewer answered. The step dispatches no visual reviewer

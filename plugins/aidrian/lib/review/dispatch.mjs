@@ -29,10 +29,15 @@ import { inBaseWorktree, runHook } from './base-worktree.mjs';
 // The pull request's captures comment that aidrian may edit: the first that opens with the marker and that a member or
 // the session's own account posted (forges/index.mjs ownComment). Anyone can post a comment opening with the marker, and
 // an outsider's is never edited, whatever its heading says; with none of aidrian's own, the caller posts a new one.
+// `unread`: why the session's login could not be read when a marker comment no member posted was looked at, else null,
+// so a caller that finds none says the account's own comment may have been passed over.
 const capturesComment = (comments, forge) => {
   const own = ownComment(forge);
-  return (comments ?? []).find((comment) => typeof comment?.body === 'string' && comment.body.startsWith(VISUAL_MARKER) && own(comment)) ?? null;
+  const known = (comments ?? []).find((comment) => typeof comment?.body === 'string' && comment.body.startsWith(VISUAL_MARKER) && own(comment)) ?? null;
+  return { known, unread: known ? null : own.viewerFailure() };
 };
+// The note a step records when it found no captures comment of its own because the login read failed.
+const unreadNote = (unread) => `only a member's captures comment could be edited, because ${unread}`;
 
 // Captures this head once, then attaches the images as the attach mode allows and writes the captures comment. The
 // repository's visibility is read now, at upload time: a repository made public since the config was written stops
@@ -62,9 +67,10 @@ export async function captureAndAttach(s) {
     uploadError = up.error;
   }
   if (mode !== 'off' && onPr) {
+    const { known, unread } = capturesComment(comments, forge);
+    if (unread) uploadError = uploadError ?? unreadNote(unread);
     const body = capturesBody(manifest, state.captures ?? {}, { mode, visibility, error: uploadError });
     try {
-      const known = capturesComment(comments, forge);
       if (known) forge.editComment(repo, known.id, body);
       else forge.postComment(repo, n, body);
     } catch (error) {
@@ -84,7 +90,8 @@ export async function captureAndAttach(s) {
 export function settleCaptures(s) {
   const { project, forge, repo, n, head, comments, state, onPr } = s;
   if (!onPr || state.visual?.head !== head || !visualReviewed(state)) return;
-  const known = capturesComment(comments, forge);
+  const { known, unread } = capturesComment(comments, forge);
+  if (!known && unread) state.visual.error = state.visual.error ?? unreadNote(unread);
   if (!known || known.body.split(/\r?\n/u)[1] !== `### Visual capture: \`${head.slice(0, 7)}\``) return;
   const manifest = s.manifest ?? readManifest(project, n, head);
   if (!manifest || manifest.head !== head) return;

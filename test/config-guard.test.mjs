@@ -725,12 +725,16 @@ test('a brief that carries a locked decision naming the local file and a switch 
     ['an unattended main session', (command) => machineSwitchWriteDenial(main(command), found, config, { unattended: () => true })],
     ['a subagent', (command) => machineSwitchWriteDenial(subagent(dir, 'Bash', { command }), found, config)],
   ];
-  const briefs = mkdtempSync(path.join(tmpdir(), 'aidrian-briefs-'));
-  t.after(() => rmSync(briefs, { recursive: true, force: true }));
+  // A state folder with a space in it, and a brief whose code example has a line reading EOF: the route quotes the path
+  // and takes a delimiter no line of the text is, or the shell splits the target or ends the text early.
+  const briefs = path.join(mkdtempSync(path.join(tmpdir(), 'aidrian-briefs-')), 'state dir');
+  mkdirSync(briefs);
+  t.after(() => rmSync(path.dirname(briefs), { recursive: true, force: true }));
   const decision = `- \`${LOCAL_NAME}\`, \`handoff.maxTokens: 0\`: this machine keeps no token ceiling.`;
   const advice = 'Advice from the AI, not a spec: check each claim against the docs and code before building on it.';
   const sections = '## Objective\n- Fix it.\n\n## Current state\n- Worktree: w | Branch: b | Pull request: none\n\n'
-    + '## Still running\nNone.\n\n## Next steps (ordered)\n1. Run the suite.\n\n## Open risks and questions\nNone.\n';
+    + '## Still running\nNone.\n\n## Next steps (ordered)\n1. Run the suite, as in:\n\n```sh\ncat > out.md <<\'EOF\'\ntext\nEOF\n```\n\n'
+    + '## Open risks and questions\nNone.\n';
   const brief = (supersedes) => `# Handoff: fix\nWritten: 2026-01-02 | Supersedes: ${supersedes}\n${advice}\n\n## Decisions locked\n${decision}\n\n${sections}`;
   const prior = path.join(briefs, '2026-01-01-fix.md');
   writeFileSync(prior, brief('none'));
@@ -739,10 +743,14 @@ test('a brief that carries a locked decision naming the local file and a switch 
   for (const [who, judge] of callers) {
     const refused = judge(`python3 - <<'PY'\nopen(${JSON.stringify(next)}, 'w').write(${JSON.stringify(text)})\nPY`);
     assert.equal(refused?.match, `sets handoff.maxTokens in ${LOCAL_NAME}`, `${who}: the Python write is refused`);
-    // The route, as the refusal spells it, with the brief's path and text put in its place.
-    const route = /`(cat > <file> <<'EOF')`/u.exec(refused.reason)?.[1];
+    // The route, as the refusal spells it, with the brief's path put where it says and a delimiter no line of the text
+    // is where it asks for one; a fixed delimiter or a bare path is taken as written.
+    const route = /`(cat > (\S+) <<'([^']+)')`/u.exec(refused.reason);
     assert.ok(route, `${who}: the refusal names the shell route: ${refused.reason}`);
-    const command = `${route.replace('<file>', next)}\n${text}EOF`;
+    const end = route[3] === '<END>' ? /<END> a word [^`]*?, such as (\w+),/u.exec(refused.reason)?.[1] : route[3];
+    assert.ok(end, `${who}: the refusal gives an example delimiter: ${refused.reason}`);
+    assert.ok(route[3] !== '<END>' || !text.split('\n').includes(end), `${who}: the example delimiter is no line of the brief`);
+    const command = `${route[1].replace('<file>', next).replace('<END>', end)}\n${text}${end}`;
     assert.equal(judge(command), null, `${who}: the shell route runs`);
     assert.equal(judge(`cat > ${LOCAL_NAME} <<'EOF'\n{"handoff":{"maxTokens":5}}\nEOF`)?.match, `sets handoff.maxTokens in ${LOCAL_NAME}`, `${who}: a real write stays refused`);
     rmSync(next, { force: true });

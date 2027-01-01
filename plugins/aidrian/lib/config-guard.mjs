@@ -106,9 +106,11 @@ const SWITCHES = Object.freeze([
 ]);
 
 // The shell route a refusal of interpreter code names, for a session with no Edit or Write tool: a quoted heredoc fed
-// to `cat`, whose redirect alone is its write target, so a text that mentions the local file and its keys runs.
-// test/config-guard.test.mjs takes the command from this text and runs it through the guard.
-const SHELL_ROUTE = 'write the whole file from the shell with `cat > <file> <<\'EOF\'`, its new text on the lines below and EOF alone on the last, which the guard judges by the file it writes too';
+// to `cat`, whose redirect alone is its write target, so a text that mentions the local file and its keys runs. The
+// path is single-quoted, so a folder with a space in it stays one target, and the delimiter is a word no line of the
+// text is, since a line equal to it, such as EOF in a code example, would end the text there and run the rest.
+// test/config-guard.test.mjs takes the command from this text and runs it through the guard and the shell.
+const SHELL_ROUTE = 'write the whole file from the shell with `cat > \'<file>\' <<\'<END>\'`, its path in single quotes and <END> a word that no line of its text is alone, such as BRIEF_END_7Q, its new text on the lines below and <END> alone on the last, which the guard judges by the file it writes too';
 
 // What a Bash write to the local file that names no key, and any file-edit call aimed at it, changes: every switch in
 // it, a local "off" among them.

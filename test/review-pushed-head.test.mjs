@@ -37,9 +37,13 @@ function pushedRepo(t) {
   const bare = path.join(root, 'o', 'r.git');
   // process-proof: a real bare repository at o/r.git receives every push, by its path.
   spawnSync('git', ['init', '-q', '--bare', bare]);
-  // process-proof: a real push of HEAD to the bare repository, then origin's tracking ref moved to it, as `git push
-  // origin <branch>` moves it.
-  const push = (branch) => (git('push', '-q', bare, `HEAD:refs/heads/${branch}`), git('update-ref', `refs/remotes/origin/${branch}`, 'HEAD'));
+  // A push to origin, played without the network: HEAD goes to the bare repository, and origin's tracking ref moves to it.
+  const push = (branch) => {
+    // process-proof: a real push of HEAD to the bare repository on disk, by its path.
+    git('push', '-q', bare, `HEAD:refs/heads/${branch}`);
+    // process-proof: origin's tracking ref moves to HEAD, as `git push origin <branch>` moves it.
+    git('update-ref', `refs/remotes/origin/${branch}`, 'HEAD');
+  };
   mkdirSync(dir);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@example.com');
@@ -212,6 +216,7 @@ test('the upstream counts only on a remote that names the head repository on the
   await t.test('an insteadOf rewrite that sends the configured URL to another host reads the report', () => {
     // process-proof: git fetches origin from ghe.example.com's o/r, though remote.origin.url still names github.com's.
     r.git('config', 'url.https://ghe.example.com/.insteadOf', 'https://github.com/');
+    // process-proof: git's own raw remote.origin.url still names github.com's o/r under the rewrite.
     assert.equal(r.git('config', '--get', 'remote.origin.url'), ORIGIN);
     assert.deepEqual(at('github.com/o/r'), { head: reported });
     // process-proof: the next cases read origin at github.com's o/r again, with no rewrite.

@@ -496,12 +496,33 @@ export function uploadCaptures({ project, pr, manifest, uploaded = {}, repo, ima
 // The record's uploaded hashes with `more` added, the oldest dropped past MAX_UPLOADED.
 export const keepUploaded = (uploaded, more) => Object.fromEntries(Object.entries({ ...uploaded, ...more }).slice(-MAX_UPLOADED));
 
+// The heading line of the captures comment of `head`, its second line: a comment shows a head by this line alone.
+export const capturesHeading = (head) => `### Visual capture: \`${head.slice(0, 7)}\``;
+
+// Writes `body` into the first of `comments` the forge lets the session edit, and returns that comment; null when the
+// list is empty. A member's comment the session's token may not edit, such as another member's under a token without
+// that right, is passed over for the next, so a refused edit never blocks the captures; with every edit refused, the
+// last refusal is thrown for the caller to post a new comment, retry later, or warn.
+export function editFirst(forge, repo, comments, body) {
+  let refused = null;
+  for (const comment of comments) {
+    try {
+      forge.editComment(repo, comment.id, body);
+      return comment;
+    } catch (error) {
+      refused = error;
+    }
+  }
+  if (refused) throw refused;
+  return null;
+}
+
 // The captures comment: one per pull request, edited in place for each head. Ingested images get their own table,
 // with their source and no image: they are never uploaded, and their local path stays out of a posted comment.
 // `reviewed` (state.mjs visualReviewed): a visual pass has its result on this head, so a failure's reason, which may
 // ask to wait for a deploy and run the review again, gives way to the line that the passes reviewed it without it.
 export function capturesBody(manifest, uploaded, { mode, visibility, error, reviewed = false }) {
-  const lines = [VISUAL_MARKER, `### Visual capture: \`${manifest.head.slice(0, 7)}\``, ''];
+  const lines = [VISUAL_MARKER, capturesHeading(manifest.head), ''];
   const ingested = ingestedOf(manifest);
   // The Attach line gives the tool's own status and only the count of ingests; their table names each source.
   const own = manifest.status === 'captured'

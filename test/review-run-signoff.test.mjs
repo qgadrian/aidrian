@@ -999,6 +999,25 @@ test('a member`s captures comment the session`s token cannot edit never blocks t
   assert.match(own[0].body, /the visual passes reviewed this head without the capture\./u);
 });
 
+test('settling the capture passes over a member`s comment of the same head the session`s token cannot edit, and settles its own', async (t) => {
+  const r = capturesRepo(t);
+  r.comments.push(planted(91, 'amy', 'MEMBER', '1234567'));
+  const edit = r.forge.editComment;
+  r.forge.editComment = (...args) => {
+    if (args[1] === 91) throw new Error('gh: HTTP 403 Resource not accessible by integration');
+    return edit(...args);
+  };
+  const first = await r.step({ exec: clean });
+  const [own] = marked(r).filter((c) => c.id !== 91);
+  // A teammate's machine captured the same head: its comment now comes first with this head's heading.
+  const teammate = r.comments.find((c) => c.id === 91);
+  teammate.body = `${MARKED}\n### Visual capture: \`${first.head.slice(0, 7)}\`\n\nplanted`;
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([{ flow: 'look', invariant: 'matches-design', verdict: 'holds', evidence: 'src/ui/a.js:1' }]) });
+  await r.step({ exec: clean });
+  assert.match(teammate.body, /planted$/u, 'the refused comment is left as it was');
+  assert.match(own.body, /the visual passes reviewed this head without the capture\./u, 'the comment it could edit is settled');
+});
+
 test('the capture step edits the session`s own captures comment in any letter case, and with no login only a member`s', async (t) => {
   const own = capturesRepo(t);
   own.forge.viewer = () => 'session-bot';

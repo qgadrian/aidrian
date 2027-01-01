@@ -272,6 +272,18 @@ test('aidrian pr ingest edits the captures comment only from a manifest this mac
   const own = [];
   await ingestWith([comment({ author_association: 'NONE', user: { login: 'session-bot' } })], own);
   assert.equal(own.length, 1, 'the session`s own comment counts');
+  // A member's comment of an older head, or one of this head the forge refuses to let the session edit, is passed over
+  // for the next comment of this head.
+  const older = comment({ id: 8, body: '<!-- aidrian-visual-captures -->\n### Visual capture: `1234567`\n' });
+  const past = [];
+  await ingestWith([older, comment()], past);
+  assert.deepEqual(past.map(([id]) => id), [9], 'an older head`s comment first does not stop the edit');
+  const refused = [];
+  await ingestWith([comment({ id: 8 }), comment()], refused, { forge: { editComment: (_repo, id, body) => {
+    if (id === 8) throw new Error('gh: HTTP 403 Resource not accessible by integration');
+    refused.push([id, body]);
+  } } });
+  assert.deepEqual(refused.map(([id]) => id), [9], 'a refused edit goes on to the next comment of this head');
   // The head is matched by the heading line itself, never by the same text inside a source of another head's comment.
   const elsewhere = [];
   await ingestWith([comment({ body: `<!-- aidrian-visual-captures -->\n### Visual capture: \`1234567\`\n\n| \`ingest-x-abcdef\` | \`### Visual capture: \`${sha}\`\` | \`Tester\` |` })], elsewhere);

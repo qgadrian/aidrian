@@ -21,7 +21,7 @@ import { identities } from './record-merge.mjs';
 import { contextFindings, idCopy, recordSettled, residualTexts, waivingResiduals } from './settled.mjs';
 import { patternsOf, textChecker } from './publish.mjs';
 import * as quota from './quota.mjs';
-import { attachMode, captureKeys, captureVisual, capturesBody, keepUploaded, readManifest, uploadCaptures, VISUAL_MARKER, signedVariants, visualInput } from './visual.mjs';
+import { attachMode, captureKeys, captureVisual, capturesBody, capturesHeading, editFirst, keepUploaded, readManifest, uploadCaptures, VISUAL_MARKER, signedVariants, visualInput } from './visual.mjs';
 import { visualReviewed } from './state.mjs';
 import { repoKey } from './state.mjs';
 import { inBaseWorktree, runHook } from './base-worktree.mjs';
@@ -36,16 +36,12 @@ const capturesComments = (comments, forge) => {
   const mine = (comments ?? []).filter((comment) => typeof comment?.body === 'string' && comment.body.startsWith(VISUAL_MARKER) && own(comment));
   return { mine, unread: mine.length === 0 && own.viewerFailure() !== null };
 };
-// Writes `body` into the first of `mine` the forge lets the session edit. A member's comment the session's token may not
-// edit, such as another member's under a token without that right, is passed over, so a refused edit never blocks the
-// captures: with none editable, a new comment is posted, which a later step finds among `mine` and edits.
+// Writes `body` into the first of `mine` the forge lets the session edit (visual.mjs editFirst): with none editable, a
+// new comment is posted, which a later step finds among `mine` and edits.
 const writeCaptures = (forge, repo, n, mine, body) => {
-  for (const comment of mine) {
-    try {
-      forge.editComment(repo, comment.id, body);
-      return;
-    } catch {}
-  }
+  try {
+    if (editFirst(forge, repo, mine, body)) return;
+  } catch {}
   forge.postComment(repo, n, body);
 };
 // The note of that failed read, in fixed words: the captures comment is public text, so no forge error goes in it.
@@ -96,22 +92,23 @@ export async function captureAndAttach(s) {
 
 // The captures comment of this head once a visual pass has its result on it (state.mjs visualReviewed): a failed
 // capture's reason, such as a preview still deploying, asked to wait and run the review again, which no longer holds, so
-// the comment is edited to say the passes reviewed the head without the capture. The comment is the first of aidrian's
-// own that shows this head, so one posted beside a member's the session could not edit is found; a comment that already
-// says so is left alone, and a failed edit is tried again by the next step.
+// the comment is edited to say the passes reviewed the head without the capture. The comments are aidrian's own that
+// show this head, tried in order (visual.mjs editFirst), so one posted beside a member's the session could not edit is
+// settled even when that member's shows the same head; when one already says so they are left alone, and a failed edit
+// is tried again by the next step.
 export function settleCaptures(s) {
   const { project, forge, repo, n, head, comments, state, onPr } = s;
   if (!onPr || state.visual?.head !== head || !visualReviewed(state)) return;
-  const heading = `### Visual capture: \`${head.slice(0, 7)}\``;
-  const known = capturesComments(comments, forge).mine.find((comment) => comment.body.split(/\r?\n/u)[1] === heading);
-  if (!known) return;
+  const heading = capturesHeading(head);
+  const shown = capturesComments(comments, forge).mine.filter((comment) => comment.body.split(/\r?\n/u)[1] === heading);
+  if (!shown.length) return;
   const manifest = s.manifest ?? readManifest(project, n, head);
   if (!manifest || manifest.head !== head) return;
   const body = capturesBody(manifest, state.captures ?? {}, { mode: state.visual.mode, visibility: state.visual.visibility ?? null, error: state.visual.error ?? null, reviewed: true });
-  if (body === known.body) return;
+  if (shown.some((comment) => comment.body === body)) return;
   try {
-    forge.editComment(repo, known.id, body);
-    known.body = body;
+    const edited = editFirst(forge, repo, shown, body);
+    if (edited) edited.body = body;
   } catch {}
 }
 

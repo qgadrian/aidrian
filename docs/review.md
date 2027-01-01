@@ -568,7 +568,8 @@ It counts only in a review whose base branch sets `review.visual`, since the rev
 Every surface shows an ingest as `ingested, not captured`, with its source and who ingested it in code spans, and
 never counts it as a capture. An ingest made before a visual reviewer is dispatched on that head is in the captures
 comment that capture posts. A later one rewrites that comment when this machine's capture wrote it: a comment a
-member or the session's own account posted, whose heading names that head. Where another machine captured the head,
+member or the session's own account posted, whose heading names that head, the first of them the forge lets the
+session edit. Where another machine captured the head,
 the comment is left as it is: the ingest lives in this machine's state folder and counts only here, and ingesting the
 same images on the machine that captured the head shows them on the pull request. With `review.record: "local"` there
 is no captures comment to rewrite; a forge that names no base branch leaves the comment unread, and the ingest stays on this machine;
@@ -769,7 +770,9 @@ facts measured in the page: horizontal overflow, text cut off by its box, and co
   the forge cannot read counts only a member's, and when no member's is found the new captures comment and the visual
   error of the review record say which read failed. A member's comment the forge refuses to let the session's token
   edit is passed over for the next such comment, and with none left a new captures comment is posted, which later
-  steps edit, so a refused edit never blocks the captures.
+  steps edit, so a refused edit never blocks the captures. Settling the comment once a visual pass has its result, and
+  an ingest's rewrite, take every such comment whose heading names the head, in order, and edit the first the forge
+  lets the session edit.
   It uploads only images this capture wrote and listed, checked by hash and PNG signature, and each hash
   once. The visibility is read at upload time, so a repository made public later stops uploading by itself, and the
   review summary shows the mode and the visibility. Without gh-image the images stay local and the review goes on.

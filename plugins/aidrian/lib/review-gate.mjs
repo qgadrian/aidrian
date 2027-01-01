@@ -619,20 +619,22 @@ export async function runIngest(args, project, config = null, { forge, env = pro
 // Rewrites the pull request's captures comment with the manifest an ingest wrote, so an ingest made after the review
 // captured the head still leaves its trace on the pull request. The comment counts only when a member wrote it, or the
 // account of the session's forge token, as the review summary does; only a comment whose heading names this head is
-// edited, and only from a manifest this machine's capture wrote (it names its `platform`), with the attach mode,
-// visibility, and uploads the review record kept for it. A forge failure is a warning: the ingest is recorded.
+// edited, the first of them the forge lets the session edit (visual.mjs editFirst), and only from a manifest this
+// machine's capture wrote (it names its `platform`), with the attach mode, visibility, and uploads the review record
+// kept for it. A forge failure is a warning: the ingest is recorded.
 async function showIngest({ project, pr, repo, manifest, forge, visual }) {
   const where = `${repo}#${pr}`;
   const sha = manifest.head.slice(0, 7);
   try {
     const own = ownComment(forge);
-    const comment = (forge.conversationComments(repo, pr) ?? []).find((each) => typeof each?.body === 'string' && each.body.startsWith(visual.VISUAL_MARKER) && own(each));
-    if (!comment) {
+    const mine = (forge.conversationComments(repo, pr) ?? []).filter((each) => typeof each?.body === 'string' && each.body.startsWith(visual.VISUAL_MARKER) && own(each));
+    if (!mine.length) {
       const failed = own.viewerFailure();
       console.log(`no captures comment on ${where} yet: the review posts one when it captures this head${failed ? `; only a member's marker comment counted, because ${failed}` : ''}`);
       return;
     }
-    if (comment.body.split(/\r?\n/u)[1] !== `### Visual capture: \`${sha}\``) {
+    const shown = mine.filter((each) => each.body.split(/\r?\n/u)[1] === visual.capturesHeading(manifest.head));
+    if (!shown.length) {
       console.log(`the captures comment on ${where} shows another head; it was not edited`);
       return;
     }
@@ -643,7 +645,7 @@ async function showIngest({ project, pr, repo, manifest, forge, visual }) {
     }
     const state = readLocalState(project, pr, repo);
     const kept = state?.visual?.head === manifest.head ? state.visual : null;
-    forge.editComment(repo, comment.id, visual.capturesBody(manifest, state?.captures ?? {}, { mode: kept?.mode ?? 'local', visibility: kept?.visibility ?? null, error: kept?.error ?? null, reviewed: Boolean(kept) && visualReviewed(state) }));
+    visual.editFirst(forge, repo, shown, visual.capturesBody(manifest, state?.captures ?? {}, { mode: kept?.mode ?? 'local', visibility: kept?.visibility ?? null, error: kept?.error ?? null, reviewed: Boolean(kept) && visualReviewed(state) }));
     console.log(`updated the captures comment on ${where} with the ingest`);
   } catch (error) {
     console.error(`warning: the captures comment on ${where} was not updated (${String(error?.message ?? error).split('\n')[0].slice(0, 200)}); the ingest is recorded`);

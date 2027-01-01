@@ -40,7 +40,7 @@ test('a merged pull request gets no review round: its head is frozen, and the br
   const pushed = r.commit('after the merge');
   // Pushed: the branch's remote copy holds the commit the merged pull request never adopted.
   // process-proof: the review step finds the pushed commit through a real remote named origin.
-  r.git('remote', 'add', 'origin', 'https://example.invalid/o/r.git');
+  r.git('remote', 'add', 'origin', 'https://github.com/o/r.git');
   // process-proof: the remote-tracking ref holds the commit pushed after the merge.
   r.git('update-ref', 'refs/remotes/origin/feat', pushed);
   // process-proof: the branch's upstream is what names that pushed commit as the head to review.

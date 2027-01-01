@@ -269,13 +269,12 @@ export function buildHistory({ root, rounds, baseTip, head, review = {} }) {
   const original = first && tip ? attempt(() => kept(changedFiles(root, mergeBase(root, tip, first), first))) : null;
   const proseFiles = new Set(original ? classify(original, review).nonBehaviour : []);
   const current = now && tip ? attempt(() => kept(changedFiles(root, mergeBase(root, tip, now), now))) : null;
-  // What the proportion stop reads (proportion.mjs overflowBase), each null when git cannot tell: every file the pull
-  // request changed at its first round and changes now, the files review.ignore lists included, and the renames git
-  // finds from that first head to now.
+  // What the proportion stop reads (proportion.mjs overflowBase), read from git only when it asks, once, each part null
+  // when git cannot tell: `firstAll` and `nowAll`, every file the pull request changed at its first round and changes
+  // now, the files review.ignore lists included, and `moved`, the renames git finds from that first head to now.
   const names = (ref) => (ref && tip ? attempt(() => changedFiles(root, mergeBase(root, tip, ref), ref).map((change) => change.file)) : null);
-  const firstAll = names(first);
-  const nowAll = names(now);
-  const moved = first && now ? attempt(() => renamedPaths(root, first, now)) : null;
+  let stop = null;
+  const stopFiles = () => (stop ??= { firstAll: names(first), nowAll: names(now), moved: first && now ? attempt(() => renamedPaths(root, first, now)) : null });
   // The pull request's own added lines at one head, per file.
   const own = new Map();
   const ownAdded = (sha) => {
@@ -306,9 +305,7 @@ export function buildHistory({ root, rounds, baseTip, head, review = {} }) {
     originalAdded: original ? sum(original) : null,
     originalCodeAdded: original ? sum(original.filter((change) => !proseFiles.has(change.file))) : null,
     files: current ? current.map((change) => change.file) : null,
-    firstAll,
-    nowAll,
-    moved,
+    stopFiles,
   };
 }
 

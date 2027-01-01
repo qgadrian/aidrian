@@ -97,13 +97,14 @@ export function proportionOf(s, history = null) {
   };
 }
 
-// The files a finding must sit outside to be overflow, from the round history (buildHistory): every file the pull
+// The files a finding must sit outside to be overflow, from the round history's `stopFiles()` (buildHistory): every file the pull
 // request changed at its first round, the files review.ignore lists included, with both paths of every rename git
 // finds from that head to now that touches one of them, so a first file moved later stays a first file. Null, so the
 // stop files nothing, when git cannot tell any of it, or when the first head was not the whole change: the files the
 // pull request changes now outside that set outnumber the set, as when round 1 reviewed a part of the change and the
 // rest was pushed after. The stop bounds what the fixes added, never the change's own first scope.
-export function overflowBase({ firstAll = null, nowAll = null, moved = null } = {}) {
+export function overflowBase(history) {
+  const { firstAll = null, nowAll = null, moved = null } = (typeof history?.stopFiles === 'function' ? history.stopFiles() : null) ?? {};
   if (!Array.isArray(firstAll) || !firstAll.length || !Array.isArray(nowAll) || !Array.isArray(moved)) return null;
   const base = new Set(firstAll);
   for (const pair of moved) {

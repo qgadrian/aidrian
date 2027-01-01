@@ -1276,8 +1276,16 @@ test('row 19: a managed settings file that cannot be read sends nothing; none at
   const d = await folder.read();
   assert.match(d.answer.fallback, /^a managed settings file cannot be read/u);
   assert.equal(d.reads + d.sent, 0);
-  // No managed settings, or files that set no proxy, change nothing: the direct read runs.
-  const none = await managedFixture(t, {}, { 'managed-settings.json': { env: { DISABLE_AUTO_COMPACT: '1' } } });
+  // A file where the drop-in folder should be is one there that cannot be listed.
+  const listed = await managedFixture(t, {}, {});
+  await rm(join(listed.dir, 'managed-settings.d'), { recursive: true });
+  await writeFile(join(listed.dir, 'managed-settings.d'), '{}');
+  const l = await listed.read();
+  assert.match(l.answer.fallback, /^a managed settings file cannot be read/u);
+  assert.equal(l.reads + l.sent, 0);
+  // No managed settings, files that set no proxy, and hidden or non-JSON drop-ins, which Claude Code ignores, change
+  // nothing: the direct read runs.
+  const none = await managedFixture(t, {}, { 'managed-settings.json': { env: { DISABLE_AUTO_COMPACT: '1' } }, 'managed-settings.d/.hidden.json': '{ not json', 'managed-settings.d/notes.txt': '{ not json' });
   const e = await none.read();
   assert.equal(e.answer.source, 'usage');
   assert.equal(e.sent, 1);

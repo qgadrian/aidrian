@@ -6,20 +6,30 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { chmod, lstat, lutimes, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, lutimes, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import test from 'node:test';
 
-import { decide, findChecked, findClaude, outcome, parseAge, refreshArgs, safePath } from '../plugins/aidrian/lib/limits-refresh.mjs';
-import { publish } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { decide, findChecked, findClaude, outcome, parseAge, readingOf, readState, refreshArgs, safePath } from '../plugins/aidrian/lib/limits-refresh.mjs';
+import { file, publish as publishKeyed } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { ACCOUNT, OTHER_ACCOUNT, signIn } from './claude-account-fixture.mjs';
 import { cliCall } from './cli-call.mjs';
 
 // The call runs in this process, so the variables it reads are set around it and put back after. A test file's tests run
 // one at a time, so nothing else reads them meanwhile.
 // What a fixture's run reads: its own home and config folder, and no credential of the machine's, so a key exported
 // around the test cannot block a stubbed run or make a settings case pass without reading the settings.
-const only = (home, vars = {}) => ({ HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...vars });
+// The profile is signed in to the fixture account, whose key every reading of the fixture is filed under.
+const only = (home, vars = {}) => {
+  signIn(join(home, '.claude'));
+  return { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...vars };
+};
+// The key of the account a fixture home is signed in to, and the reading filed under it.
+const keyOf = (home) => signIn(join(home, '.claude'));
+const readingFile = (home) => file('anthropic', home, keyOf(home));
+// A reading published for the account the fixture home is signed in to, as the mod files one.
+const publish = (source, values, at, home) => publishKeyed(source, values, at, home, keyOf(home));
 
 // A process id no process holds: above the highest one macOS and Linux hand out by default.
 const DEAD_PID = 4194304 + 7;
@@ -104,7 +114,7 @@ test('limits refresh spends nothing on a reading inside the age asked for', asyn
   t.after(() => rm(home, { recursive: true, force: true }));
   const at = Date.now() - 60000;
   await publish('anthropic', [{ kind: 'five_hour', percent: 10, resetsAt: Date.now() + 3600000 }], at, home);
-  const file = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+  const file = readingFile(home);
   const before = await readFile(file, 'utf8');
 
   const result = await cliCall(['limits', 'refresh', '--max-age', '10m'], { env: { ...process.env, ...only(home) } });
@@ -180,8 +190,123 @@ async function staleFixture(t) {
     }
   };
   const newer = () => publish('anthropic', [{ kind: 'seven_day', percent: 21, resetsAt: Date.now() + 86400000 }], Date.now(), home);
-  return { home, bin, cache, env, runDir: join(tmp, `aidrian-limits-run-${process.getuid()}`), run: commands.limits.run, lock: join(cache, 'anthropic-refresh.lock'), reading: join(cache, 'anthropic-limits.json'), refresh, newer };
+  return { home, bin, cache, env, runDir: join(tmp, `aidrian-limits-run-${process.getuid()}`), run: commands.limits.run, lock: join(cache, 'anthropic-refresh.lock'), reading: readingFile(home), refresh, newer };
 }
+
+// Every reading and every state is the signed-in account's own, under its key: a reading of one account is never shown
+// or refreshed for another, a quiet one account bought holds no other back, and the one legacy file an older aidrian
+// wrote for every account alike is left where it is and read by nothing.
+test('show and refresh use the signed-in account`s own reading and state file, and never another account`s', async (t) => {
+  const f = await staleFixture(t);
+  const profile = join(f.home, '.claude');
+  const keyA = keyOf(f.home);
+  const legacy = join(f.cache, 'anthropic-limits.json');
+  await writeFile(legacy, JSON.stringify({ at: Date.now(), limits: [{ kind: 'seven_day', percent: 90, resetsAt: Date.now() + 86400000 }] }));
+
+  const shownA = await f.refresh({}, ['show']);
+  assert.equal(shownA.answer.status, 'read');
+  assert.deepEqual(shownA.answer.windows, [{ kind: 'seven_day', percent: 20 }], 'the keyed reading, not the legacy file');
+
+  const keyB = signIn(profile, OTHER_ACCOUNT);
+  assert.notEqual(keyB, keyA);
+  const shownB = await f.refresh({}, ['show']);
+  assert.equal(shownB.answer.status, 'none', 'A`s reading is no reading of B');
+  let calls = 0;
+  const unwritten = await f.refresh({ exec: async () => { calls += 1; return {}; } });
+  assert.equal(unwritten.answer.status, 'unwritten', 'B has no reading, so B`s refresh runs');
+  assert.equal(calls, 1);
+  const stateB = JSON.parse(await readFile(join(f.cache, `anthropic-usage.${keyB}.json`), 'utf8'));
+  assert.ok(stateB.fallbackUntil > Date.now(), 'B`s quiet is in B`s own state file');
+  assert.equal(existsSync(join(f.cache, `anthropic-usage.${keyA}.json`)), false, 'and A has none');
+  assert.equal(existsSync(join(f.cache, 'anthropic-refresh.json')), false, 'nor is there a machine-wide one');
+  assert.equal((await f.refresh({ exec: async () => { calls += 1; return {}; } })).answer.status, 'quiet', 'B is quiet');
+
+  signIn(profile);
+  const refreshedA = await f.refresh({ exec: async () => { calls += 1; await f.newer(); return {}; } });
+  assert.equal(refreshedA.answer.status, 'refreshed', 'B`s quiet holds A back in nothing');
+  assert.equal(calls, 2);
+  assert.equal(JSON.parse(await readFile(legacy, 'utf8')).limits[0].percent, 90, 'the legacy file is left as it was');
+  // Readings and states alike are filed under the key alone: no id or email of either account is in the cache folder.
+  for (const name of await readdir(f.cache)) {
+    const text = (await readFile(join(f.cache, name), 'utf8')).toLowerCase();
+    for (const secret of [ACCOUNT.emailAddress, ACCOUNT.accountUuid, ACCOUNT.organizationUuid, OTHER_ACCOUNT.accountUuid]) {
+      assert.equal(text.includes(secret.toLowerCase()) || name.includes(secret), false, `${name} holds no id or email`);
+    }
+  }
+});
+
+// An account that cannot be read has no reading and no state of its own, so nothing is shown, run or spent for it.
+test('an account that cannot be read answers unavailable for show and refresh, exit 1, and runs nothing', async (t) => {
+  const f = await staleFixture(t);
+  await writeFile(join(f.home, '.claude', '.claude.json'), '{ not json');
+  let calls = 0;
+  const refreshed = await f.refresh({ exec: async () => { calls += 1; return {}; } });
+  assert.equal(refreshed.code, 1);
+  assert.equal(refreshed.answer.status, 'unavailable');
+  assert.equal(refreshed.answer.spent, false);
+  assert.match(refreshed.answer.reason, /signed-in Claude account cannot be read/u);
+  assert.equal(calls, 0);
+  assert.equal(existsSync(f.lock), false, 'the lock it decided under is gone');
+  const shownAnswer = await f.refresh({}, ['show']);
+  assert.equal(shownAnswer.code, 1);
+  assert.equal(shownAnswer.answer.status, 'unavailable');
+  assert.deepEqual(shownAnswer.answer.windows, []);
+});
+
+// The command reads the reading and its state by the rule the cockpit reads them by: this user's own regular file of one
+// link. A reading with a second name, which the cockpit shows as none, is never fresh here, and a state file with one
+// holds no quiet.
+test('a reading or a state file with a second name is read as the cockpit reads it: not at all', async (t) => {
+  const f = await staleFixture(t);
+  await f.newer();
+  await link(f.reading, join(f.home, 'second-name.json'));
+  let calls = 0;
+  const exec = async () => { calls += 1; return {}; };
+  const shownAnswer = await f.refresh({}, ['show']);
+  assert.equal(shownAnswer.answer.status, 'unreadable');
+  assert.match(shownAnswer.answer.reason, /more than one link/u);
+  const refreshed = await f.refresh({ exec });
+  assert.equal(refreshed.answer.status, 'unreadable', 'a fresh reading with a second name is not fresh');
+  assert.equal(refreshed.answer.spent, false);
+  assert.equal(calls, 0);
+
+  const g = await staleFixture(t);
+  const state = join(g.cache, `anthropic-usage.${keyOf(g.home)}.json`);
+  await writeFile(state, JSON.stringify({ fallbackUntil: Date.now() + 600000 }), { mode: 0o600 });
+  assert.equal((await g.refresh({ exec })).answer.status, 'quiet', 'a quiet in the account`s own state file is read');
+  assert.equal(calls, 0);
+  await link(state, join(g.home, 'state-second-name.json'));
+  assert.equal((await g.refresh({ exec })).answer.status, 'unwritten', 'a state file with a second name holds no quiet');
+  assert.equal(calls, 1);
+});
+
+// A state file is this user's own or it holds nothing: another user's quiet would silence this user's refreshes.
+test('the state of an account is read only from this user`s own file', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const key = keyOf(home);
+  await mkdir(join(home, '.cache', 'aidrian'), { recursive: true });
+  const until = Date.now() + 600000;
+  await writeFile(join(home, '.cache', 'aidrian', `anthropic-usage.${key}.json`), JSON.stringify({ fallbackUntil: until }), { mode: 0o600 });
+  assert.deepEqual(readState(home, key, Date.now()), { fallbackUntil: until });
+  const uid = process.getuid();
+  t.mock.method(process, 'getuid', () => uid + 1);
+  assert.deepEqual(readState(home, key, Date.now()), { fallbackUntil: 0 }, 'another user`s state file holds no quiet');
+});
+
+// The same for the reading: another user's file is one the cockpit shows as none, so it is never fresh to a refresh.
+test('a reading that is another user`s file is unreadable to the command, as it is none to the cockpit', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now(), home);
+  const key = keyOf(home);
+  assert.equal((await readingOf(home, key)).reading.windows[0].percent, 20);
+  const uid = process.getuid();
+  t.mock.method(process, 'getuid', () => uid + 1);
+  const foreign = await readingOf(home, key);
+  assert.equal(foreign.readable, false);
+  assert.match(foreign.reason, /another user's file/u);
+});
 
 // One Claude refresh per machine at a time: five callers at once on one stale reading buy one reply, and the other four
 // say another holds it, spend nothing, and exit clean, so a cockpit reads them as nothing spent.
@@ -327,21 +452,21 @@ test('a lock dated in the future, not JSON, or a link is judged by its lstat mti
 test('the lock is released after a run that succeeded, failed or timed out, and never when it is another\'s', async (t) => {
   const f = await staleFixture(t);
   const stale = () => publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, f.home);
-  const clock = (() => { let offset = 0; const now = () => Date.now() + offset; now.skip = (ms) => { offset += ms; }; return now; })();
+  const clock = (() => { let offset = 0; const now = () => Date.now() + offset; now.advance = (ms) => { offset += ms; }; return now; })();
 
   assert.equal((await f.refresh({ exec: async () => { await f.newer(); return {}; }, clock })).answer.status, 'refreshed');
   assert.equal(existsSync(f.lock), false, 'after a success');
   await stale();
   assert.equal((await f.refresh({ exec: async () => { throw new Error('exit 1'); }, clock })).answer.status, 'failed');
   assert.equal(existsSync(f.lock), false, 'after a failure');
-  clock.skip(1800000);
+  clock.advance(1800000);
   await stale();
   const timedOut = await f.refresh({ exec: async () => { throw Object.assign(new Error('killed'), { killed: true }); }, clock });
   assert.equal(timedOut.answer.status, 'failed');
   assert.match(timedOut.answer.reason, /no reply within/u);
   assert.equal(existsSync(f.lock), false, 'after a timeout');
 
-  clock.skip(1800000);
+  clock.advance(1800000);
   await stale();
   const theirs = JSON.stringify({ pid: process.pid, host: hostname(), token: 'theirs', at: Date.now() });
   const taken = await f.refresh({ exec: async () => { await writeFile(f.lock, theirs); await f.newer(); return {}; }, clock });
@@ -524,7 +649,7 @@ test('a reading that cannot be read is reported, and buys no run', async (t) => 
   const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now(), home);
-  await writeFile(join(home, '.cache', 'aidrian', 'anthropic-limits.json'), '{ not json');
+  await writeFile(readingFile(home), '{ not json');
 
   const calls = [];
   const exec = async (...args) => (calls.push(args), { stdout: '', stderr: '' });
@@ -547,7 +672,7 @@ test('a reading that cannot be read is reported, and buys no run', async (t) => 
 test('a record that is not a reading is unreadable, whatever parses', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const path = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+  const path = readingFile(home);
   await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now(), home);
 
   for (const record of ['{}', JSON.stringify({ at: 1, limits: 'none' }), JSON.stringify({ at: 1, limits: [null] }), JSON.stringify({ at: 1, limits: [{}] }), JSON.stringify({ at: 1, limits: [[]] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: 'high', resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'monthly', percent: 1, resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: 101, resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: -1, resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: 10, resetsAt: 1 + 9 * 86400000 }] }), JSON.stringify({ at: Date.now() + 60000, limits: [] })]) {
@@ -562,7 +687,7 @@ test('a record that is not a reading is unreadable, whatever parses', async (t) 
 test('a window that has reset is not shown, whichever reading is shown', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const path = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+  const path = readingFile(home);
   await publish('anthropic', [{ kind: 'five_hour', percent: 70, resetsAt: Date.now() + 2000 }], Date.now(), home);
   const held = JSON.parse(await readFile(path, 'utf8'));
 

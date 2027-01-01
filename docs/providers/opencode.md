@@ -2125,7 +2125,8 @@ and the next poll alone. Leaving the launch directory or closing the section sto
 The refresh ends when all sources respond or after 15 seconds, whichever comes first.
 The sidebar takes the readings received in time and keeps each earlier reading no source replaced,
 dated as below, so a refresh that brings nothing leaves the display as it was. A change of location,
-limit setting or enabled source clears them instead, since those answer for something else, and a
+limit setting or enabled source clears them instead, since those answer for something else, and so does
+a change of the Claude account the cockpit process is signed in to, for the Anthropic reading. A
 provider that leaves the read list, as by unpinning it or by turning off **Include child usage** for
 a provider only a child used, loses its own reading, since nothing follows it any more. Reordering
 the list and **Refresh cockpit** keep every reading, so a manual refresh whose read fails leaves what
@@ -2154,7 +2155,7 @@ Subscription meters are independent of the Context meter:
   a time, however many cockpits, terminals and schedules ask: the command holds one lock for the whole
   machine, and a cockpit that finds another's run holding it is answered `busy`, spends nothing and asks
   again on its next poll. A reply that published nothing buys half an hour's quiet rather than another reply
-  on the next poll, for every caller on the machine, which the command answers as `quiet`. In the cockpit a
+  on the next poll, for every caller on the machine signed in to that account, which the command answers as `quiet`. In the cockpit a
   run that left no answer to read buys the same wait, since a run killed after its reply and before its
   answer spent one all the same; a command that never started, or that reports spending nothing, `busy` and
   `quiet` among them, buys no wait, so repairing what stopped it and asking again works at once.
@@ -2171,10 +2172,26 @@ Subscription meters are independent of the Context meter:
   reading](#the-shared-claude-reading)).
   It also shares Codex readings with that pane.
   Enable `shareLimits` in that mod as well and update the installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
-  Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
-  or `~/.cache/aidrian/openai-limits.json`. Only window names, percentages, measurement times and reset
-  times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
-  in both clients and delete those two files.
+  A Claude reading is kept per account, in `~/.cache/aidrian/anthropic-limits.<key>.json`, where `<key>` is a
+  one-way key of the signed-in account: the first 16 hex digits of a digest of the `accountUuid` and
+  `organizationUuid` in that profile's `.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json`, else
+  `~/.claude.json`, which may be a link to a regular file of this user's). The mod files each measurement
+  under the account of the profile it ran in, and the cockpit shows only the reading of the account its own
+  process is signed in to, so two accounts on one machine never show each other's numbers. Codex keeps one
+  file, `~/.cache/aidrian/openai-limits.json`. Only window names, percentages, measurement times and reset
+  times are saved, and a one-way key of the account in the file names, plus backoff times; no email, account
+  id or token. To clear saved readings, disable sharing in both clients, then
+  `rm ~/.cache/aidrian/anthropic-limits.json ~/.cache/aidrian/anthropic-limits.*.json ~/.cache/aidrian/anthropic-usage.*.json ~/.cache/aidrian/anthropic-refresh.lock ~/.cache/aidrian/openai-limits.json`.
+  With `shareLimits` on and `claudeLimits` off, the row shows only what an up-to-date mod published under
+  the current account's key, and no reading otherwise.
+
+  Each Claude Code profile, each `CLAUDE_CONFIG_DIR` such as a profile a tool like cswap switches to, runs its
+  own aidrian and aidrian-mod install. An older install in a profile still writes the one legacy file,
+  `~/.cache/aidrian/anthropic-limits.json`, which nothing reads now and nothing removes: that profile's
+  measurements reach no row. While that file was written in the last ten minutes and the current account has
+  no reading of its own, the row says `A Claude reading from an older aidrian was ignored: update aidrian and
+  aidrian-mod in each Claude Code profile`; the cockpit only looks at the file's time and never reads it.
+  Update aidrian and aidrian-mod in every profile, in each with `CLAUDE_CONFIG_DIR` set to it.
 
 Meters show the percentage used and time to reset, one blank line between providers. Filled bars
 use a four-step green-to-red ramp: success below 40%, warning from 40%, orange from 60%, and error from
@@ -2196,13 +2213,20 @@ than at the next read: the sidebar's own five-second clock re-dates every row wi
 account again.
 A refresh replaces the readings it got and keeps the ones it did not, so a source that failed or
 timed out keeps its last reading instead of blanking the row. A new location, limit setting or
-enabled source clears every reading, and a provider that leaves the read list loses its own, as
+enabled source clears every reading, a change of the Claude account the cockpit process is signed in
+to clears the Anthropic one, and a provider that leaves the read list loses its own, as
 [above](#context-meter-and-provider-usage); reordering that list and **Refresh cockpit** clear none.
 `No account limit reading` therefore means an enabled source holds no reading for the configuration
-on screen, rather than that one answer was late: it has not answered since the last clear, which is
-also how its row reads while the first read after a clear is still in flight. A source whose last
-window has since reset keeps its age line instead, since it did answer. A retained reading is the last one this mount took and carries no
-account identity, so it can predate a change of signed-in account: the next answer replaces it, and
+on screen, and for the Anthropic row no reading of the signed-in account, rather than that one answer
+was late: it has not answered since the last clear, which is also how its row reads while the first read
+after a clear is still in flight. A source whose last window has since reset keeps its age line instead,
+since it did answer. When the signed-in Claude account cannot be read from `.claude.json`, the row says so
+on a line of its own, such as `The signed-in Claude account cannot be read: .claude.json is missing`, and
+shows no reading. The Anthropic reading is filed under a one-way key of the account it answers for, and each
+poll reads the key of the account this cockpit's process is signed in to: after a change of account the
+next poll drops the old account's reading, even when the new one has none to show, and the wait an earlier
+reply bought for the old account no longer holds back the new one. The Codex reading carries no account
+identity, so it can predate a change of signed-in account: the next answer replaces it, and
 **Aidrian: Hide Codex limits** followed by **Show Codex limits** clears it at once. These accounts can
 differ from the selected model.
 
@@ -2233,8 +2257,10 @@ with `fresh` and `spent: false`: a schedule of a few minutes therefore spends on
 actually aged out. One machine makes one run at a time: every caller decides under one lock,
 `~/.cache/aidrian/anthropic-refresh.lock`, and one that finds it held answers `busy` and spends nothing.
 A lock whose process on this host is gone, or that is 180 seconds old on any host sharing this home, is
-taken over. A run that spent a reply and left no newer usable reading — `unwritten`, `failed` after it
-started, or `unreadable` after it — makes every caller on the machine answer `quiet` for the next half
+taken over. `show` and `refresh` read the reading of the account the caller's environment is signed in
+to, and keep that account's state beside it in `~/.cache/aidrian/anthropic-usage.<key>.json`. A run that
+spent a reply and left no newer usable reading — `unwritten`, `failed` after it started, or `unreadable`
+after it — makes every caller on the machine signed in to that account answer `quiet` for the next half
 hour, with the time it ends in `reason`. A run that never started, such as `claude` refusing to spawn with
 `ENOENT` or `EACCES`, answers `failed` with `spent: false` and buys no quiet. `--model` picks the model, the cheapest that answers by default, since the
 windows are the account's and not the model's. Schedule it with whatever this machine already uses for
@@ -2251,8 +2277,8 @@ What it answers, and what each answer is worth. The command exits 0 for `read`, 
 | `quiet` | 0 | a run in the last half hour spent a reply and left no newer usable reading; nothing was run and nothing was spent, and `reason` names when the quiet ends |
 | `refreshed` | 0 | the exchange now holds a newer reading. The file is shared, so a session of this account can write it while a run is in flight: this says a newer reading is there, not who took it |
 | `unwritten` | 1 | the run was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
-| `unavailable` | 1 | nothing was run: the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), no checked `claude` or `node` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
-| `unreadable` | 1 | the file is there and holds no reading this can use — unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
+| `unavailable` | 1 | nothing was run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), no checked `claude` or `node` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
+| `unreadable` | 1 | the file is there and holds no reading this can use — a link, another user's file or one with a second name (which the cockpit shows as no reading either), unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
 | `failed` | 1 | the run itself failed, or gave no reply inside its timeout, and both spent; or it never started, as `reason` names with the spawn error such as `ENOENT`, with `spent: false` |
 
 The run is capped at one turn: print mode otherwise runs as many as it is asked for, and a `Stop` hook of

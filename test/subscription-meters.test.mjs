@@ -1,13 +1,19 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { delimiter, join, relative } from 'node:path';
 import { hostname, tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, claudeAttempt, claudeEnabled, QUIET_AFTER_NOTHING_MS, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { exchange, file, last, legacyRecent, publish, recent, usageFile, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { ACCOUNT, OTHER_ACCOUNT, signIn } from './claude-account-fixture.mjs';
+import { ownOnlyFolder, readOwnSmall } from '../plugins/aidrian/lib/fs.mjs';
+import { ageLabel, claudeAttempt, claudeEnabled, LEGACY_LINE, limitRefresh, QUIET_AFTER_NOTHING_MS, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter, meterTones } from '../plugins/aidrian-opencode-mod/meter.mjs';
+
+// Two account keys, as accountKey makes them, for the cases that need no .claude.json behind them.
+const KEY_A = '0123456789abcdef';
+const KEY_B = 'fedcba9876543210';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
   const primary = { windowDurationMins: 10080, usedPercent: 0, resetsAt: 3000 };
@@ -274,6 +280,8 @@ test('claudeLimits takes a reading when the mirrored one has aged out, and never
     publish: async () => {},
     last: async () => reading,
     refresh: async binary => { taken.push(binary); return answer(); },
+    account: () => ({ key: KEY_A }),
+    legacyRecent: async () => false,
   };
   const options = { claudeLimits: true, binary: '/bin/aidrian', goLimits: false };
   const run = async (extra = {}) => {
@@ -291,7 +299,8 @@ test('claudeLimits takes a reading when the mirrored one has aged out, and never
   const pinned = providerUsage([], options);
   assert.deepEqual(pinned.map(row => row.id), ['anthropic']);
   const empty = providerGroups({ usage: pinned, groups: await run(), providers: [], options, showEmpty: false, loaded: true, now: Date.now() });
-  assert.deepEqual(empty.map(group => [group.name, group.unavailable]), [['anthropic', true]]);
+  // The group comes back with its name even with nothing in it, so the row is named as the reading would name it.
+  assert.deepEqual(empty.map(group => [group.name, group.unavailable]), [['Anthropic · Claude', true]]);
   reading = live;
   taken.length = 0;
 
@@ -320,6 +329,8 @@ test('claudeLimits asks once at a time, and waits after a reply that published n
     publish: async () => {},
     last: async () => [],
     refresh: async binary => { taken.push(binary); return new Promise((resolve, reject) => { settle = { resolve, reject }; }); },
+    account: () => ({ key: KEY_A }),
+    legacyRecent: async () => false,
   };
   const options = { claudeLimits: true, binary: '/bin/aidrian', goLimits: false };
   const poll = () => subscriptions(options, async () => undefined, new AbortController().signal, [], sources);
@@ -397,7 +408,8 @@ test('the cockpit reads the command`s busy and quiet answers as nothing spent, a
   t.after(() => rm(bin, { recursive: true, force: true }));
   await writeFile(join(bin, 'claude'), '', { mode: 0o755 });
   await writeFile(join(bin, 'node'), '', { mode: 0o755 });
-  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, home);
+  const key = signIn(join(home, '.claude'));
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, home, key);
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
   const tmp = await mkdtemp(join(tmpdir(), 'limits-tmp-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
@@ -439,6 +451,8 @@ test('the cockpit reads the command`s busy and quiet answers as nothing spent, a
       publish: async () => {},
       last: async () => [],
       refresh: binary => refreshClaude(binary, child(answer)),
+      account: () => ({ key: KEY_A }),
+      legacyRecent: async () => false,
     };
     claudeAttempt.taking = null;
     claudeAttempt.nextAt = 0;
@@ -466,22 +480,23 @@ test('local exchange returns only recent windows and strips unrelated data in bo
   const at = Date.now();
   const limit = { kind: 'five_hour', percent: 10, resetsAt: at + 3600000 };
   const input = { ...limit, accountId: 'private' };
+  const key = signIn(home);
   await publish('openai', [input], at, home);
-  const output = execFileSync(process.execPath, ['plugins/aidrian/lib/subscription-cache.mjs', JSON.stringify({ at, limits: [input] })],
+  const output = execFileSync(process.execPath, ['plugins/aidrian/lib/subscription-cache.mjs', JSON.stringify({ at, limits: [input], configDir: null })],
     { env: { ...process.env, HOME: home } });
   assert.deepEqual(JSON.parse(output), [{ ...limit, at }]);
-  const file = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
-  assert.deepEqual(JSON.parse(await readFile(file)), { at, limits: [limit] });
-  assert.deepEqual(await recent('anthropic', at + 600000, home), []);
+  const reading = file('anthropic', home, key);
+  assert.equal((await stat(reading)).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(await readFile(reading)), { at, limits: [limit] });
+  assert.deepEqual(await recent('anthropic', at + 600000, home, key), []);
   assert.deepEqual(windows([limit, null, { ...limit, percent: 101 }], limit.resetsAt), []);
 
   // `last` is the same reading without the freshness cut, so the sidebar can show it and date it.
   // Its window still has to lie ahead: a percentage for a window that has reset describes nothing.
-  assert.deepEqual(await last('anthropic', at + 600000, home), [{ ...limit, at }]);
-  assert.deepEqual(await last('anthropic', at + 86400000, home), []);
-  assert.deepEqual(await last('anthropic', at - 1, home), [], 'a reading from the future is no reading');
-  assert.deepEqual(await last('anthropic', at, await mkdtemp(join(tmpdir(), 'limits-'))), [], 'and neither is no file');
+  assert.deepEqual(await last('anthropic', at + 600000, home, key), [{ ...limit, at }]);
+  assert.deepEqual(await last('anthropic', at + 86400000, home, key), []);
+  assert.deepEqual(await last('anthropic', at - 1, home, key), [], 'a reading from the future is no reading');
+  assert.deepEqual(await last('anthropic', at, await mkdtemp(join(tmpdir(), 'limits-')), key), [], 'and neither is no file');
 });
 
 // A caller judges a measurement, then takes time to reach the write: the cache helper is resolved and started, and its
@@ -491,20 +506,287 @@ test('local exchange returns only recent windows and strips unrelated data in bo
 test('publish writes nothing, and keeps the reading on disk, when every window has reset by the write', async t => {
   const home = await mkdtemp(join(tmpdir(), 'limits-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const file = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+  const reading = file('anthropic', home, KEY_A);
 
   const kept = { kind: 'seven_day', percent: 40, resetsAt: Date.now() + 86400000 };
-  assert.equal(await publish('anthropic', [kept], Date.now() - 120000, home), true);
-  const before = await readFile(file, 'utf8');
+  assert.equal(await publish('anthropic', [kept], Date.now() - 120000, home, KEY_A), true);
+  const before = await readFile(reading, 'utf8');
 
   // Measured a minute ago, inside the freshness cut, with a five-hour window that has run out since.
   const expired = { kind: 'five_hour', percent: 90, resetsAt: Date.now() - 1000 };
-  assert.equal(await publish('anthropic', [expired], Date.now() - 60000, home), false, 'nothing left to write');
-  assert.equal(await readFile(file, 'utf8'), before, 'the reading on disk is the one that still stands');
+  assert.equal(await publish('anthropic', [expired], Date.now() - 60000, home, KEY_A), false, 'nothing left to write');
+  assert.equal(await readFile(reading, 'utf8'), before, 'the reading on disk is the one that still stands');
 
   // The same reading with its window still ahead replaces it, so the guard turns nothing valid away.
   const live = { kind: 'five_hour', percent: 90, resetsAt: Date.now() + 3600000 };
   const sentAt = Date.now();
-  assert.equal(await publish('anthropic', [live], sentAt, home), true);
-  assert.deepEqual(JSON.parse(await readFile(file)), { at: sentAt, limits: [live] });
+  assert.equal(await publish('anthropic', [live], sentAt, home, KEY_A), true);
+  assert.deepEqual(JSON.parse(await readFile(reading)), { at: sentAt, limits: [live] });
+});
+
+// A Claude reading is filed per account, under its key, and only a key of the one shape accountKey makes names a file:
+// anything else could lead a write out of the cache folder or onto another account's reading.
+test('the exchange files a Claude reading under its account key, and never returns one account`s for another', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  for (const key of [undefined, '', 'ABCDEF0123456789', '0123456789abcde', '0123456789abcdef0', '../../../etc/xx', '0123456789abcdeg']) {
+    assert.throws(() => file('anthropic', home, key), /Invalid account key/u, String(key));
+  }
+  assert.throws(() => usageFile('../x', home), /Invalid account key/u);
+  assert.equal(file('anthropic', home, KEY_A), join(home, '.cache', 'aidrian', `anthropic-limits.${KEY_A}.json`));
+  assert.equal(usageFile(KEY_A, home), join(home, '.cache', 'aidrian', `anthropic-usage.${KEY_A}.json`));
+  assert.equal(file('openai', home), join(home, '.cache', 'aidrian', 'openai-limits.json'), 'the Codex reading is unchanged');
+
+  const at = Date.now();
+  const limit = { kind: 'seven_day', percent: 98, resetsAt: at + 86400000 };
+  assert.equal(await publish('anthropic', [limit], at, home, KEY_A), true);
+  assert.deepEqual(await last('anthropic', at, home, KEY_A), [{ ...limit, at }]);
+  assert.deepEqual(await recent('anthropic', at, home, KEY_A), [{ ...limit, at }]);
+  assert.deepEqual(await last('anthropic', at, home, KEY_B), [], 'A`s reading is never B`s');
+  assert.deepEqual(await recent('anthropic', at, home, KEY_B), []);
+
+  // What an older aidrian still writes: left on disk, and read by nothing.
+  const legacy = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+  await writeFile(legacy, JSON.stringify({ at, limits: [{ ...limit, percent: 5 }] }));
+  assert.deepEqual(await last('anthropic', at, home, KEY_B), [], 'the legacy file is no reading of any account');
+  assert.deepEqual(await last('anthropic', at, home, KEY_A), [{ ...limit, at }]);
+  assert.equal(JSON.parse(await readFile(legacy, 'utf8')).limits[0].percent, 5, 'and it is left as it was');
+});
+
+// The mod names the profile it measured in, and the exchange files the measurement under that profile's account. A
+// measurement that names none, or a folder it cannot trust to be a profile's, files nothing for Claude, and Codex is
+// answered all the same. No id or email of the account reaches the cache folder, only the key.
+test('the exchange files what the mod sends under the account of the profile it names, and nothing for any other', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const defaultKey = signIn(home);
+  const profile = join(home, 'profile-x');
+  const otherKey = signIn(profile, OTHER_ACCOUNT);
+  const at = Date.now();
+  const limit = { kind: 'five_hour', percent: 10, resetsAt: at + 3600000 };
+  await publish('openai', [limit], at, home);
+  const cache = join(home, '.cache', 'aidrian');
+  const claudeFiles = async () => (await readdir(cache)).filter(name => name.startsWith('anthropic-')).sort();
+
+  for (const [name, input] of [
+    ['no configDir', { at, limits: [limit] }],
+    // Relative to this process's folder it names the signed-in profile above, so only the absolute check refuses it.
+    ['a relative folder', { at, limits: [limit], configDir: relative(process.cwd(), profile) }],
+    ['a folder holding NUL', { at, limits: [limit], configDir: `${profile}\0` }],
+    ['a folder over 4096 characters', { at, limits: [limit], configDir: `/${'a'.repeat(4096)}` }],
+    ['a folder that is no string', { at, limits: [limit], configDir: 7 }],
+  ]) {
+    assert.deepEqual(await exchange(input, at, home), [{ ...limit, at }], `${name}: Codex is still answered`);
+    assert.deepEqual(await claudeFiles(), [], `${name}: nothing is filed for Claude`);
+  }
+
+  await exchange({ at, limits: [limit], configDir: null }, at, home);
+  assert.deepEqual(await claudeFiles(), [`anthropic-limits.${defaultKey}.json`], 'null is the default profile');
+  await exchange({ at, limits: [{ ...limit, percent: 30 }], configDir: profile }, at, home);
+  assert.deepEqual(await claudeFiles(), [`anthropic-limits.${defaultKey}.json`, `anthropic-limits.${otherKey}.json`].sort(), 'an absolute folder is its own profile');
+  assert.deepEqual((await last('anthropic', at, home, otherKey)).map(item => item.percent), [30]);
+  assert.deepEqual((await last('anthropic', at, home, defaultKey)).map(item => item.percent), [10]);
+
+  // process-proof: the entry point the mod starts, with its argument and stdout, writes through the same exchange.
+  const output = execFileSync(process.execPath, ['plugins/aidrian/lib/subscription-cache.mjs', JSON.stringify({ at: Date.now(), limits: [{ ...limit, percent: 40 }], configDir: null })],
+    { env: { ...process.env, HOME: home } });
+  assert.deepEqual(JSON.parse(output), [{ ...limit, at }]);
+  assert.deepEqual((await last('anthropic', Date.now(), home, defaultKey)).map(item => item.percent), [40]);
+
+  for (const name of await readdir(cache)) {
+    const text = await readFile(join(cache, name), 'utf8');
+    for (const secret of [ACCOUNT.emailAddress, ACCOUNT.accountUuid, ACCOUNT.organizationUuid, OTHER_ACCOUNT.accountUuid]) {
+      assert.equal(text.toLowerCase().includes(secret.toLowerCase()), false, `${name} holds no id or email of the account`);
+      assert.equal(name.toLowerCase().includes(secret.toLowerCase()), false, `${name} names none either`);
+    }
+  }
+});
+
+// The row carries its own lines under its name: why the account cannot be read, and that an older aidrian's reading was
+// ignored. A row holding only one of them stays, whatever else it lacks.
+test('providerGroups keeps an Anthropic row that carries only a problem or only the legacy line, and passes each through', () => {
+  const now = Date.now();
+  const row = extra => providerGroups({
+    usage: [], groups: [{ id: 'anthropic', name: 'Anthropic · Claude', key: null, limits: [], ...extra }],
+    providers: [], options: {}, showEmpty: false, loaded: true, now,
+  });
+  assert.deepEqual(row({ problem: 'The signed-in Claude account cannot be read: .claude.json is missing' }), [{
+    name: 'Anthropic · Claude', usage: '', limits: [], unavailable: false, stale: false, age: undefined,
+    problem: 'The signed-in Claude account cannot be read: .claude.json is missing',
+  }]);
+  assert.deepEqual(row({ legacy: LEGACY_LINE }), [{
+    name: 'Anthropic · Claude', usage: '', limits: [], unavailable: false, stale: false, age: undefined, legacy: LEGACY_LINE,
+  }]);
+  assert.deepEqual(row({}), [], 'and one with neither, nothing configured, goes');
+});
+
+// The cockpit mounts the limits of the account its own process is signed in to. A change of account replaces the
+// Claude reading at once, even with nothing of the new account's to show, and resets the wait the old account bought.
+test('a change of signed-in account drops the old account`s reading and its wait, and an unreadable one says why', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const at = Date.now();
+  const readings = { [KEY_A]: [{ kind: 'seven_day', percent: 98, resetsAt: at + 86400000, at }] };
+  let account = { key: KEY_A };
+  const taken = [];
+  const sources = {
+    findCodex: async () => undefined,
+    readCodex: async () => [],
+    publish: async () => {},
+    last: async (source, now, home, key) => readings[key] ?? [],
+    refresh: async binary => { taken.push(binary); },
+    account: () => account,
+    legacyRecent: async () => false,
+  };
+  const views = [];
+  const options = { claudeLimits: true, binary: '/bin/aidrian', goLimits: false };
+  const owner = limitRefresh((groups, loaded) => views.push({ groups, loaded }), async () => undefined, sources);
+  t.after(owner.dispose);
+  const rows = () => providerGroups({ usage: providerUsage([], options), groups: views.at(-1).groups, providers: [], options, showEmpty: false, loaded: true, now: Date.now() });
+  let revision = 0;
+  const poll = async () => {
+    owner.update(options, revision++, { directory: process.cwd() }, []);
+    for (let i = 0; i < 5; i += 1) await new Promise(resolve => setImmediate(resolve));
+    await claudeAttempt.taking;
+  };
+  Object.assign(claudeAttempt, { taking: null, nextAt: 0, key: null });
+
+  await poll();
+  assert.deepEqual(rows().map(row => [row.name, row.limits.map(item => item.percent)]), [['Anthropic · Claude', [98]]]);
+  assert.deepEqual(taken, [], 'A`s reading is fresh');
+  // A's refresh bought a wait, as a reply that published nothing does.
+  claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS;
+
+  account = { key: KEY_B };
+  await poll();
+  const [b] = rows();
+  assert.deepEqual(b.limits, [], 'A`s 98% is gone, with nothing of B`s to replace it');
+  assert.equal(b.unavailable, true, 'and the row says it holds no reading');
+  assert.deepEqual(views.at(-1).groups.filter(group => group.id === 'anthropic').map(group => [group.key, group.limits]), [[KEY_B, []]],
+    'not kept anywhere behind the row either');
+  assert.equal(claudeAttempt.key, KEY_B);
+  assert.deepEqual(taken, ['/bin/aidrian'], 'B`s refresh is not held off by A`s wait');
+  assert.equal(claudeAttempt.nextAt, 0);
+
+  account = { problem: 'The signed-in Claude account cannot be read: .claude.json is not JSON' };
+  await poll();
+  const [unread] = rows();
+  assert.deepEqual(unread.limits, []);
+  assert.equal(unread.problem, account.problem, 'an unreadable account shows why under the row');
+  assert.equal(taken.length, 1, 'and takes no reading, since no account can be named');
+});
+
+// An older aidrian in another profile writes the one legacy file, which the keyed reader ignores: the row says so
+// while that file is being written, and never reads it, so only its lstat decides.
+test('the row names an older aidrian`s ignored reading while its legacy file is under ten minutes old', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const cache = join(home, '.cache', 'aidrian');
+  await mkdir(cache, { recursive: true });
+  const legacy = join(cache, 'anthropic-limits.json');
+  let reading = [];
+  const sources = {
+    findCodex: async () => undefined, readCodex: async () => [], publish: async () => {}, refresh: async () => {},
+    last: async () => reading,
+    account: () => ({ key: KEY_A }),
+    legacyRecent: now => legacyRecent(now, home),
+  };
+  const line = async () => (await subscriptions({ shareLimits: true, goLimits: false }, async () => undefined, new AbortController().signal, ['anthropic'], sources))[0].legacy;
+  const aged = async minutes => {
+    const when = new Date(Date.now() - minutes * 60000);
+    await utimes(legacy, when, when);
+  };
+
+  assert.equal(await line(), undefined, 'no legacy file');
+  await writeFile(legacy, '{ "at": 1, "limits": [] }');
+  await aged(5);
+  assert.equal(await line(), LEGACY_LINE, 'five minutes old');
+  await aged(11);
+  assert.equal(await line(), undefined, 'eleven minutes old');
+  await aged(5);
+  reading = [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000, at: Date.now() }];
+  assert.equal(await line(), undefined, 'a reading of the account`s own');
+  reading = [];
+  await chmod(legacy, 0o000);
+  t.after(() => chmod(legacy, 0o600).catch(() => {}));
+  await aged(5);
+  assert.equal(await line(), LEGACY_LINE, 'a file nobody may read still gives the line: it is only stat`ed');
+});
+
+// A line under the row is only as current as the poll that gave it: once the legacy file ages out, or the account can be
+// read again, the next poll with nothing else to say takes the line away rather than leaving it on display.
+test('the older-aidrian line goes at the next poll that no longer gives it, with the same account', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let legacy = true;
+  const sources = {
+    findCodex: async () => undefined, readCodex: async () => [], publish: async () => {}, refresh: async () => {},
+    last: async () => [],
+    account: () => ({ key: KEY_A }),
+    legacyRecent: async () => legacy,
+  };
+  const views = [];
+  const options = { shareLimits: true, goLimits: false };
+  const owner = limitRefresh((groups, loaded) => views.push({ groups, loaded }), async () => undefined, sources);
+  t.after(owner.dispose);
+  let revision = 0;
+  const poll = async () => {
+    owner.update(options, revision++, { directory: process.cwd() }, ['anthropic']);
+    for (let i = 0; i < 5; i += 1) await new Promise(resolve => setImmediate(resolve));
+  };
+  const lines = () => providerGroups({ usage: [{ id: 'anthropic' }], groups: views.at(-1).groups, providers: [], options, showEmpty: false, loaded: true, now: Date.now() })
+    .map(row => row.legacy);
+
+  await poll();
+  assert.deepEqual(lines(), [LEGACY_LINE]);
+  legacy = false;
+  await poll();
+  assert.deepEqual(lines(), [undefined], 'the line is gone once the poll no longer gives it');
+  assert.equal(views.at(-1).groups.find(group => group.id === 'anthropic')?.legacy, undefined, 'and not kept behind the row');
+});
+
+// The cache folder and every Claude file in it are this user's alone: a folder another user could write is closed before
+// a reading goes into it, and a reading that is another user's file, or has a second name, is none.
+test('publish makes an open cache folder owner-only, and a reading of another user or with a second name is none', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const cache = join(home, '.cache', 'aidrian');
+  await mkdir(cache, { recursive: true });
+  await chmod(cache, 0o777);
+  const at = Date.now();
+  const limit = { kind: 'seven_day', percent: 20, resetsAt: at + 86400000 };
+  assert.equal(await publish('anthropic', [limit], at, home, KEY_A), true);
+  assert.equal((await lstat(cache)).mode & 0o777, 0o700, 'the open folder is owner-only after the write');
+  assert.deepEqual(await last('anthropic', at, home, KEY_A), [{ ...limit, at }]);
+
+  const uid = process.getuid();
+  t.mock.method(process, 'getuid', () => uid + 1);
+  assert.deepEqual(await last('anthropic', at, home, KEY_A), [], 'another user`s file is no reading');
+  t.mock.restoreAll();
+  assert.deepEqual(await last('anthropic', at, home, KEY_A), [{ ...limit, at }]);
+
+  await link(file('anthropic', home, KEY_A), join(home, 'second-name.json'));
+  assert.deepEqual(await last('anthropic', at, home, KEY_A), [], 'a file with a second name is no reading');
+});
+
+test('readOwnSmall tells no file from a file it will not read, and ownOnlyFolder closes an open folder', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'own-small-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const plain = join(dir, 'plain.json');
+  await writeFile(plain, '{"a":1}');
+  assert.deepEqual(readOwnSmall(plain), { text: '{"a":1}' });
+  assert.deepEqual(readOwnSmall(join(dir, 'absent.json')), { missing: true });
+  assert.deepEqual(readOwnSmall(plain, { uid: process.getuid() + 1 }), { refused: 'another user\'s file' });
+  assert.deepEqual(readOwnSmall(plain, { cap: 3 }), { refused: 'over 3 bytes' });
+  await symlink(plain, join(dir, 'link.json'));
+  assert.equal(readOwnSmall(join(dir, 'link.json')).refused !== undefined, true, 'a link is not followed');
+  assert.deepEqual(readOwnSmall(dir), { refused: 'not a regular file' });
+  await link(plain, join(dir, 'second.json'));
+  assert.deepEqual(readOwnSmall(plain), { refused: 'more than one link' });
+
+  const open = join(dir, 'open');
+  await mkdir(open);
+  await chmod(open, 0o777);
+  assert.equal(ownOnlyFolder(open), true);
+  assert.equal((await lstat(open)).mode & 0o777, 0o700);
+  await symlink(open, join(dir, 'linked-folder'));
+  assert.equal(ownOnlyFolder(join(dir, 'linked-folder')), false, 'a link is no folder of this user`s');
 });

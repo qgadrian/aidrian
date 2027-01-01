@@ -710,6 +710,9 @@ function mountedLimits(t, { discovery, publication } = {}) {
       readCodex: (binary, signal) => read('codex', binary, signal),
       last: source => read('claude', source),
       publish: async (source, limits, at) => { writes.push({ source, limits, at }); return publication; },
+      // One signed-in account throughout: the cases of a change of account are in subscription-meters.test.mjs.
+      account: () => ({ key: '0123456789abcdef' }),
+      legacyRecent: async () => false,
     });
   t.after(owner.dispose);
   const sessions = {
@@ -1323,6 +1326,10 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
     assert.ok(visible.includes(input), `${input} missing from ${visible}`);
   }
   assert.match(source, /<Show when=\{group\.unavailable\}>[^\n]*No account limit reading/u);
+  // The two lines under the Claude row, each its own muted text: why the account cannot be read, and that an older
+  // aidrian's reading was ignored.
+  assert.match(source, /<Show when=\{group\.problem\}>\{problem => <text fg=\{context\.theme\.text\.muted\}>\{problem\(\)\}<\/text>\}<\/Show>/u);
+  assert.match(source, /<Show when=\{group\.legacy\}>\{legacy => <text fg=\{context\.theme\.text\.muted\}>\{legacy\(\)\}<\/text>\}<\/Show>/u);
   assert.match(source, /<Show when=\{group\.age\}>\{age => <text [^>]+>\{readingLabel\(age\(\), group\.stale\)\}/u);
   assert.match(source, /<Gauge percent=\{item\.percent\} thresholds=\{usageThresholds\} \/>/u);
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);

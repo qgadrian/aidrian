@@ -213,6 +213,8 @@ export default Plugin.define({
                 <text fg={context.theme.text.base}>{group.name}</text>
                 <Show when={group.usage}><text fg={context.theme.text.muted}>{group.usage}</text></Show>
                 <Show when={group.unavailable}><text fg={context.theme.text.muted}>No account limit reading</text></Show>
+                <Show when={group.problem}>{problem => <text fg={context.theme.text.muted}>{problem()}</text>}</Show>
+                <Show when={group.legacy}>{legacy => <text fg={context.theme.text.muted}>{legacy()}</text>}</Show>
                 <For each={group.limits}>{item => (
                   <box flexDirection="row" flexWrap="wrap">
                     <text fg={group.stale ? context.theme.text.muted : context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>

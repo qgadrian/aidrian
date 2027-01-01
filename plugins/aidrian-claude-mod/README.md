@@ -63,9 +63,15 @@ Each is a row of Claude Code's config menu:
   enable this mod: OpenCode's `claude-agent` provider does both, so `aidrian limits refresh` takes the
   reading those sessions cannot ([The shared Claude reading](../../docs/providers/opencode.md#the-shared-claude-reading)).
   The pane also shows recent Codex measurements from OpenCode. Only window names, percentages,
-  reset times and measurement times go into private `~/.cache/aidrian/{anthropic,openai}-limits.json`
-  files. These are per OS user; avoid sharing across multiple accounts. Readings expire on reset
-  or after ten minutes. Disable sharing in both clients and delete the files to remove saved values.
+  reset times and measurement times go into private files under `~/.cache/aidrian`. Claude readings are
+  per account: each measurement names the profile it was taken in, `CLAUDE_CONFIG_DIR` or the default one,
+  and is filed in `anthropic-limits.<key>.json` under a one-way key of the account that profile's
+  `.claude.json` is signed in to, so a cockpit shows only its own account's reading. A `CLAUDE_CONFIG_DIR`
+  that is not an absolute path names no profile, and its measurements are not filed. Codex keeps one
+  `openai-limits.json`. Readings expire on reset or after ten minutes. Update aidrian and this mod in every
+  Claude Code profile: an older install files its measurements where nothing reads them
+  ([Provider usage](../../docs/providers/opencode.md#context-meter-and-provider-usage)). Disable sharing in
+  both clients and delete the files to remove saved values.
 
 ## Safety
 

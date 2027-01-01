@@ -2,7 +2,7 @@
 // commands. Paths are relative to `root` where a function takes one. No dependencies: this file runs from the installed
 // plugin, which has no node_modules.
 
-import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -593,6 +593,57 @@ export function ownFolderSync(dir) {
     return stat.isDirectory() && !stat.isSymbolicLink() && (!Number.isInteger(uid) || stat.uid === uid);
   } catch {
     return false;
+  }
+}
+
+// Whether `dir` is this user's own plain folder, no link, made if missing and then left owner-only. ownFolderSync
+// applies its mode only to a folder it creates, so one that was already there open to the group or to anyone has those
+// bits cleared here. The owner's own bits are kept, so a folder its owner made read-only stays so, and a write into it
+// answers the error. Never throws.
+export function ownOnlyFolder(dir) {
+  if (!ownFolderSync(dir)) return false;
+  try {
+    chmodSync(dir, lstatSync(dir).mode & 0o700);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The text of this user's own regular file `file`, of one link and at most `cap` bytes, read without following a link
+// or waiting on a FIFO: { text }, { missing: true } when nothing is at that path, or { refused } naming why it cannot be
+// used. A reader that must tell a file it cannot use from no file at all reads it this way.
+export function readOwnSmall(file, { cap = 64 * 1024, uid = processUid() } = {}) {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | OWN_FLAGS);
+  } catch (error) {
+    return error.code === 'ENOENT' ? { missing: true } : { refused: error.code ?? 'cannot be opened' };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { refused: 'not a regular file' };
+    if (foreignFile(stat, uid)) return { refused: 'another user\'s file' };
+    if (stat.nlink !== 1) return { refused: 'more than one link' };
+    if (stat.size > cap) return { refused: `over ${cap} bytes` };
+    const bytes = Buffer.alloc(stat.size);
+    return { text: bytes.subarray(0, readSync(fd, bytes, 0, stat.size, 0)).toString('utf8') };
+  } catch (error) {
+    return { refused: error.code ?? 'cannot be read' };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The JSON object in this user's own file `file`, read as readOwnSmall reads it, or null for anything else.
+export function readOwnJson(file, options) {
+  const { text } = readOwnSmall(file, options);
+  if (text === undefined) return null;
+  try {
+    const value = JSON.parse(text);
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
   }
 }
 

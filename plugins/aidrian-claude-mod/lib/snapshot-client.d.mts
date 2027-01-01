@@ -21,6 +21,7 @@ export const PENDING_MAX_AGE_MS: number
 export function publishable(record: { at: number; limits: { kind: string; percent: number; resetsAt: number | null }[] } | null, at: number): boolean
 export function sharesNow(input: { at: number; lastAt: number | null; hasMeasurement: boolean; hasPoller: boolean }): boolean
 export function refreshLimits(io: Io, target: Target, pending: { current: { at: number; limits: import('../types').Limit[] } | null }): Promise<{ limits: import('../types').SharedLimit[] | null; sent: boolean }>
+export function profileOf(value: string | null | undefined): { configDir?: string | null }
 export function exchangeLimits(io: Io, target: Target, measured: unknown): Promise<import('../types').SharedLimit[] | null>
 export type Place = { configDir: string; marketplace: string }
 export type ResultKind = 'ok' | 'missing' | 'refused' | 'no-node' | 'off' | 'failed' | 'timed-out'

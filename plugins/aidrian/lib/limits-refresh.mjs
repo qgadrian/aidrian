@@ -5,6 +5,8 @@
 // user settings that enable the mod, publishes nothing however much of that account it spends. OpenCode's claude-agent
 // provider does both ([its limits](../../../docs/providers/opencode.md#the-shared-claude-reading)), so a cockpit
 // mirroring the exchange shows whatever reading another session last left, dated, while the account is spent elsewhere.
+// Every reading, and this command's own state, is the signed-in account's, filed under a one-way key of it
+// (subscription-cache.mjs), so this reads and refreshes only the account the caller's environment is signed in to.
 //
 // This takes a reading from outside such a session: a short `claude -p` run whose reply carries the account's windows,
 // which the mod publishes as it does for any session. That run costs tokens, so one that is not needed is not made:
@@ -21,15 +23,15 @@
 
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, constants, lstatSync, openSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, rmSync, writeSync } from 'node:fs';
 import { access, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
-import { ownFolderSync, pidRuns, readSmallJson } from './fs.mjs';
+import { ownOnlyFolder, pidRuns, readOwnJson, readOwnSmall, readSmallJson } from './fs.mjs';
 import { configDir } from './hosts/claude-code-config.mjs';
-import { file, windows } from './subscription-cache.mjs';
+import { accountKey, file, usageFile, windows } from './subscription-cache.mjs';
 import { usageLines } from './usage.mjs';
 
 const DEFAULT_MAX_AGE = '10m';
@@ -151,18 +153,14 @@ export async function safePath(pathValue = process.env.PATH ?? '', directory = p
 // buying runs that can never land. The windows are judged by the exchange's own validation, so a window that has reset
 // since the reading was taken is gone and an expired reading reads as none, while a record that is not a reading at all,
 // or holds something that is not a window, is unreadable. The clock comes back with it, read after the file rather than
-// before: a reading published while this read was in flight is not one from the future.
-async function readingOf(home = homedir(), clock = Date.now) {
-  let text;
-  let now = clock();
-  try {
-    text = await readFile(file('anthropic', home), 'utf8');
-    now = clock();
-  } catch (error) {
-    now = clock();
-    if (error.code === 'ENOENT') return { reading: null, readable: true, now };
-    return { reading: null, readable: false, reason: `the reading cannot be read: ${error.code}`, now };
-  }
+// before: a reading published while this read was in flight is not one from the future. The reading is the signed-in
+// account's own, under its key, and read by the rule the cockpit reads it by (fs.mjs readOwnSmall): this user's own
+// regular file of one link, without following a link, so a file the cockpit shows as none is never fresh here.
+export async function readingOf(home, key, clock = Date.now) {
+  const { text, missing, refused } = readOwnSmall(file('anthropic', home, key));
+  const now = clock();
+  if (missing) return { reading: null, readable: true, now };
+  if (text === undefined) return { reading: null, readable: false, reason: `the reading cannot be read: ${refused}`, now };
   let record;
   try {
     record = JSON.parse(text);
@@ -280,19 +278,18 @@ function releaseLock(lock, token) {
   }
 }
 
-// The machine-wide state the refresh keeps beside its lock: numbers only. A value that is no finite number, or lies
-// further ahead than any this code writes, reads as none.
-const stateFile = (home) => path.join(cacheDir(home), 'anthropic-refresh.json');
-
-function readState(home, now) {
-  const value = readSmallJson(stateFile(home))?.fallbackUntil;
+// The state the refresh keeps for one account beside its reading, anthropic-usage.<key>.json: numbers only, so the
+// quiet after a reply that wrote nothing holds for every caller on the machine signed in to that account, and for no
+// other account. A value that is no finite number, or lies further ahead than any this code writes, reads as none.
+export function readState(home, key, now) {
+  const value = readOwnJson(usageFile(key, home))?.fallbackUntil;
   return { fallbackUntil: Number.isFinite(value) && value <= now + STATE_HORIZON_MS ? value : 0 };
 }
 
 // Written whole under the lock and renamed into place, as the reading is, so no reader sees half of it. What could not
 // be written is said in the answer: a quiet that was never recorded is one the next caller will not keep.
-async function quietAfter(home, now) {
-  const target = stateFile(home);
+async function quietAfter(home, key, now) {
+  const target = usageFile(key, home);
   const staged = `${target}.${randomUUID()}`;
   try {
     await writeFile(staged, JSON.stringify({ fallbackUntil: now + FALLBACK_QUIET_MS }), { mode: 0o600, flag: 'wx' });
@@ -302,20 +299,6 @@ async function quietAfter(home, now) {
     return { quiet: `the quiet after it could not be recorded: ${error.code ?? error.message}` };
   } finally {
     await rm(staged, { force: true });
-  }
-}
-
-// Whether `dir` is this user's own plain folder, no link, made if missing and then left owner-only. ownFolderSync
-// applies its mode only to a folder it creates, so one that was already there open to the group or to anyone has those
-// bits cleared here: the lock and the state are read with no owner check, which this folder's being owner-only stands
-// in for. The owner's own bits are kept, so a folder its owner made read-only stays so, and its lock answers the error.
-function ownOnlyFolder(dir) {
-  if (!ownFolderSync(dir)) return false;
-  try {
-    chmodSync(dir, lstatSync(dir).mode & 0o700);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -351,7 +334,9 @@ async function run(args, { exec = promisify(execFile), clock = Date.now } = {}) 
 
   const home = homedir();
   if (action === 'show') {
-    const { reading, readable, reason, now } = await readingOf(home, clock);
+    const account = await accountKey();
+    if (!account.key) return print({ status: 'unavailable', spent: false, reason: account.problem, ...shown(null, clock()) });
+    const { reading, readable, reason, now } = await readingOf(home, account.key, clock);
     if (!readable) return print({ status: 'unreadable', spent: false, reason, ...shown(null, now) });
     return print({ status: reading ? 'read' : 'none', spent: false, ...shown(reading, now) });
   }
@@ -359,7 +344,7 @@ async function run(args, { exec = promisify(execFile), clock = Date.now } = {}) 
   // One refresh per machine at a time: every caller, every cockpit and schedule of every host, decides under one lock
   // in the cache folder, and one that finds it held answers `busy` and spends nothing. The lock is taken before the
   // reading is read, so a reading the holder published is what the next caller decides on. A reply that wrote nothing
-  // records a machine-wide quiet in the state file beside the lock, and until it ends every caller answers `quiet`.
+  // records a quiet in the signed-in account's state file, and until it ends every caller of that account answers `quiet`.
   const cache = cacheDir(home);
   if (!ownOnlyFolder(cache)) return print({ status: 'unavailable', spent: false, reason: 'the cache folder is not this user\'s plain folder', ...shown(null, clock()) });
   const lock = path.join(cache, 'anthropic-refresh.lock');
@@ -372,12 +357,15 @@ async function run(args, { exec = promisify(execFile), clock = Date.now } = {}) 
   }
 }
 
-// The refresh itself, run only while this process holds the lock.
+// The refresh itself, run only while this process holds the lock, for the account the caller is signed in to: its
+// reading and its state are that account's own, and one that cannot be read has neither, so nothing is run.
 async function refreshHeld({ home, values, maxAgeMs, exec, clock }) {
-  const { reading: before, readable, reason, now } = await readingOf(home, clock);
+  const { key, problem } = await accountKey();
+  if (!key) return print({ status: 'unavailable', spent: false, reason: problem, ...shown(null, clock()) });
+  const { reading: before, readable, reason, now } = await readingOf(home, key, clock);
   if (!readable) return print({ status: 'unreadable', spent: false, reason, ...shown(null, now) });
   if (decide({ reading: before, now, maxAgeMs }).action === 'skip') return print({ status: 'fresh', spent: false, ...shown(before, now) });
-  const { fallbackUntil } = readState(home, now);
+  const { fallbackUntil } = readState(home, key, now);
   if (fallbackUntil > now) {
     return print({ status: 'quiet', spent: false, reason: `a run in the last half hour wrote no reading; the next may run from ${new Date(fallbackUntil).toISOString()}`, ...shown(before, now) });
   }
@@ -417,16 +405,16 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock }) {
       return print({ status: 'failed', spent: false, reason: `the run did not start: ${error.code}`, ...shown(before, ended) });
     }
     const why = error.killed ? `no reply within ${TIMEOUT_MS / 1000}s` : 'the run failed';
-    return print({ status: 'failed', spent: true, reason: withQuiet(why, await quietAfter(home, ended)), ...shown(before, ended) });
+    return print({ status: 'failed', spent: true, reason: withQuiet(why, await quietAfter(home, key, ended)), ...shown(before, ended) });
   }
 
-  const { reading: after, readable: stillReadable, reason: unreadable, now: done } = await readingOf(home, clock);
-  if (!stillReadable) return print({ status: 'unreadable', spent: true, reason: withQuiet(unreadable, await quietAfter(home, done)), ...shown(null, done) });
+  const { reading: after, readable: stillReadable, reason: unreadable, now: done } = await readingOf(home, key, clock);
+  if (!stillReadable) return print({ status: 'unreadable', spent: true, reason: withQuiet(unreadable, await quietAfter(home, key, done)), ...shown(null, done) });
   const status = outcome({ before, after });
   if (status !== 'unwritten') return print({ status, spent: true, ...shown(after ?? before, done) });
   // What the shared file can establish, and no more. The file is shared, and a reading can be replaced or expire while
   // a run is in flight, so this says what was found and leaves the cause to the reader.
-  const found = withQuiet('no newer usable reading was found after the run', await quietAfter(home, done));
+  const found = withQuiet('no newer usable reading was found after the run', await quietAfter(home, key, done));
   return print({ status, spent: true, ...shown(after ?? before, done), reason: found });
 }
 

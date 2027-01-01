@@ -5,7 +5,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -17,7 +17,8 @@ import {
   SESSION_ID, SHARE_EVERY_MS, sharesNow, SNAPSHOT_TIMEOUT_MS, snapshotArgs, usableLimits,
 } from '../plugins/aidrian-claude-mod/lib/snapshot-client.mjs';
 import { SESSION_ID as AIDRIAN_SESSION_ID } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { exchange, last, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { OTHER_ACCOUNT, signIn } from './claude-account-fixture.mjs';
 import linear from '../plugins/aidrian/lib/trackers/linear.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
@@ -116,7 +117,9 @@ test('refresh retries the same measurement, expires it and preserves arrivals du
   io.clock = first.at + 600000;
   await refreshLimits(io, target, pending);
   assert.equal(pending.current, null);
-  assert.deepEqual(sent, [first, first, newer, null]);
+  // CLAUDE_CONFIG_DIR is empty here, so each measurement names the default profile.
+  const named = (record) => ({ ...record, configDir: null });
+  assert.deepEqual(sent, [named(first), named(first), named(newer), null]);
 });
 
 // Without this the only publisher is the terminal pane's poller, so a session on another surface measures the account's
@@ -194,7 +197,31 @@ test('refreshLimits drops a queued record whose windows have all reset, and keep
   const valid = { at: io.clock, limits: [{ kind: 'seven_day', percent: 30, resetsAt: io.clock + 86400000 }] };
   pending.current = valid;
   await refreshLimits(io, target, pending);
-  assert.deepEqual(sent[1], valid, 'the next valid record is still published');
+  assert.deepEqual(sent[1], { ...valid, configDir: null }, 'the next valid record is still published');
+});
+
+// What the mod measured is filed under the account of the profile it ran in: the payload names CLAUDE_CONFIG_DIR, and
+// the exchange, the real one here, keys the reading by that profile's .claude.json. So a cockpit signed in to another
+// account never shows it, and one signed in to this one does.
+test('a measurement from a session with CLAUDE_CONFIG_DIR set lands under the key of that profile`s account', async (t) => {
+  const env = layout();
+  write(path.join(env.install, 'lib/subscription-cache.mjs'), '');
+  const home = scratch();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const profile = path.join(home, 'x');
+  const key = signIn(profile, OTHER_ACCOUNT);
+  const defaultKey = signIn(home);
+  const at = Date.now();
+  const measured = { at, limits: [{ kind: 'seven_day', percent: 64, resetsAt: at + 86400000 }] };
+  const io = env.io({
+    CLAUDE_CONFIG_DIR: profile,
+    run: async (argv) => ({ exitCode: 0, stdout: JSON.stringify(await exchange(JSON.parse(argv[2]), Date.now(), home)) }),
+  });
+  io.clock = at;
+  assert.deepEqual(await refreshLimits(io, { cwd: env.project, root: env.project }, { current: measured }), { limits: [], sent: true });
+  assert.equal(JSON.parse(io.calls[0].argv[2]).configDir, profile, 'the payload names the profile');
+  assert.deepEqual((await last('anthropic', Date.now(), home, key)).map((item) => item.percent), [64], 'filed under that profile`s account');
+  assert.deepEqual(await last('anthropic', Date.now(), home, defaultKey), [], 'and not under the default profile`s');
 });
 
 test('limit exchange only runs the installed helper through the checked runner', async () => {

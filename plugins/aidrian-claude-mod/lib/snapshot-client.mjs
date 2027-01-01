@@ -323,6 +323,14 @@ export async function refreshLimits(io, target, pending) {
   return { limits, sent: measured !== null };
 }
 
+// The Claude profile a measurement is filed under, as the exchange reads it: `configDir` null for the default profile,
+// when CLAUDE_CONFIG_DIR is unset or empty, or the folder it names when that is an absolute path. A relative value names
+// no folder the exchange could find, so the key is left out and nothing of ours is filed for Claude.
+export function profileOf(value) {
+  if (value === undefined || value === null || value === '') return { configDir: null };
+  return isAbsolute(value) ? { configDir: value } : {};
+}
+
 export async function exchangeLimits(io, target, measured) {
   const runner = await runnerFor(io, target);
   const found = await findCli(io, { cwd: target.cwd, runner });
@@ -330,7 +338,8 @@ export async function exchangeLimits(io, target, measured) {
   const path = `${parentOf(found.cli)}/subscription-cache.mjs`;
   const script = await realStat(io, path, 'file');
   if (!script || script.isLink || script.realPath !== path || !runner.outside(path)) return null;
-  const result = await runner.run('node', [path, JSON.stringify(measured)], { timeoutMs: 2000 });
+  const payload = measured === null ? null : { ...measured, ...profileOf(io.env?.CLAUDE_CONFIG_DIR) };
+  const result = await runner.run('node', [path, JSON.stringify(payload)], { timeoutMs: 2000 });
   if (result.exitCode !== 0) return null;
   const limits = JSON.parse(result.stdout);
   return Array.isArray(limits) ? limits : null;

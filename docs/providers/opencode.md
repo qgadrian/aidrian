@@ -2292,7 +2292,7 @@ None of them is read, only looked for; the per-user folder is the OS user's, not
 not detected, a named gap: server-managed settings, fetched from claude.ai and cached in the profile's
 `remote-settings.json`; the Windows registry policies; and, under WSL, Windows managed settings that Claude
 Code inherits. A machine managed only through them still gets the direct read and the fallback reply, and a
-proxy or login they set is not seen; `claudeLimits: false` avoids the gap.
+proxy or login they set is not seen; `claudeLimits: false`, with no `refresh` run by hand or on a schedule, avoids the gap.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
 another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running

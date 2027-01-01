@@ -78,7 +78,8 @@ Each is a row of Claude Code's config menu:
   cloud-provider switch such as `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY`,
   in the environment or in `settings.json`'s `env`, or an `apiKeyHelper`, stop both. Server-managed settings,
   Windows registry policy and Windows managed settings that WSL inherits are not detected, so a proxy or login set
-  only there may see the token or bill the fallback reply; `claudeLimits: false` avoids that gap. Each wait it keeps, the 429 backoff,
+  only there may see the token or bill the fallback reply; `claudeLimits: false`, with no `refresh` run by hand or on a
+  schedule, avoids that gap. Each wait it keeps, the 429 backoff,
   the no-plan day, the other 4xx, keychain and direct-read waits and the fallback quiet, is cleared by deleting
   `~/.cache/aidrian/anthropic-usage.*.json`. It shares its budget with any other tool reading that endpoint,
   such as cswap; `claudeLimits: false` in the cockpit removes aidrian's share. Windows is unverified.

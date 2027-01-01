@@ -8,13 +8,13 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { bodyProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
-import { blocks, BODY_ACCEPTED, bodyAccepted, bodyAcceptedHeld, heldForHuman, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
-import { findingsTable } from '../plugins/aidrian/lib/review/publish.mjs';
+import { blocks, BODY_ACCEPTED, bodyAccepted, bodyAcceptedHeld, droppedLow, heldForHuman, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
+import { findingsTable, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { acceptByBody, bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
-import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { clean, found, holdsAll, repo } from './review-run-fixture.mjs';
 
 const FILE = 'src/booking/a.js';
@@ -324,6 +324,7 @@ test('the review step: an exec reviewer\'s cited dropped low stays fix_required 
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-cites-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [cites, status] of [['docs/rules.md#errors', 'fix_required'], ['', 'received']]) {
+    // process-proof: the real step must read the cited and the uncited exec low from its own record on a real head.
     const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });
     r.forge.change = ((change) => (...args) => ({ ...change(...args), body: body([lineFor(DROPPED)]) }))(r.forge.change);
     const printed = { ...DROPPED, id: '', body: 'b', already_ruled: '', security: false, cites };
@@ -334,6 +335,24 @@ test('the review step: an exec reviewer\'s cited dropped low stays fix_required 
     const exec = (_reviewer, input) => runExec(reviewer, input, { root: dir, env: process.env });
     assert.equal((await r.step({ exec })).status, 'fix_required', 'the step that first records it has no mark yet');
     assert.equal((await r.step({ exec })).status, status, cites ? 'a cited low is never cleared by a body line' : 'an uncited low clears');
+  }
+});
+
+test('a shared copy keeps a cited exec low cited, with or without the citation\'s text, so a body line on it clears nothing', () => {
+  const cites = 'docs/rules.md#errors';
+  const state = { ...emptyState(7, 'o/r'), ...execResult([{ ...DROPPED, id: 'R1-1', cites }]), index: { 'R1-1': { ...DROPPED, id: 'R1-1', cites } } };
+  const withholding = { allows: (value) => !String(value).includes('rules.md') };
+  const copies = [
+    ['a private copy that may post the citation', postedCopy(state, { reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: () => true } }).copy],
+    ['a private copy whose text check withholds the citation', postedCopy(state, { reading: { visibility: 'PRIVATE', inside: true }, checker: withholding }).copy],
+    ['a public copy', postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: { allows: () => true }, names: [] }).copy],
+  ];
+  for (const [how, copy] of copies) {
+    assert.equal(droppedLow(copy.index['R1-1']), false, `${how}: the index entry stays cited`);
+    if (how.startsWith('a public')) continue;
+    if (how.includes('withholds')) assert.ok(!JSON.stringify(copy).includes('rules.md'), `${how}: no withheld text posts`);
+    assert.deepEqual(acceptByBody(copy, body([lineFor(DROPPED)])), [], `${how}: a body line clears no cited low`);
+    assert.equal(blocks(copy.passes['engine:codex-local'].list[0]), true, `${how}: it still blocks`);
   }
 });
 

@@ -431,8 +431,13 @@ const FIXED_KEYS = new Set([
   'already_ruled', 'attested', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
   'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
-  'support', 'inputs', 'backers', 'pre_existing', 'exec',
+  'support', 'inputs', 'backers', 'pre_existing', 'exec', 'cites',
 ]);
+// What a finding's `cites` becomes on a copy that cannot post the citation's text: a word that is still a citation to
+// every reader (findings.mjs droppedLow, finding-disposition.mjs), so a machine that builds on the copy never reads a
+// cited low as uncited and clears it by a body line. The text is what may be private, never that the finding cites a rule.
+export const CITES_WITHHELD = 'withheld';
+const cited = (value) => typeof value === 'string' && value.trim() !== '';
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
 
@@ -537,6 +542,8 @@ export const NO_JUDGE = 'no judge, recorded by the session itself';
 // and drops the line whose wording a rule matches, as it drops any line it matches.
 export const SESSION_VERDICT = 'session:';
 function judgeKept(source, out) {
+  // Past every text check, as the judge's markers are: a copy that lost the citation's text still says the finding cites one.
+  if (cited(source.cites) && !cited(out.cites)) out.cites = CITES_WITHHELD;
   if (typeof source.by === 'string' && source.by.startsWith(JUDGE_RULING) && typeof out.by !== 'string') out.by = JUDGE_RULING;
   // The same for a merge-guard verdict's judge, which is the one `judge` any copy sees as a string: a stand-in judge's
   // is gone by here (withoutEvidence) and an extension's is an object. A text check a project configured may match the
@@ -670,6 +677,8 @@ function allowlisted(state, post, counter) {
       carried: bool,
       attested: (value) => (value === true ? true : sha(value)),
       residual: (value) => (typeof value === 'string' && value.trim() !== '') || value === true ? true : drop(),
+      // That it cites a rule, never which: the doc and section are free text (CITES_WITHHELD).
+      cites: (value) => (cited(value) ? CITES_WITHHELD : drop()),
       ruled_id: findingId,
       closed_in: (value) => object(value, { from: sha, to: sha }),
       seen: sha,

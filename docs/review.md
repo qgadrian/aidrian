@@ -848,7 +848,9 @@ A `fix_now` finding recorded `accepted` stops blocking only while the pull reque
 So does a `low` finding the table gives `drop_unless_cited` that cites no rule, recorded `open` or `accepted`, an exec
 reviewer's included, whose disposition is the table's reading on its own axes: it blocks until round N
 ([Small gaps](#small-gaps)) unless a line of the body accepts it.
-A finding that cites a written rule, from any reviewer, an exec reviewer's `cites` included, is never cleared by a body line.
+A low finding that cites a written rule, from any reviewer, an exec reviewer's `cites` included, is never cleared as a dropped low:
+its citation makes it `fix_now`, so a body line clears it only as any `fix_now` finding, once its reviewer recorded it `accepted`.
+An exec reviewer's finding carries no such record, so a body line never clears its cited low.
 Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
 while an item of the Accepted residuals section (`github.pullRequest.residuals.section`) names it, every item read.
 An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`,
@@ -1601,7 +1603,7 @@ project rule or documented anti-pattern, which `aidrian pr disposition --cites <
 `cites` record: the table then gives `fix_now`. The late-round rule above is the bound: from round N a low bot
 finding is a residual, cited or not. An exec reviewer's low finding the table gives `drop_unless_cited` on its own axes
 blocks until round N, or until a residual line of the body names it ([The reviewer's axes](#the-reviewers-axes),
-[Findings one by one](#findings-one-by-one)); one that cites a written rule, from any reviewer, never clears that way.
+[Findings one by one](#findings-one-by-one)); one that cites a written rule is `fix_now`, and never clears that way.
 A security finding of any severity, low included, or a `fix_now` finding, still needs a fix, and no body line names it.
 
 Two routes still keep a small gap out of the pull request: the `pr-review` skill's `pre_existing`, for a failure that also
@@ -2800,6 +2802,9 @@ which the review step alone writes, are kept from the comment.
   pull request altogether.
   A dispute's `support` receipt posts whole and unchanged or not at all: any nested key, member or value removed by
   filtering omits the entire receipt, even if the remaining object would look valid.
+  A finding's `cites` whose text a check withholds posts as `"withheld"`, and the copy that is not private always posts
+  that word: each copy says a finding cites a rule, never which, so a machine that builds on it never reads a cited low
+  as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)).
 - **Not private.** The copy holds only the engine's own keys, each value only when it has the shape of its key (a SHA,
   a date, a count, a word the engine defines, a defined name, a tracked path): no title, body, evidence, reason, note,
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra

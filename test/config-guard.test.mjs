@@ -725,9 +725,10 @@ test('a brief that carries a locked decision naming the local file and a switch 
     ['an unattended main session', (command) => machineSwitchWriteDenial(main(command), found, config, { unattended: () => true })],
     ['a subagent', (command) => machineSwitchWriteDenial(subagent(dir, 'Bash', { command }), found, config)],
   ];
-  // A state folder with a space in it, and a brief whose code example has a line reading EOF: the route quotes the path
-  // and takes a delimiter no line of the text is, or the shell splits the target or ends the text early.
-  const briefs = path.join(mkdtempSync(path.join(tmpdir(), 'aidrian-briefs-')), 'state dir');
+  // A state folder with a space and an apostrophe in it, and a brief whose code example has a line reading EOF: the route
+  // quotes the path, escaping its apostrophe, and takes a delimiter no line of the text is, or the shell splits the
+  // target, reads the rest of the line as shell syntax, or ends the text early.
+  const briefs = path.join(mkdtempSync(path.join(tmpdir(), 'aidrian-briefs-')), "O'Brien state dir");
   mkdirSync(briefs);
   t.after(() => rmSync(path.dirname(briefs), { recursive: true, force: true }));
   const decision = `- \`${LOCAL_NAME}\`, \`handoff.maxTokens: 0\`: this machine keeps no token ceiling.`;
@@ -750,7 +751,10 @@ test('a brief that carries a locked decision naming the local file and a switch 
     const end = route[3] === '<END>' ? /<END> a word [^`]*?, such as (\w+),/u.exec(refused.reason)?.[1] : route[3];
     assert.ok(end, `${who}: the refusal gives an example delimiter: ${refused.reason}`);
     assert.ok(route[3] !== '<END>' || !text.split('\n').includes(end), `${who}: the example delimiter is no line of the brief`);
-    const command = `${route[1].replace('<file>', next).replace('<END>', end)}\n${text}${end}`;
+    // The path goes in as the refusal says to write an apostrophe in it; a refusal that says nothing of one leaves it raw.
+    const apostrophe = /each ' in it written as `([^`]+)`/u.exec(refused.reason)?.[1] ?? "'";
+    const quoted = next.replaceAll("'", apostrophe);
+    const command = `${route[1].replace('<file>', () => quoted).replace('<END>', end)}\n${text}${end}`;
     assert.equal(judge(command), null, `${who}: the shell route runs`);
     assert.equal(judge(`cat > ${LOCAL_NAME} <<'EOF'\n{"handoff":{"maxTokens":5}}\nEOF`)?.match, `sets handoff.maxTokens in ${LOCAL_NAME}`, `${who}: a real write stays refused`);
     rmSync(next, { force: true });

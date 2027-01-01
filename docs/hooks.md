@@ -1702,8 +1702,9 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   So a docs or test file edit, or a handoff brief, written from Python or Node whose new text mentions the file and a
   switch is refused, and the refusal says to make it with the Edit or Write tool, which this rule judges by the file it
   writes, or, for a session with neither, such as an OpenCode orchestrator, with a shell heredoc to that file,
-  `cat > '<file>' <<'<END>'`, which writes that file alone and runs too. The path goes in single quotes, so a state
-  folder with a space in it stays one target, and `<END>` is a word no line of the text is alone, since a line such as
+  `cat > '<file>' <<'<END>'`, which writes that file alone and runs too. The path goes in single quotes, each `'` in it
+  written as `'\''`, so a state folder with a space or an apostrophe in it stays one target and no part of it is read as
+  shell syntax, and `<END>` is a word no line of the text is alone, since a line such as
   `EOF` in a code example would otherwise end the text there and run the rest as commands. That is how a brief whose
   prior locked a decision about `handoff.maxTokens` in that file carries the line
   [`aidrian handoff check`](handoff.md) asks for. A read-only search, such as a `grep` of a transcript for the key and

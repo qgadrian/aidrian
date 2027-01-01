@@ -3,7 +3,7 @@
 // reviewers. Every return goes through the step's outcome writers on `s`, which lib/review/run.mjs defines.
 
 import { markerFor } from '../review-gate.mjs';
-import { ANSWERED, keepsRecordedCap } from '../pr-await-review.mjs';
+import { ANSWERED, cleanBotAnswer, keepsRecordedCap } from '../pr-await-review.mjs';
 import { sameCommit } from './state.mjs';
 import { computeVerdict } from '../pr-checks.mjs';
 import { namesCheck } from '../check-names.mjs';
@@ -141,8 +141,7 @@ export async function runStages(s) {
   // `settled_finding` stay on it too: an answer held open is read again below, and the second is what the step reports (run.mjs finish).
   const recordBot = (pass, bot) => {
     // An approving review with no inline comment is clean too, as the bot history reads it (extension.mjs botRounds).
-    const approves = bot.signal?.kind === 'review' && bot.signal.state === 'APPROVED' && !(bot.signal.line_comments >= 1);
-    const clean = bot.signal?.kind === 'thumbs_up' || (bot.signal?.kind === 'comment' && bot.signal.clean === true) || approves;
+    const clean = cleanBotAnswer(bot.signal);
     const open = clean ? 0 : Math.max(1, bot.signal?.line_comments ?? 0);
     const holds = !clean && bot.signal?.holds_finding === true;
     // With no inline comment to count, the one open finding is a floor: the answer may hold more (extension.mjs signals).

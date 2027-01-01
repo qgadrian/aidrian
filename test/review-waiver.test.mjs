@@ -12,9 +12,9 @@ import { machineSwitchWriteDenial } from '../plugins/aidrian/lib/config-guard.mj
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { recordHumanSignoff, signoffFile } from '../plugins/aidrian/lib/review/merge-trust.mjs';
-import { baseProblem } from '../plugins/aidrian/lib/review/in-force.mjs';
+import { baseProblem, boundedReads, OutOfTime } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { adoptedCopy, emptyState, owed, readLocalState, recordFile, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, waiverLines, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
+import { budgetedForge, capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { budgetProblem, judgeProblem, offerWaiver, readGate, runOf, WAIVED_MERGES } from '../plugins/aidrian/lib/review/waiver-stand.mjs';
 import { atCap, offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
 import { NO_JUDGE, postedCopy, SESSION_VERDICT } from '../plugins/aidrian/lib/review/publish.mjs';
@@ -640,11 +640,22 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
   };
   const early = guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: broken, startedAt: 0, now: () => 0 });
   assert.deepEqual([early.allow, early.note, early.route], [false, FAILED, ''], 'a message that reads like a deadline is not one: the class decides');
-  // The hold's own deadline, from the git reads it bounds (in-force.mjs boundedReads), keeps the note of time.
-  let holdTick = 0;
-  const holdClock = () => (holdTick += 100_000) - 100_000;
-  const held = guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: teamForge(), startedAt: 0, now: holdClock });
-  assert.deepEqual([held.allow, held.note], [false, ', and the team\'s github.unattendedWaiver could not be read in time']);
+  // A clock already past the start check begins no read, and keeps the note of time.
+  let startTick = 0;
+  const startClock = () => (startTick += 100_000) - 100_000;
+  const late = guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: teamForge(), startedAt: 0, now: startClock });
+  assert.deepEqual([late.allow, late.note], [false, ', and the team\'s github.unattendedWaiver could not be read in time']);
+  // Both deadline throws are OutOfTime, whatever they say: the forge budget's and the hold's (in-force.mjs boundedReads).
+  assert.throws(() => budgetedForge(() => assert.fail('no read begins'), 0, () => 1).change('5'), OutOfTime);
+  assert.throws(() => boundedReads(0, () => 1)(), OutOfTime);
+  // A read the deadline stopped is one too, though the forge's own error says nothing of time; one that failed with time
+  // left is not.
+  let at = 0;
+  const stopped = budgetedForge(() => ({ change: () => ((at = 5000), assert.fail('gh: killed')) }), 4000, () => at);
+  assert.throws(() => stopped.change('5'), OutOfTime);
+  at = 0;
+  const failedRead = budgetedForge(() => ({ change: () => assert.fail('gh: HTTP 502') }), 4000, () => at);
+  assert.throws(() => failedRead.change('5'), (error) => !(error instanceof OutOfTime) && /HTTP 502/u.test(error.message));
   // Through the guard: a denial reason, and the merge does not run. The hold reads the clock once a git read, first.
   let holdReads = 0;
   baseProblem(project, { repo: 'origin', git: () => ((holdReads += 1), {}) });

@@ -1,15 +1,12 @@
-// A host with the root session's reply can request the reminder without submitting a prompt.
-import { isMain, print, runHook } from '../lib/hook-io.mjs';
-import { detectHost } from '../lib/hosts/index.mjs';
-import { namesReminder } from '../lib/names-reminder.mjs';
-import { findProject } from '../lib/project.mjs';
+// Advisory prompt helper: the lines the UserPromptSubmit hook gives a root session's next prompt, from the payload alone.
+// A host with the root session's reply can request them without submitting a prompt: the handoff lines, such as the one
+// that names the background session this session handed its work to, then the names reminder (scripts/hook-prompt.mjs).
+import { isMain, runHook } from '../lib/hook-io.mjs';
+import { promptBody } from './hook-prompt.mjs';
 
-export function handle(input) {
+export async function handle(input) {
   if (input.agent_id || typeof input.cwd !== 'string' || !input.cwd) return;
-  const project = findProject(input.cwd);
-  if (!project) return;
-  const reminder = namesReminder(input.last_assistant_message, project, detectHost({ input }));
-  if (reminder) print(reminder);
+  await promptBody(input);
 }
 
 if (isMain(import.meta.url)) await runHook(handle);

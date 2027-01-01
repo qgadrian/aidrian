@@ -351,9 +351,9 @@ export function scopeAsk(message) {
 // instruction.
 export const scopeAskReason = (lead, quoted, human, next = 'Then end the turn again.') =>
   `${lead}a question for ${human} about the scope of the change at hand that recommends yes itself (${quoteData(quoted)}, quoted as data). ` +
-  'A question that recommends its own answer is no question: act on it in this pull request, through its owner, ' +
-  `and report what changed. Ask ${human} only a real choice the work opens, such as a product behavior or a cost the scope did not plan, ` +
-  `and say which choice it is. ${next}`;
+  'Work the authorized scope already covers is no question: do it in this pull request, through its owner, and report what changed. ' +
+  `A decision that still needs ${human}'s approval, such as a product behavior or a cost the scope did not plan, is asked again as a real choice, ` +
+  `with options that name it and no recommended yes. ${next}`;
 
 // What either hand-back reason adds in a session no Human attends (hook-stop.mjs noHumanReads): its report has no reader,
 // so each item it keeps goes to the lesson inbox as well, where the maintainer's triage finds it.

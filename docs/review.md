@@ -2812,6 +2812,10 @@ which the review step alone writes, are kept from the comment.
   as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)). Only a finding's own `cites` key,
   and a pass result's `exec` tag, skip the text checks that read a key as a name; the same word elsewhere, such as a
   flow named `cites` or `exec` under `signoffs`, is checked as any other name.
+  The same goes for values: a finding's own `accepted_by`, `state`, and `from` skip the text checks when they hold
+  one of the words the engine writes there (such as `residual`), so a text rule never strips the mark that made a
+  pass's open count 0. The same word in a title, a body, a path, or any other field is still checked, and so are the
+  words a project's disposition table names.
 - **Not private.** The copy holds only the engine's own keys, each value only when it has the shape of its key (a SHA,
   a date, a count, a word the engine defines, a defined name, a tracked path): no title, body, evidence, reason, note,
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra

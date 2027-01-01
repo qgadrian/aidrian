@@ -396,6 +396,26 @@ test('only a pass result\'s own exec tag passes the text checks as a fixed key: 
   assert.deepEqual(allowing.signoffs.exec, signoff, 'a text check that allows the name keeps the sign-off');
 });
 
+test('a text rule matching an engine word keeps the body-acceptance mark on every copy, while free text holding the word is still withheld', () => {
+  const state = { ...emptyState(7, 'o/r'), ...execMarked() };
+  state.passes['engine:codex-local'].list[0].title = 'A residual label';
+  state.index['R1-4'].title = 'A residual label';
+  const withholding = { allows: (value) => !/residual/u.test(String(value)) };
+  const copies = [
+    ['a private copy', postedCopy(state, { reading: { visibility: 'PRIVATE', inside: true }, checker: withholding }).copy],
+    ['a public copy', postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: withholding, names: [] }).copy],
+  ];
+  for (const [how, copy] of copies) {
+    assert.deepEqual([copy.index['R1-4'].accepted_by, copy.index['R1-4'].state], [BODY_ACCEPTED, 'accepted'], `${how}: the index keeps the engine's mark`);
+    if (how.startsWith('a public')) continue;
+    const [finding] = copy.passes['engine:codex-local'].list;
+    assert.equal(finding.accepted_by, BODY_ACCEPTED, `${how}: the pass keeps the engine's mark`);
+    assert.equal(finding.title, undefined, `${how}: a title holding the word is withheld`);
+    assert.deepEqual(acceptByBody(copy, NO_RESIDUALS), ['engine:codex-local'], `${how}: with the body line gone the count moves again`);
+    assert.equal(copy.passes['engine:codex-local'].open, 1, `${how}: so no other machine reuses a zero count`);
+  }
+});
+
 test('a shared copy whose text check withholds an axis of a body-accepted low still holds the merge for the Human', () => {
   const state = { ...emptyState(7, 'o/r'), ...execMarked() };
   const withholding = { allows: (value) => String(value) !== 'internal' };

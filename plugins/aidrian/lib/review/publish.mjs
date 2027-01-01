@@ -495,10 +495,22 @@ function withoutEvidence(state) {
 const EVIDENCE_KEYS = new Set(['verdict', 'verdict_sha256', 'judge', 'session']);
 const SCOPED_KEYS = new Map([[CITES, isFindingAt], ['exec', isPassAt]]);
 const keyAllowed = (key, checker, at) => FIXED_KEYS.has(key) || SCOPED_KEYS.get(key)?.(at) === true || checker.allows(key);
+// The values the engine itself writes on a finding from a fixed vocabulary of its own, by key: a project's text rule
+// that matches one of those words, such as `residual`, never strips the engine's mark from a copy, so a copy never
+// keeps `open: 0` while it loses what made it 0. Only these words, only at a finding's own key: the same word in a
+// title, a body, a path, or any other field is free text and goes through the checks. Words a project's disposition
+// table names (axes, dispositions) are the project's text, not the engine's, and stay checked.
+const ENGINE_WORDS = new Map([
+  ['accepted_by', new Set([LATE_ACCEPTED, TABLE_ACCEPTED, BODY_ACCEPTED])],
+  ['state', new Set([...FINDING_STATES, 'not_reported'])],
+  ['from', new Set(['prior', 'residual'])],
+]);
+const engineWord = (value, at) => at.length > 0 && ENGINE_WORDS.get(at.at(-1))?.has(value) === true && isFindingAt(at.slice(0, -1));
+const valueAllowed = (value, checker, at) => engineWord(value, at) || checker.allows(value);
 
 // The whole record, less every string and every data-bearing key the full checks withhold (G2), each counted.
 function privateCopy(value, checker, counter, at = []) {
-  if (typeof value === 'string') return checker.allows(value) ? value : undefined;
+  if (typeof value === 'string') return valueAllowed(value, checker, at) ? value : undefined;
   if (Array.isArray(value)) {
     return value.flatMap((each, i) => {
       const kept = privateCopy(each, checker, counter, [...at, i]);
@@ -581,7 +593,7 @@ const judgeMarker = (value) => {
 // The allowlisted copy, every string and every data-bearing key of it through every text check, as a backstop (G1): a
 // path or a defined name can match a configured pattern or a private word too.
 function allChecked(value, checker, counter, at = []) {
-  if (typeof value === 'string') return checker.allows(value) ? value : undefined;
+  if (typeof value === 'string') return valueAllowed(value, checker, at) ? value : undefined;
   if (Array.isArray(value)) {
     return value.flatMap((each, i) => {
       const kept = allChecked(each, checker, counter, [...at, i]);

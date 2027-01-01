@@ -47,5 +47,5 @@ Say that the draft waits until the Human runs those lines.
 
 With no Human present, ask nothing:
 list each question with its command and each decision with what it needs, for the Human to run in their own shell.
-Take both from `ask`, and fill in each placeholder, as above, or name its value first, so each command runs
-as printed from a shell in this same project checkout.
+Take both from `ask`, each command as a template with its placeholder left in: nothing was chosen, so the Human fills
+it in, as above, before running it from a shell in this same project checkout. Fill a command only for a chosen answer.

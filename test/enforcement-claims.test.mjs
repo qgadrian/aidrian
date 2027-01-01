@@ -175,6 +175,15 @@ test('the verified-question path runs through human_answer, which a session can 
     assert.ok(text.includes(link(up)), `${name} links to the one statement`);
     assert.doesNotMatch(text, /value in single quotes|replaced by `=`|shell-quoted as one argument/u, `${name} restates no quoting rule`);
   }
+  // Round 4: each placeholder instruction carries its own link, since a reader may go straight to either command, and
+  // neither asks for a filled command before anything was chosen, which the no-dialog list of templates cannot give.
+  const owner = `how and when it is filled in is the ${link('../')}'s.`;
+  assert.ok(config.includes(`its \`<why>\` is a placeholder \`answer\` refuses unfilled: ${owner}`), 'the `accepted` instruction links to the fill rule');
+  assert.ok(config.includes(`\`--reason '<why>'\`, which the command refuses unfilled: ${owner}`), 'the `ask` instruction links to the fill rule');
+  assert.doesNotMatch(config, /before running or handing over the command/u, 'docs/config.md asks for no fill before a choice');
+  assert.ok(post.includes('each command as a template with its placeholder left in: nothing was chosen, so the Human fills it in, as above, before running it') && post.includes('Fill a command only for a chosen answer.'), 'post-and-ask.md hands templates over when nothing was chosen');
+  assert.doesNotMatch(post, /or name its value first/u, 'post-and-ask.md fills no command nobody chose');
+  assert.ok(personas.includes('it lists each unanswered question with the command template of each option it offers instead'), 'docs/personas.md lists a template per option');
   assert.doesNotMatch(opencode, /give the Human the question and the commands/u, 'the OpenCode guide skips no dialog');
   assert.ok(config.includes('With the host\'s question dialog, the session asks each decision first, then hands over only the command the Human chose, filled in as that procedure says. With no dialog, it lists the unanswered choices with their command templates.'), 'docs/config.md keeps the two branches apart');
   assert.ok(opencode.includes('with the question dialog, ask first, then hand over only the chosen command, filled in; with none, list the unanswered choices with their command templates'), 'the OpenCode guide keeps the two branches apart');

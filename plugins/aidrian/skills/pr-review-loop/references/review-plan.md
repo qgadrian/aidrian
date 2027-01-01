@@ -97,7 +97,7 @@ crosses them.
   resolve its thread, then run the step again: it reads the threads again and needs no push. Never resolve a thread
   whose finding still stands. A card that still reads a finding unresolved also needs one bot thread resolved: when
   the bot's threads are only open ones, answer and resolve them as above. When no thread of the bot's was read and no
-  review of the bot's holds the head by itself, as when its only reviews were dismissed, nothing shows a finding to fix:
+  review of the bot's holds the head by itself, as when its only reviews were of earlier commits and dismissed, nothing shows a finding to fix:
   read the bot's card and answers on the pull request again before any push.
   On such a card, a bot review that is neither an approval nor dismissed and has no inline comment holds the head
   without `threads_open`: its finding lives in its body, so fix it and push.

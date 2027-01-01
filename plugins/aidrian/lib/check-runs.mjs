@@ -597,10 +597,11 @@ export function checkRows({
     // A failed command line may have failed outside the test run. Its counts alone cannot certify a pass.
     const verdict = runStatus(own, exitZero && carries);
     // `aidrian test changed` and `aidrian test run`, whose own words the key leaves out, state the exit last: a nonzero
-    // one rules a pass out where a pipe hid the real status. A zero proves nothing, since a test can print the line too.
-    const states = /\baidrian test changed\b/u.test(key) || /\btest\s+run\s+--/u.test(shellPlain(command));
+    // one rules a pass out where a pipe or the host hid the real status, counts or none. A zero proves nothing, since a
+    // test can print the line too. Only the row whose own words run aidrian reads it, never a sibling on the same line.
+    const states = /\baidrian test changed\b/u.test(key) || /\btest\s+run\s+--/u.test(parsed.segments[index].map((token) => token.text).join(' '));
     const hidden = !(exitZero && carries) && states && Number([...text.matchAll(/^aidrian test (?:changed|run): exit (\d+)/gmu)].at(-1)?.[1] ?? 0) !== 0;
-    const status = verdict !== 'passed' ? verdict : hidden ? 'failed' : exitNonzero ? 'unjudged' : verdict;
+    const status = hidden ? 'failed' : verdict !== 'passed' ? verdict : exitNonzero ? 'unjudged' : verdict;
     const row = { at, agentId, command: key, tree: full, trackedTree, untrackedCode, status, pass: own.pass, fail: own.fail };
     if (typeof agentId === 'string' && agentId.trim() && validTurnId(turnId)) row.turnId = turnId;
     return [folder === null ? { ...row, folder: UNKNOWN_FOLDER } : row];

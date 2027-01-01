@@ -4015,7 +4015,9 @@ the ordinary row is `unjudged` with null counts, not a fabricated failure. Negat
 owned counts, so direct reported failures still count. After `;` or `||` the run may not have run,
 or another command's status is the line's. Such a run, a run behind a pipe, and every run on Codex, which runs the hook
 for a failed call too and sends no exit status, is judged by its counts alone: passed with a pass count above 0 and a
-fail count of 0, failed with a fail count above 0, and `unjudged` when it printed no count. A counts-only verdict reads
+fail count of 0, failed with a fail count above 0, and `unjudged` when it printed no count. The run of
+`aidrian test changed` or `aidrian test run --` whose own last line states a nonzero exit, as `aidrian test changed: exit 1`,
+is failed, counts or none; a sibling run on the same line is not. A counts-only verdict reads
 the runner's summary, not the command's exit, so a script that runs the tests and then fails a later step reads as
 passed there: an accepted limit until a host sends an exit status.
 OpenCode reports the completed command's exit code. A zero exit supports a pass under the same status-ownership

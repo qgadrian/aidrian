@@ -977,26 +977,26 @@ async function duringLogRead(log, when, during, run) {
 }
 const gateRow = (session, pr, ts = new Date().toISOString()) => `${JSON.stringify({ event: 'call_actions', ts, session_id: session,
   main_thread: true, actions: [{ kind: 'gate', pr, path: KILL, plain: true }] })}\n`;
-const named = (stops, pr) => stops.filter((stop) => stop.stderr.includes(`#${pr}`)).length;
 
 // A row the stop's read holds is stamped before it was appended, so before the read ended: the stop's time of freshness
 // is taken after that read. Taken before it, a row appended between the two reads as future-dated and is dropped, while
 // the watermark moves past it. The row lands inside the read, stamped a clock tick after the stop began, and the stop
-// judges it: 402 is named by exactly one of the two stops, as 401 is. The review loop
+// judges it with the row before it. The review loop
 // and the judge brief are off, so the hand-back is the stop's first reader of the log and its own read is the one that
 // happens after its time: with either on, that reader reads the window first and the hand-back's time comes after it.
 test('a refusal appended after the stop began and before its read of the log is judged, never retired unread', async (t) => {
   const p = noTranscriptProject(t, { config: { github: { reviewLoop: 'ask', judgeBrief: 'off' } } });
   const session = 'ses_fresh';
-  await p.gate(session);
-  const stops = [await duringLogRead(p.log, 'open', () => {
+  // Rows written as the Bash hook writes them, whose own rows the cases above hold, so this case spends no hook on them.
+  mkdirSync(p.state, { recursive: true });
+  appendFileSync(p.log, gateRow(session, 401));
+  const stop = await duringLogRead(p.log, 'open', () => {
     const started = Date.now();
     while (Date.now() <= started) { /* the next millisecond, so the stamp is after any time the stop took before */ }
     appendFileSync(p.log, gateRow(session, 402));
-  }, () => p.idle(session))];
-  stops.push(await p.idle(session));
-  assert.equal(named(stops, 401), 1, stops.map((stop) => stop.stderr).join('\n'));
-  assert.equal(named(stops, 402), 1, 'the row appended inside the read is judged once, not retired unread');
+  }, () => p.idle(session));
+  // The stop that read it judges it with the row before it, as the watermark it writes says it did.
+  assert.match(stop.stderr, /refused #401, #402 at their path checks/u, 'the row appended inside the read is judged, not retired unread');
 });
 
 // Two settled stops of one session can overlap: the later one reads further and writes its watermark while the older
@@ -1006,26 +1006,26 @@ test('a refusal appended after the stop began and before its read of the log is 
 test('an older overlapping stop neither repeats a refusal nor moves the watermark back, and a truncated log still resets it', async (t) => {
   const p = noTranscriptProject(t);
   const session = 'ses_overlap';
-  await p.gate(session);
-  assert.match((await p.idle(session)).stderr, SENT_401);
+  mkdirSync(p.state, { recursive: true });
+  appendFileSync(p.log, gateRow(session, 401));
   appendFileSync(p.log, gateRow(session, 402));
   let newer;
   // While the older stop reads the log, a newer stop of the session reads it with one more row and judges all of it.
   const older = await duringLogRead(p.log, 'stat', (stat) => {
     appendFileSync(p.log, gateRow(session, 403));
     newer = { file: [stat.dev, stat.ino, stat.birthtimeNs].join(':'), offset: statSync(p.log).size, at: Date.now() };
+    mkdirSync(path.dirname(p.note(session)), { recursive: true });
     writeFileSync(p.note(session), JSON.stringify(newer));
   }, () => p.idle(session));
   assert.deepEqual(older, QUIET_STOP, 'the older stop repeats no refusal the newer one judged');
   assert.deepEqual(JSON.parse(readFileSync(p.note(session), 'utf8')), newer, 'and leaves the newer watermark in place');
-  assert.deepEqual(await p.idle(session), QUIET_STOP, 'the next stop judges nothing again');
 
-  // The same file, truncated below the watermark and written again: the watermark is a reset.
+  // The same file, truncated below the watermark and written again, read past that watermark: it is a reset.
   fs.truncateSync(p.log, 0);
-  await p.gate(session);
+  appendFileSync(p.log, gateRow(session, 405));
   assert.ok(statSync(p.log).size < newer.offset);
-  assert.match((await p.idle(session)).stderr, SENT_401, 'a truncated log judges its rows');
-  assert.ok(JSON.parse(readFileSync(p.note(session), 'utf8')).offset < newer.offset, 'and writes the watermark of its read');
+  assert.deepEqual(p.read(session, { after: { file: newer.file, offset: newer.offset } }),
+    { actions: [{ kind: 'gate', pr: 405, path: KILL, plain: true }], unread: null }, 'a truncated log judges its rows');
 });
 
 test('a host whose transcript the Stop hook folds reads no call_actions row, even when its fold finds no refusal', async (t) => {

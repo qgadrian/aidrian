@@ -47,6 +47,8 @@ except its base branch and re-entry sections, which it cites.
    a finding whose disposition is `fix_now` stops the run.
    A `## Revision history` entry or a slice's `notes` never records either, whatever it names, as anyone may write one.
 5. **Re-entry**: as issue-implement's phase 0 re-entry section says, against the plan's slices.
+   For a plan in `<state>/plans/`, run `aidrian plan marks <plan>`, which refuses nothing.
+   Put each session it names, with its last mark time, and any brief in the reply and the report's risks, then go on.
 
 ## Substitutions
 

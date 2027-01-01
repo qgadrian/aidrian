@@ -10,7 +10,7 @@ import test from 'node:test';
 
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { planCommand } from '../plugins/aidrian/lib/plan-cli.mjs';
-import { isPlanRow, PLANS, recordPlanMark } from '../plugins/aidrian/lib/session-plan-marks.mjs';
+import { isPlanRow, PLANS, PLANS_MAX_BYTES, recordPlanMark } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -542,7 +542,9 @@ test('a link to a plan in the plans folder marks that plan, and leaves a hard li
 test('a state folder inside a checkout: a plan git tracks is refused, and one it does not track is marked', async (t) => {
   const fx = fixture(t);
   execFileSync('git', ['init', '-q'], { cwd: fx.root });
-  await accepted(fx, 'set', fx.file, 'S1', 'in_progress');
+  // The session folders and the handoff store are refused inside a checkout, so the warning says it could not read them.
+  const inside = await fx.run('set', fx.file, 'S1', 'in_progress');
+  assert.deepEqual([inside.status, inside.stderr], [0, 'could not read the session folders\ncould not read the handoff store\n']);
   execFileSync('git', ['add', '-f', fx.file], { cwd: fx.root });
   // Whatever repository the environment points git at, the plan's own folder is asked: `other` does not track it.
   const other = path.join(fx.root, 'other');
@@ -689,26 +691,94 @@ test('records the session that marked the plan, on each host, for set and record
     assert.deepEqual([rows[0].kind, rows[0].plan], ['plan', 'abc-483-implementation.md'], host);
     const recorded = await fx.run.as(env, 'record', fx.file, '--by', 'a', '--text', 'done');
     assert.deepEqual([recorded.status, recorded.stderr], [0, ''], host);
-    assert.deepEqual(planMarks(fx, id), rows, `${host}: plan record holds the mark too, as the one row its first mark wrote, and says nothing`);
+    const after = planMarks(fx, id);
+    assert.deepEqual(after.slice(0, 1), rows, `${host}: plan record keeps the first mark's row, and says nothing`);
+    assert.equal(after.length, 2, `${host}: and appends its own`);
+    assert.ok(isPlanRow(after[1]) && after[1].plan === rows[0].plan, host);
   }
 });
 
-// The reader keeps one name a plan, so a row a plan already has adds nothing: written again on every mark, one plan
-// marked for a long session would fill the 16 KiB record, and its compaction to the newest 8 KiB would drop the other
-// live plan's mark, so the snapshot would count one plan where the session marked two.
-test('marking one plan again and again keeps the other plan`s mark and the first mark`s time', (t) => {
-  const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
-  t.after(() => rmSync(state, { recursive: true, force: true }));
-  const mark = (plan, minute) => recordPlanMark({ state, checkouts: [], session: 'ses_A', plan, now: new Date(Date.UTC(2026, 10, 18, 8, minute)) });
-  assert.equal(mark('a-plan.md', 0), true);
-  assert.equal(mark('b-plan.md', 1), true);
-  for (let minute = 2; minute < 400; minute += 1) assert.equal(mark('a-plan.md', minute), true, 'a mark the record holds is recorded');
-  const rows = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map(({ plan, at }) => [plan, at]), [['a-plan.md', '2026-11-18T08:00:00.000Z'], ['b-plan.md', '2026-11-18T08:01:00.000Z']]);
+// The longest plan names `aidrian plan` marks on a file system whose names hold 255 bytes. Every mark releases the
+// plan's lock as `<name>.lock.<generation>.released`, so a name of up to 238 bytes can be marked repeatedly, through
+// lock generation 99. An edit also writes `.<name>.<pid>.<12 hex>.tmp`: 229 bytes for a seven-digit process id. The
+// floors the docs state are for LONGEST_MARKED.
+const LONGEST_MARKED = 255 - '.lock.99.released'.length;
+const LONGEST_EDITED = 255 - '..0000000.000000000000.tmp'.length;
+const QUOTE_NAMES = process.platform === 'win32' && `${SKIP_REQUIRES}a double quote in a file name`;
+
+test('plan set marks a 238-byte name repeatedly, past lock generation 9, and an edit a name of 229 bytes for a seven-digit process id', { skip: QUOTE_NAMES }, async (t) => {
+  assert.deepEqual([LONGEST_EDITED, LONGEST_MARKED], [229, 238]);
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_long' };
+  const edited = fixture(t, PLAN, `${'"'.repeat(LONGEST_EDITED - 3)}.md`);
+  const edit = await edited.run.as(env, 'set', edited.file, 'S1', 'in_progress');
+  assert.deepEqual([edit.status, edit.stderr], [0, ''], 'an edit: marked');
+  assert.deepEqual(planMarks(edited, 'ses_long').map(({ plan }) => plan), [path.basename(edited.file)], 'an edit: recorded under its name');
+  const marked = fixture(t, PLAN, `${'"'.repeat(LONGEST_MARKED - 3)}.md`);
+  const times = 12;
+  for (let n = 1; n <= times; n += 1) {
+    const set = await marked.run.as(env, 'set', marked.file, 'S1', 'pending');
+    assert.deepEqual([set.status, set.stderr], [0, ''], `a set that changes nothing, at lock generation ${n}`);
+  }
+  assert.deepEqual(planMarks(marked, 'ses_long').map(({ plan }) => plan), Array(times).fill(path.basename(marked.file)), 'each recorded under its name');
 });
 
-// The writer skips the append only when a retained row of the plan is dated at or before the mark, so a row dated
-// after it, as a clock set back leaves, does not stop the append.
+// Every mark appends, so one plan marked again and again brings on the rewrite at 16 KiB, which keeps the new row and
+// the newest earlier rows that fit in 8 KiB, counted as serialized JSON lines: another plan's only row, of p bytes,
+// goes once k repeat rows of r bytes after it pass k * r + p > 8192. docs/project-folder.md#marking-a-plan states the
+// floor, the fewest repeats after it that can drop it, whatever the record held before, floor((8192 - p) / r) + 2,
+// for names of at most LONGEST_MARKED bytes, the longest the CLI marks (the case above): 16 for 235 `"` and `.md`,
+// which JSON escapes to 531 bytes, beside 234 `"` and `a.md`, 530 bytes; 28 for two 238-byte names of no `"`
+// (296 bytes); 86 for 96-byte rows. The case pins each by running the writer:
+// over every size the record can hold before the other plan's mark for the long rows, and for the short ones over
+// the sizes whose first rewrite comes near the floor, since a record that rewrites sooner keeps the row and then
+// needs half the cap's worth of repeats more.
+test('repeats of one plan drop another plan`s only row no sooner than the floor the docs state', (t) => {
+  const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const bytes = (plan) => Buffer.byteLength(`${JSON.stringify({ at: new Date(0).toISOString(), kind: 'plan', plan })}\n`);
+  const half = PLANS_MAX_BYTES / 2;
+  // The record's own bound, beyond the CLI's: past 255 bytes, or with a `\`, the other character JSON escapes that a
+  // name may hold (a hidden one is refused), the mark is refused, so no name escapes to more than two bytes a `"`.
+  for (const refused of [`${'"'.repeat(253)}.md`, `${'\\'.repeat(10)}.md`]) assert.equal(recordPlanMark({ state, checkouts: [], session: 'ses_refused', plan: refused }), false);
+  let sessions = 0;
+  // The repeats of `repeated` after the one mark of `other` that drop that mark, over a record that held `before`
+  // rows of `repeated` first, or Infinity when `most` repeats leave it.
+  const dropsAfter = (repeated, other, before, most) => {
+    sessions += 1;
+    const session = `ses_floor${sessions}`;
+    const file = path.join(state, 'sessions', session, PLANS);
+    let minute = 0;
+    const row = (plan) => ({ at: new Date(Date.UTC(2026, 10, 18, 8, (minute += 1))).toISOString(), kind: 'plan', plan });
+    const mark = (plan) => assert.equal(recordPlanMark({ state, checkouts: [], session, plan, now: new Date(row(plan).at) }), true);
+    mark(repeated);
+    writeFileSync(file, Array.from({ length: before }, () => `${JSON.stringify(row(repeated))}\n`).join(''));
+    mark(other);
+    for (let repeats = 1; repeats <= most; repeats += 1) {
+      mark(repeated);
+      const rows = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      if (!rows.some(({ plan }) => plan === other)) return repeats;
+    }
+    return Infinity;
+  };
+  const cases = [
+    [`${'"'.repeat(LONGEST_MARKED - 3)}.md`, `${'"'.repeat(LONGEST_MARKED - 4)}a.md`, 531, 530, 16, 'all'],
+    [`${'x'.repeat(LONGEST_MARKED - 3)}.md`, `${'x'.repeat(LONGEST_MARKED - 4)}a.md`, 296, 296, 28, 'all'],
+    [`${'y'.repeat(35)}.md`, 'other-plan.md', 96, 71, 86, 'near'],
+    [`${'y'.repeat(31)}"""".md`, `${'y'.repeat(30)}""""z.md`, 100, 100, 82, 'near'],
+  ];
+  for (const [repeated, other, r, p, stated, scan] of cases) {
+    assert.deepEqual([bytes(repeated), bytes(other)], [r, p], 'the serialized rows, escaping counted');
+    const floor = Math.floor((half - p) / r) + 2;
+    assert.equal(floor, stated, `${r}-byte repeats, ${p}-byte row: the floor the docs state`);
+    const full = Math.floor(PLANS_MAX_BYTES / r);
+    const befores = scan === 'all' ? Array.from({ length: full + 1 }, (_, at) => at) : [-2, -1, 0, 1, 2].map((step) => full - floor + step);
+    const counts = befores.map((before) => dropsAfter(repeated, other, before, floor));
+    assert.equal(Math.min(...counts), floor, `${r}-byte repeats, ${p}-byte row: the writer drops it first at the floor`);
+  }
+});
+
+// No row stops a mark from being written, a row dated after it, as a clock set back leaves, included: every mark
+// appends its own row.
 test('a row of the plan dated after the mark, from a clock set back, does not hold it: the mark writes a row of its own', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
@@ -717,7 +787,7 @@ test('a row of the plan dated after the mark, from a clock set back, does not ho
   assert.equal(mark(10), true, 'marked once the clock was set back');
   assert.equal(mark(20), true, 'marked again, before the ahead row is due');
   const rows = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map(({ at }) => at), ['2026-11-18T08:30:00.000Z', '2026-11-18T08:10:00.000Z'], 'the row dated ahead does not stop the append; the one at or before the mark does');
+  assert.deepEqual(rows.map(({ at }) => at), ['2026-11-18T08:30:00.000Z', '2026-11-18T08:10:00.000Z', '2026-11-18T08:20:00.000Z'], 'the row dated ahead holds back no mark');
 });
 
 test('a mark with no host session, or one refused, records nothing', async (t) => {

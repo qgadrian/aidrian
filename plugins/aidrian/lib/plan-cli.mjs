@@ -3,13 +3,16 @@
 //   aidrian plan set FILE SLICE pending|in_progress|complete|blocked [--note TEXT]
 //   aidrian plan set FILE --plan in-progress|complete|blocked
 //   aidrian plan record FILE --by WHO (--text TEXT | --text-file FILE)
+//   aidrian plan marks FILE
 //
 // `set` changes one slice's `status` line, and with `--note` adds to its `notes` field, or the frontmatter's `status`. `record`
 // appends one dated entry to `## Revision history`. Neither touches another byte: the edit works on the plan's own text,
 // and never writes YAML again. What a slice must do is planning-agent's, and so are the statuses `ready` and
 // `open-questions`, which say a plan is decision-complete, and every plan git tracks.
 // Exit 0 prints the lines it changed, old and new, and records the session the host names as one that marked the plan
-// (markSession), which never changes the plan, the output, or the exit status. Exit 2 gives the reason, and writes nothing. An unknown option, an
+// (markSession), which never changes the plan, the output, or the exit status, then warns on stderr of the other
+// sessions that marked the plan recently (warnOthers), which changes neither either. `marks` prints that warning on
+// stdout, and takes no lock and writes nothing. Exit 2 gives the reason, and writes nothing. An unknown option, an
 // invalid config.json, a plan another process keeps locked, or a write the system refuses exits 1, and leaves the plan
 // as it was. docs/project-folder.md#marking-a-plan has the rules. Which plan a session no Human attends may edit is the
 // write guard's to judge, before the command runs (unattended-shell.mjs planTarget).
@@ -29,7 +32,7 @@ import { LOCKED, withLocks } from './jsonl.mjs';
 import { fenceOf, LIST_ITEM } from './markdown-sections.mjs';
 import { apply, EMPTY, fieldAt, lineEnd, oneLineValue, outline, ownBlock, refuse, REFUSED, sectionEnd, sliceName, slices, SLICE_STATUSES, statusOf, uncommented } from './plan-file.mjs';
 import { projectAt, projectCheckouts, stateDir } from './project.mjs';
-import { recordPlanMark } from './session-plan-marks.mjs';
+import { OTHER_MARK_WINDOW_MS, otherMarks, recordPlanMark, SESSION_FOLDERS } from './session-plan-marks.mjs';
 import { usageLines } from './usage.mjs';
 
 // Without `ready` and `open-questions`: they say the plan is decision-complete, which planning-agent alone asserts.
@@ -40,13 +43,15 @@ const word = { type: 'string' };
 const ACTIONS = {
   set: { options: { project: word, note: word, plan: word }, edit: setEdit },
   record: { options: { project: word, by: word, text: word, 'text-file': word }, edit: recordEdit },
+  // Reads alone: no edit, so no lock, and no mark.
+  marks: { options: { project: word }, edit: null },
 };
 
 export const commands = {
   plan: {
     usage: `set FILE SLICE ${SLICE_STATUSES.join('|')} [--note TEXT] [--project DIR] | set FILE --plan ${PLAN_STATUSES.join('|')} [--project DIR] ` +
-      '| record FILE --by WHO (--text TEXT | --text-file FILE) [--project DIR]',
-    about: 'mark a slice or a local plan with its status, or record an outcome that changes no slice in its revision history; --note adds to the notes a slice has, and an empty one clears them; any other line stays as it is',
+      '| record FILE --by WHO (--text TEXT | --text-file FILE) [--project DIR] | marks FILE [--project DIR]',
+    about: 'mark a slice or a local plan with its status, or record an outcome that changes no slice in its revision history; --note adds to the notes a slice has, and an empty one clears them; any other line stays as it is; marks names the other sessions that marked the plan recently, and refuses nothing',
     run: planCommand,
   },
 };
@@ -57,14 +62,18 @@ export function planCommand([action, ...args]) {
     const { options, edit } = ACTIONS[action];
     const { values, positionals: [given, ...rest] } = parseArgs({ args, allowPositionals: true, options });
     if (!given) refuse(`plan ${action} needs the plan file`);
+    if (edit === null && rest.length) refuse(`unexpected argument: ${rest[0]}`);
     // Before the project is looked up, which asks git: a bad argument costs no process.
-    const make = edit(rest, values);
+    const make = edit && edit(rest, values);
     const project = projectAt(path.resolve(values.project ?? '.'));
-    const state = stateDir(project, { config: commandConfig(project) });
+    const config = commandConfig(project);
+    const state = stateDir(project, { config });
     const file = planFile(given, state);
+    if (edit === null) return showMarks(project, config, state, file);
     const changes = change(file, make);
     console.log(visible([file, ...(changes.length ? changes.flatMap(shown) : ['nothing to change: the plan holds that already'])]));
-    markSession(project, state, file);
+    const session = markSession(project, state, file);
+    warnOthers(project, config, state, file, session);
     return 0;
   } catch (error) {
     const refused = error.code === REFUSED;
@@ -78,18 +87,72 @@ export function planCommand([action, ...args]) {
 // Records that the session the host names marked the plan `file`, in its folder under `state` (lib/session-plan-marks.mjs).
 // Fail-open: a record that cannot be written changes neither the plan, the output, nor the exit status, and gets one
 // line on stderr naming the session. A shell whose host names no session, or an id that fails SESSION_ID, records
-// nothing and says nothing, as test-run.mjs reads it: the host names no session to this shell.
+// nothing and says nothing, as test-run.mjs reads it: the host names no session to this shell. Returns the session, or
+// null when none was read.
 function markSession(project, state, file) {
-  let session;
+  const session = hostSession();
+  if (session === null) return null;
   let written = false;
   try {
-    session = sessionIdentity(process.env).session;
-    if (typeof session !== 'string' || !SESSION_ID.test(session)) return;
     written = recordPlanMark({ state, checkouts: projectCheckouts(project), session, plan: path.basename(file) });
   } catch {
-    // Written stays false; a session not read yet says nothing.
+    // Written stays false.
   }
-  if (!written && session) console.error(visible([`the plan is marked, and not recorded for session ${session}: this shell cannot write the session's folder under ${state}`]));
+  if (!written) console.error(visible([`the plan is marked, and not recorded for session ${session}: this shell cannot write the session's folder under ${state}`]));
+  return session;
+}
+
+// The session the host names to this shell when it passes SESSION_ID, else null, also when the adapter throws.
+function hostSession() {
+  try {
+    const { session } = sessionIdentity(process.env);
+    return typeof session === 'string' && SESSION_ID.test(session) ? session : null;
+  } catch {
+    return null;
+  }
+}
+
+// The lines that name what otherMarks found for the plan `file`, and whether the sessions folder could be listed.
+// Fail-open: a reader that throws reads as one that found nothing, which it never does (otherMarks never throws).
+function otherLines(project, config, state, file, session) {
+  let checkouts = null;
+  try {
+    checkouts = projectCheckouts(project);
+  } catch {
+    // otherMarks then refuses every folder, and says so.
+  }
+  const { marks, briefs, unread } = otherMarks({ state, checkouts, session, plan: path.basename(file), project, config });
+  const lines = [
+    ...marks.map(({ session: id, lastMark }) => `another session marked this plan within ${WINDOW} and may be driving it: ${id}, last mark ${lastMark}`),
+    ...briefs.map((brief) => `a recent handoff brief names this plan: ${brief}`),
+    ...unread.map((what) => `could not read ${what}`),
+  ];
+  return { lines, listed: !unread.includes(SESSION_FOLDERS) };
+}
+
+const WINDOW = `${OTHER_MARK_WINDOW_MS / (60 * 60 * 1000)} hours`;
+
+// After a mark: the lines of otherLines on stderr, which change neither stdout nor the exit status. Fail-open by its
+// own catch: the edit is done, so nothing thrown here, a stderr write that fails included, reaches planCommand's.
+function warnOthers(project, config, state, file, session) {
+  try {
+    const { lines } = otherLines(project, config, state, file, session);
+    if (lines.length) console.error(visible(lines));
+  } catch {
+    // The warning is information; the finished edit stays exit 0.
+  }
+}
+
+// `aidrian plan marks`: the lines of otherLines on stdout, or that no other session marked the plan. Exit 1 only when
+// the sessions folder cannot be listed, said on stderr.
+function showMarks(project, config, state, file) {
+  const { lines, listed } = otherLines(project, config, state, file, hostSession());
+  if (!listed) {
+    console.error(visible([`could not list the session folders under ${state}`]));
+    return 1;
+  }
+  console.log(visible(lines.length ? lines : [`no other session marked this plan within ${WINDOW}`]));
+  return 0;
 }
 
 // One change as the command prints it.

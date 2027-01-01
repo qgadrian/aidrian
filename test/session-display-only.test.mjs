@@ -40,8 +40,10 @@ const ALLOWED = {
   'lib/session-prs.mjs': ['session rows module'],
   'lib/session-links.mjs': ['session rows module', 'links writer module', 'readHop', 'storeNames', 'lineage'],
   'lib/session-links-writer.mjs': ['session rows module'],
-  // The writer of plans.jsonl, which appends a row and reads none of the session links.
-  'lib/session-plan-marks.mjs': ['session rows module'],
+  // The writer of plans.jsonl, and the reader behind the warning of `aidrian plan` (otherMarks), which uses the lineage
+  // only to leave out the marks of the sessions the caller's root was handed off from: it prints none of its values,
+  // and refuses nothing.
+  'lib/session-plan-marks.mjs': ['session rows module', 'session links module', 'lineage'],
   'lib/session-rows.mjs': [],
   'lib/handoff-markers.mjs': ['readHop', 'storeNames'],
   'lib/handoff-continue.mjs': ['parent'],
@@ -82,6 +84,9 @@ test('only the listed files read the session links, each for what it may use', (
   assert.deepEqual(breaches({ 'lib/review-gate.mjs': "import { lineage } from './session-links.mjs';\nlineage(store, id);" }), ['lib/review-gate.mjs: session links module', 'lib/review-gate.mjs: lineage']);
   assert.deepEqual(breaches({ 'lib/handoff-guard.mjs': 'const hop = readHop(store, id);' }), ['lib/handoff-guard.mjs: readHop']);
   assert.deepEqual(breaches({ 'lib/handoff-continue.mjs': "import { readRows } from './session-rows.mjs';" }), ['lib/handoff-continue.mjs: session rows module']);
+  // The plan warning's reader may walk the lineage, and nothing else of the store's floors.
+  assert.deepEqual(breaches({ 'lib/session-plan-marks.mjs': "import { lineage } from './session-links.mjs';\nlineage(store, root);" }), []);
+  assert.deepEqual(breaches({ 'lib/session-plan-marks.mjs': 'const hop = readHop(store, id);\nstoreNames(store);' }), ['lib/session-plan-marks.mjs: readHop', 'lib/session-plan-marks.mjs: storeNames']);
 });
 
 test('no hook loads the snapshot or the session links, so none prints a value of them', () => {

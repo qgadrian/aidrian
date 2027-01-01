@@ -621,23 +621,23 @@ test('a create that exited 0 with no link it may record writes a created row of 
   assert.deepEqual(create('gh pr create --draft --fill'), [createdHead('acme/widgets', 'feat', '/w')], 'the folder`s current branch');
   assert.deepEqual(create('gh pr create --draft --head fix/x --fill'), [createdHead('acme/widgets', 'fix/x', '/w')], '--head');
   assert.deepEqual(create('gh pr create -H fix/y --head=fix/z --fill'), [createdHead('acme/widgets', 'fix/z', '/w')], 'the last of -H and --head=');
-  assert.deepEqual(create('gh pr create --head me:fix/x --fill'), [createdHead('me/widgets', 'fix/x', '/w')], 'an owner`s head is in that owner`s fork');
+  assert.deepEqual(create('gh pr create --head me:fix/x --fill'), [], 'an owner`s head: its repository is not certain');
   assert.deepEqual(create('gh pr create --head 12 --fill'), [createdHead('acme/widgets', '12', '/w')], 'a head is a branch name as written, a number too');
-  assert.deepEqual(create('gh pr create --head= --fill'), [createdHead('acme/widgets', 'feat', '/w')], 'an empty head is none, as gh reads it');
+  assert.deepEqual(create('gh pr create --head= --fill'), [], 'an empty head');
   assert.deepEqual(unit('gh pr create --fill', '/w', read, `${URL_OF('acme/widgets', 12)}\n`, true), [created('acme/widgets', 12, '/w')], 'a link it may record: the number alone');
   assert.deepEqual(create('gh pr create --fill', false), [], 'a create the host saw fail, or reports no exit for');
   assert.deepEqual(unit('gh pr create --fill', '/w', fakeGit({ origin: ORIGIN.origin, upstream: 'https://github.com/acme/parent.git' }).read, quiet, true), [], 'two repositories: none to name');
 });
 
-test('the usual pr-write call records its head branch: a sole command, after cd && at most', () => {
+test('the usual pr-write call records its head branch: gh alone on the line', () => {
   const { read } = fakeGit(ORIGIN);
   const create = (command) => unit(command, '/w', read, '', true);
   const usual = 'gh pr create --draft --base main --title "fix: x" --body-file /s/tmp/pr-body-fix-x.md';
   assert.deepEqual(create(usual), [createdHead('acme/widgets', 'feat', '/w')], usual);
-  assert.deepEqual(create(`cd /w && ${usual}`), [createdHead('acme/widgets', 'feat', '/w')], 'after cd &&');
-  assert.deepEqual(create(`cd ${OWN}; ${usual}`), [createdHead('acme/widgets', 'feat', OWN)], 'after a cd; that cannot fail');
-  assert.deepEqual(create(`cd ${OWN} || ${usual}`), [], 'after cd ||: no folder to place it in');
   assert.deepEqual(create(`gh pr create -t x --body-file - <<'EOF'\nbody\nEOF`), [createdHead('acme/widgets', 'feat', '/w')], 'a heredoc body');
+  assert.deepEqual(create(`cd /w && ${usual}`), [], 'after cd &&');
+  assert.deepEqual(create(`cd ${OWN}; ${usual}`), [], 'after a cd;');
+  assert.deepEqual(create(`! cd /other <missing && ${usual}`), [], 'after a negated cd');
 });
 
 test('a create records its head branch only as the line`s sole command, whose zero exit is its own', () => {
@@ -646,7 +646,9 @@ test('a create records its head branch only as the line`s sole command, whose ze
   for (const command of ['git push -u origin HEAD && gh pr create --fill', 'true || gh pr create --fill', '! gh pr create --fill', 'gh pr create --fill &',
     '{ gh pr create --fill; } &', '(gh pr create --fill) &', 'true || printf x | gh pr create --fill', '! true | gh pr create --fill',
     '! (true; gh pr create --fill)', 'true || (false; gh pr create --fill)', 'gh pr create --fill; echo done', 'echo x; gh pr create --fill',
-    'gh pr create --fill && git checkout main', 'cd /w || gh pr create --fill', 'X=1; gh pr create --fill', '(gh pr create --fill)']) {
+    'gh pr create --fill && git checkout main', 'cd /w || gh pr create --fill', 'X=1; gh pr create --fill', '(gh pr create --fill)',
+    'coproc gh pr create --fill', 'repeat 0 gh pr create --fill', 'env gh pr create --fill', "sh -c 'gh pr create --fill'", "bash -c 'gh pr create --fill'",
+    'echo x | xargs gh pr create --fill', 'command gh pr create --fill', 'X=1 gh pr create --fill', 'nohup gh pr create --fill']) {
     assert.deepEqual(create(command), [], command);
   }
 });
@@ -655,12 +657,16 @@ test('with no --head, a create records the current branch only where gh takes th
   const create = (command, config = []) => unit(command, '/w', fakeGit(ORIGIN, 'feat', config).read, '', true);
   assert.deepEqual(create('gh pr create --fill', ['branch.feat.merge refs/heads/feat']), [createdHead('acme/widgets', 'feat', '/w')], 'tracks its own name');
   assert.deepEqual(create('gh pr create --fill', ['branch.feat.merge refs/heads/published-feat']), [], 'tracks another name, which gh may take');
-  for (const mapping of ['remote.origin.push refs/heads/feat:refs/heads/published-feat', 'branch.feat.pushremote fork', 'remote.pushdefault fork']) {
-    assert.deepEqual(create('gh pr create --fill', [mapping]), [], `a push mapping gh reads first: ${mapping}`);
+  for (const mapping of ['remote.origin.push refs/heads/feat:refs/heads/published-feat', 'branch.feat.pushremote fork', 'remote.pushdefault fork',
+    'remote.origin.fetch +refs/heads/feat:refs/remotes/origin/published-feat', 'push.default upstream', 'remote.origin.gh-resolved base']) {
+    assert.deepEqual(create('gh pr create --fill', [mapping]), [], `a key that may give gh another head: ${mapping}`);
+    assert.deepEqual(create('gh pr create --head fix/x --fill', [mapping]), [], `and another base for a named head: ${mapping}`);
+  }
+  for (const kept of ['remote.origin.fetch +refs/heads/*:refs/remotes/origin/*', 'remote.origin.fetch refs/heads/*:refs/remotes/origin/*', 'push.default simple', 'push.default current']) {
+    assert.deepEqual(create('gh pr create --fill', [kept]), [createdHead('acme/widgets', 'feat', '/w')], kept);
   }
   assert.deepEqual(create('gh pr create -R acme/widgets --fill'), [], '-R: the head may be in another repository');
-  assert.deepEqual(create('GH_REPO=acme/widgets gh pr create --fill'), [], 'GH_REPO');
-  assert.deepEqual(create('gh pr create -R acme/other --head fix/x --fill'), [createdHead('acme/other', 'fix/x', '/w')], 'a named head is taken as gh takes it');
+  assert.deepEqual(create('gh pr create -R acme/other --head fix/x --fill', ['remote.origin.gh-resolved base']), [createdHead('acme/other', 'fix/x', '/w')], 'a named head of the -R base');
 });
 
 test('a create that may end with no pull request, or whose options read otherwise here than in gh, records no head branch', () => {
@@ -670,8 +676,13 @@ test('a create that may end with no pull request, or whose options read otherwis
     assert.deepEqual(create(`gh pr create ${flags} --fill`), [], flags);
   }
   for (const flags of ['-f=T -w --head feat', '-dw --fill', '-tTitle -b body', '--title "-x y" --body b']) assert.deepEqual(create(`gh pr create ${flags}`), [], flags);
-  for (const flags of ['--draft', '--title x', '--body x', '--base main']) assert.deepEqual(create(`gh pr create ${flags}`), [], `${flags}: gh would prompt, or preview in a browser`);
-  assert.deepEqual(create('gh pr create -w=false --fill', `${URL_OF('acme/widgets', 12)}\n`), [created('acme/widgets', 12, '/w')], 'a printed link still records its number');
+  for (const flags of ['--draft', '--title x', '--body x', '--base main', '--title x --body-file=', '--title x -F ""', '--title "" --body b',
+    '--fill=false', '--fill-first=0', '--fill-verbose=false', '--fill --fill=0']) {
+    assert.deepEqual(create(`gh pr create ${flags}`), [], `${flags}: gh would prompt, or preview in a browser`);
+  }
+  const link = `${URL_OF('acme/widgets', 12)}\n`;
+  assert.deepEqual(create('gh pr create --web --fill', link), [created('acme/widgets', 12, '/w')], 'a printed link still records its number');
+  for (const flags of ['-f=T --dry-run --body x', '--dry-run=false --fill', '--draft=true --fill']) assert.deepEqual(create(`gh pr create ${flags}`, link), [], `${flags}: no number either`);
 });
 
 test('a Claude Code create started in the background records no head branch, since its end is not seen', async () => {

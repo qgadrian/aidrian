@@ -13,6 +13,7 @@ import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS, sameLocalFil
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
 import { globLinksTo, linkWalk } from '../plugins/aidrian/lib/glob-links.mjs';
+import { checkBrief } from '../plugins/aidrian/lib/handoff-brief.mjs';
 import { defaultSessionsFolders } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { noteFrom, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
@@ -710,6 +711,48 @@ test('a subagent may not set the auto-merge switch by Bash, with or without gate
   }
 });
 
+// A session whose only write is the shell, as an OpenCode orchestrator, carrying a prior brief's locked decision about
+// the handoff token ceiling: its Python write of the brief is refused, and the shell route the refusal names runs, for
+// an unattended main session and a subagent, and writes a brief the carry-forward check passes. A real write of the
+// setting stays refused either way.
+test('a brief that carries a locked decision naming the local file and a switch is written by the shell route the refusal of interpreter code names', (t) => {
+  const { dir } = project(t, { version: 1 });
+  writeFileSync(path.join(dir, LOCAL_NAME), `${JSON.stringify({ handoff: { maxTokens: 0 } })}\n`);
+  const found = findProject(dir);
+  const config = { names: { human: 'the owner' } };
+  const main = (command) => ({ session_id: 's', tool_name: 'Bash', tool_input: { command }, cwd: dir });
+  const callers = [
+    ['an unattended main session', (command) => machineSwitchWriteDenial(main(command), found, config, { unattended: () => true })],
+    ['a subagent', (command) => machineSwitchWriteDenial(subagent(dir, 'Bash', { command }), found, config)],
+  ];
+  const briefs = mkdtempSync(path.join(tmpdir(), 'aidrian-briefs-'));
+  t.after(() => rmSync(briefs, { recursive: true, force: true }));
+  const decision = `- \`${LOCAL_NAME}\`, \`handoff.maxTokens: 0\`: this machine keeps no token ceiling.`;
+  const advice = 'Advice from the AI, not a spec: check each claim against the docs and code before building on it.';
+  const sections = '## Objective\n- Fix it.\n\n## Current state\n- Worktree: w | Branch: b | Pull request: none\n\n'
+    + '## Still running\nNone.\n\n## Next steps (ordered)\n1. Run the suite.\n\n## Open risks and questions\nNone.\n';
+  const brief = (supersedes) => `# Handoff: fix\nWritten: 2026-01-02 | Supersedes: ${supersedes}\n${advice}\n\n## Decisions locked\n${decision}\n\n${sections}`;
+  const prior = path.join(briefs, '2026-01-01-fix.md');
+  writeFileSync(prior, brief('none'));
+  const next = path.join(briefs, '2026-01-02-fix.md');
+  const text = brief('2026-01-01-fix.md');
+  for (const [who, judge] of callers) {
+    const refused = judge(`python3 - <<'PY'\nopen(${JSON.stringify(next)}, 'w').write(${JSON.stringify(text)})\nPY`);
+    assert.equal(refused?.match, `sets handoff.maxTokens in ${LOCAL_NAME}`, `${who}: the Python write is refused`);
+    // The route, as the refusal spells it, with the brief's path and text put in its place.
+    const route = /`(cat > <file> <<'EOF')`/u.exec(refused.reason)?.[1];
+    assert.ok(route, `${who}: the refusal names the shell route: ${refused.reason}`);
+    const command = `${route.replace('<file>', next)}\n${text}EOF`;
+    assert.equal(judge(command), null, `${who}: the shell route runs`);
+    assert.equal(judge(`cat > ${LOCAL_NAME} <<'EOF'\n{"handoff":{"maxTokens":5}}\nEOF`)?.match, `sets handoff.maxTokens in ${LOCAL_NAME}`, `${who}: a real write stays refused`);
+    rmSync(next, { force: true });
+    execFileSync('sh', ['-c', command], { cwd: dir });
+    const checked = checkBrief(next, prior);
+    assert.equal(checked.exitCode, 0, `${who}: the check passes: ${checked.lines.join('\n')}`);
+  }
+  assert.equal(JSON.parse(readFileSync(path.join(dir, LOCAL_NAME), 'utf8')).handoff.maxTokens, 0, 'the setting is unchanged');
+});
+
 test('a docs or test file that mentions the local file and a switch is edited with Edit or Write, which run, as a read-only search does; interpreter code that names it is refused and pointed there', (t) => {
   const { dir } = project(t, { version: 1 });
   const found = findProject(dir);
@@ -735,7 +778,7 @@ test('a docs or test file that mentions the local file and a switch is edited wi
     py(`open('docs/x.md', 'a').write('the ${L} file')`),
     py(`# See **${L}**.\nopen('docs/x.md', 'a').write('github.autoMerge')`),
     js(`/* writes docs, not ${L}*/\nrequire('fs').appendFileSync('docs/x.md', 'github.autoMerge')`),
-  ]) assert.match(denial('Bash', { command })?.reason ?? '', /to edit a doc or test file that mentions \.aidrian\.local\.json, use the Edit or Write tool, which the guard judges by the file it writes/u, command);
+  ]) assert.match(denial('Bash', { command })?.reason ?? '', /to edit a doc, test, or handoff brief that mentions \.aidrian\.local\.json, use the Edit or Write tool, which the guard judges by the file it writes/u, command);
   for (const [command, match] of [
     // Code can derive the path from any text: a bare word split, replaced, or sliced out, or a wrapped name stripped.
     [py(`open('see ${L} here'.split()[1], 'w').write('autoMerge')`), /sets github\.autoMerge/u],

@@ -105,6 +105,11 @@ const SWITCHES = Object.freeze([
   }),
 ]);
 
+// The shell route a refusal of interpreter code names, for a session with no Edit or Write tool: a quoted heredoc fed
+// to `cat`, whose redirect alone is its write target, so a text that mentions the local file and its keys runs.
+// test/config-guard.test.mjs takes the command from this text and runs it through the guard.
+const SHELL_ROUTE = 'write the whole file from the shell with `cat > <file> <<\'EOF\'`, its new text on the lines below and EOF alone on the last, which the guard judges by the file it writes too';
+
 // What a Bash write to the local file that names no key, and any file-edit call aimed at it, changes: every switch in
 // it, a local "off" among them.
 const EVERY_SWITCH = Object.freeze({ name: 'every machine switch', why: 'only the main session may change the machine\'s switches, a local "off" among them' });
@@ -179,9 +184,11 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
     return { match: `may set a switch in ${local}`, reason: projectRuleReason(input, `${why}; to read the file, use Read`, human) };
   }
   // Code an interpreter runs that names the file counts as a write to it, even where it only mentions it, as a docs or
-  // test edit written from Python does, so its refusal names the tools that make that edit: they write one file, by name.
+  // test edit or a handoff brief written from Python does, so its refusal names the ways to make that edit that write one
+  // file, by name: the Edit or Write tool, and, for a session with none, as an OpenCode orchestrator, a shell heredoc,
+  // whose text no rule here reads as code (SHELL_ROUTE).
   const edit = isBash && interpreted.some((text) => text.toLowerCase().includes(local))
-    ? `; to edit a doc or test file that mentions ${local}, use the Edit or Write tool, which the guard judges by the file it writes`
+    ? `; to edit a doc, test, or handoff brief that mentions ${local}, use the Edit or Write tool, which the guard judges by the file it writes; with neither, ${SHELL_ROUTE}`
     : '';
   if (hit === EVERY_SWITCH) {
     const back = isBash ? '' : '; return the lines for the Human to add in the main checkout';

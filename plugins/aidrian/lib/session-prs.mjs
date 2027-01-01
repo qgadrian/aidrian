@@ -51,7 +51,10 @@ const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
 // push mapping, a fetch refspec other than a remote's default, a `push.default` other than `simple` or `current`, or
 // the default repository `gh repo set-default` records, or a `url.<base>.insteadOf` or `pushInsteadOf` rewrite, which
 // gh applies to a remote and this reader does not. A create's branch row with no `-R` or GH_REPO needs none set.
+// The writer's read (folderReader) takes those keys too; a reader of the remotes alone (remoteRepos, remoteRepository)
+// asks for REMOTE_KEYS, the remotes' URLs and branches' `merge`, and nothing more.
 const CONFIG_KEYS = '^(remote\\..*\\.(url|pushurl|push|fetch|gh-resolved)|branch\\..*\\.(merge|pushremote)|remote\\.pushdefault|push\\.default|url\\..*\\.(insteadof|pushinsteadof))$';
+const REMOTE_KEYS = '^(remote\\..*\\.(url|pushurl)|branch\\..*\\.merge)$';
 const MAPPING = /^(remote\.[^ ]+\.(push|gh-resolved)|branch\.[^ ]+\.pushremote|remote\.pushdefault|url\..+\.(insteadof|pushinsteadof)) /u;
 const mapsHead = (line) => {
   if (MAPPING.test(line)) return true;
@@ -120,7 +123,7 @@ function folderReader(read) {
 // `git config --get-regexp` with constant arguments, distinct, as `{ host, path }`; [] when git finds no key, and null
 // when the read fails. A remote git reads as a folder on disk names none. `read` runs git, which a test may replace.
 export function remoteRepos(folder, read = runGit) {
-  const { status, stdout } = read(['config', '--get-regexp', CONFIG_KEYS], folder);
+  const { status, stdout } = read(['config', '--get-regexp', REMOTE_KEYS], folder);
   if (status === 1 && stdout === '') return [];
   if (status !== 0) return null;
   const out = [];
@@ -135,7 +138,7 @@ export function remoteRepos(folder, read = runGit) {
 // compares it with remoteRepos spell it alike, with no `url.<base>.insteadOf` rewrite on either side; null for none or
 // a failed read. `read` runs git, which a test may replace.
 export function remoteRepository(folder, name, read = runGit) {
-  const { status, stdout } = read(['config', '--get-regexp', CONFIG_KEYS], folder);
+  const { status, stdout } = read(['config', '--get-regexp', REMOTE_KEYS], folder);
   const repo = status === 0 ? readConfig(stdout).remotes.get(name)?.fetch ?? null : null;
   return repo && { host: repo.host, path: repo.path };
 }

@@ -298,6 +298,17 @@ export function commentBody({ head, issue, url, ids, proportion = false }) {
   ].join('\n');
 }
 
+// The review trail of pull request `pr` and both branches' policies as the filing reads them for base `base`: the
+// trail's own branch files where they stand in (trailPolicies), else read again (branchPolicies). A trail on another
+// base throws (merge-trust.mjs baseMovedProblem). The writer and the proportion stop's bot check (extension.mjs
+// stopConsent botBlocks) both read it, so the stop and the filing judge one verdict under one bot.
+export function filingTrail(forge, { repo, host, pr, base, prefix }) {
+  const trail = forge.reviewTrail(repo, pr, { host, paths: trailPaths(prefix) });
+  const moved = baseMovedProblem(trail, base);
+  if (moved) throw new Error(moved);
+  return { trail, policies: trailPolicies(trail, { repo, base }, prefix) ?? branchPolicies(forge, { repo, host, base }, prefix) };
+}
+
 // `aidrian pr file-findings`: the writer. `deps.forge` replaces the forge (change, issue, reviewTrail, repository,
 // contents, conversationComments, postComment, editComment, addLabels, viewer), `deps.repo` the resolved repository,
 // `deps.env` the environment, and `deps.autonomy(policies, base)` full autonomy's answer, in tests. Each refusal throws
@@ -318,10 +329,7 @@ export async function runFileFindings(args, project, config, deps = {}) {
   const host = typeof view.url === 'string' ? hostOf(view.url) : null;
   const prefix = deps.prefix ?? knownPrefix(project.root);
   if (!host || prefix === null) throw new Error('cannot read the pull request\'s host, or the project\'s folder in the repository');
-  const trail = forge.reviewTrail(repo, pr, { host, paths: trailPaths(prefix) });
-  const moved = baseMovedProblem(trail, view.baseRefName);
-  if (moved) throw new Error(moved);
-  const policies = trailPolicies(trail, { repo, base: view.baseRefName }, prefix) ?? branchPolicies(forge, { repo, host, base: view.baseRefName }, prefix);
+  const { trail, policies } = filingTrail(forge, { repo, host, pr, base: view.baseRefName, prefix });
   const autonomy = deps.autonomy ? deps.autonomy(policies, view.baseRefName) : resolveFullAutonomy({ project, policies, base: view.baseRefName });
   // At the proportion stop the team's auto-merge consent backs the filing too (capConsent); at the round cap, full autonomy alone.
   const consent = capConsent({ state, head: current, autonomy, policies, base: view.baseRefName });

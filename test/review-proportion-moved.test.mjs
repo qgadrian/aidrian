@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { fixChanges } from '../plugins/aidrian/lib/review/diff.mjs';
 import { card } from './merge-trust-fixture.mjs';
-import { grown, outside, src, stopRepo } from './review-proportion-fixture.mjs';
+import { baseConfig, grown, outside, src, stopRepo } from './review-proportion-fixture.mjs';
 import { finding, found, scripted } from './review-run-fixture.mjs';
 
 // Round 1 on the change, then `fix(r)` as the push, reviewed as round 2 with `second`: the second result and the head.
@@ -58,7 +58,7 @@ test('a copy of a first file is no first file: its finding is overflow, even whe
   assert.equal(second.proportion_stop.overflow.length, 1);
   // process-proof: round 1 reviewed the commit before the push, which only git names.
   const first = r.git('rev-parse', 'HEAD~1');
-  assert.deepEqual(fixChanges(r.dir, first, head).find((change) => change.to === 'src/copy.js'), { from: 'src/copy.js', to: 'src/copy.js', removed: 0 });
+  assert.deepEqual(fixChanges(r.dir, first, head).find((change) => change.to === 'src/copy.js'), { from: 'src/copy.js', to: 'src/copy.js', removed: 0, deleted: false });
 });
 
 test('fixChanges reads a skipped rename detection under any locale, and throws, so the stop files nothing', (t) => {
@@ -109,4 +109,35 @@ test('a bot verdict on the head that refuses the filing keeps the fix route, and
   // process-proof: the card names round 1's head, the commit before the push, which only git names.
   const pending = await withTrail(t, (r) => (r.trail = { comments: [card(r.git('rev-parse', 'HEAD~1'), { any: true })] }));
   assert.equal(pending.status, 'round_limit', JSON.stringify(pending.proportion ?? null));
+});
+
+test('the stop judges the bot by the policies its review trail gives, as the filing does, and a retargeted trail keeps the fix route', async (t) => {
+  // The team moved github.reviewer to another bot, which the trail's branch files give, and that bot rejected the head.
+  // The consent's own read still names the default bot, which has not reviewed it: by that reading the verdict is pending.
+  const moved = JSON.stringify({ ...baseConfig, github: { ...baseConfig.github, reviewer: 'other-bot[bot]' } });
+  const branches = { default: { name: 'main', pointer: null, config: moved, knowledge: null }, base: { name: 'main', pointer: null, config: moved } };
+  const rejected = await withTrail(t, (r, head) => (r.trail = { branches, reviews: [{ bot: true, login: 'other-bot[bot]', commit: head, state: 'CHANGES_REQUESTED' }] }));
+  assert.equal(rejected.status, 'fix_required', JSON.stringify(rejected.proportion ?? null));
+  assert.match(rejected.proportion.stop.unfiled, /review bot's verdict refuses the filing: other-bot\[bot\] reviewed head .* as changes_requested/u);
+  // A trail that reads another base than the step's: the filing would refuse it, so the stop files nothing.
+  const retargeted = await withTrail(t, (r) => (r.trail = { base: 'release' }));
+  assert.equal(retargeted.status, 'fix_required', JSON.stringify(retargeted.proportion ?? null));
+  assert.match(retargeted.proportion.stop.unfiled, /verdict could not be read \(the review trail reads its base as release, not main/u);
+});
+
+test('an empty first file a fix deleted turns the split off: git\'s deletion status, not its line count, says so', async (t) => {
+  // process-proof: git's numstat counts no line lost for an empty file; only its raw status says it was deleted.
+  const r = stopRepo(t, { change: (write) => {
+    write('src/app.js', src(2));
+    write('src/__init__.py', '');
+  } });
+  const { head, second } = await pushed(r, [outside()], () => {
+    r.git('rm', '-q', 'src/__init__.py');
+    r.write('src/app.js', grown());
+    r.write('src/other.js', 'export const other = 1;\n// log\n// log\n');
+  });
+  // process-proof: the first reviewed head, which only git names.
+  assert.deepEqual(fixChanges(r.dir, r.git('rev-parse', 'HEAD~1'), head).find((change) => change.to === 'src/__init__.py'), { from: 'src/__init__.py', to: 'src/__init__.py', removed: 0, deleted: true });
+  assert.equal(second.status, 'fix_required', JSON.stringify(second.proportion ?? null));
+  assert.deepEqual([second.proportion.stop.overflow, second.proportion.stop.fix.length], [[], 1]);
 });

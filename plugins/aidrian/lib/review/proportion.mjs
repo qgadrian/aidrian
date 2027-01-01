@@ -112,8 +112,9 @@ export function overflowBase(history) {
   for (const change of fixed) {
     if (typeof change?.from !== 'string' || typeof change.to !== 'string') return null;
     if (!first.has(change.from) && !first.has(change.to)) continue;
-    // A binary first file counts no lines (`removed` null): what it lost cannot be told.
-    if (change.removed !== 0) return null;
+    // A binary first file counts no lines (`removed` null): what it lost cannot be told. A deleted first file lost its
+    // text, an empty one included, which loses no line.
+    if (change.removed !== 0 || change.deleted !== false) return null;
     if (change.from !== change.to) {
       // A file renamed onto a first file's path: that file's own text is gone.
       if (!first.has(change.from) || first.has(change.to)) return null;

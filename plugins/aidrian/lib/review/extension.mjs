@@ -35,9 +35,8 @@ import { knownPrefix, runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle (pr-auto-merge.mjs → … → this file), benign while neither uses the other's exports as it loads.
 import { branchPolicies } from '../pr-auto-merge.mjs';
-import { trailPaths } from '../project.mjs';
 // A cycle too (round-cap-filed.mjs → … → this file), benign for the same reason.
-import { botOf, NO_BOT_SET, noBotSet } from './round-cap-filed.mjs';
+import { botOf, filingTrail, NO_BOT_SET, noBotSet } from './round-cap-filed.mjs';
 import { givenRepo, hostOf, repoFlag, repoName } from '../remotes.mjs';
 import { readGate, asLanded } from './waiver-stand.mjs';
 import { appendVerdict, JUDGE_ID, unreadRepo, urlRef, USAGE, VERDICT_UNREAD, verdictNext, waiverGate } from './waiver.mjs';
@@ -104,8 +103,10 @@ export function closingSwitch({ project, committed, forge, repo, url, base }) {
 // or no review bot set. The stop then keeps the fix route and names that reason (run.mjs proportionStop); a team
 // that declined gets no `unfiled`, and § Proportion's scope decision stands as before.
 // The function's `botBlocks(head)` says why the review bot's verdict on `head`, read from pull request `pr`'s review
-// trail as the filing reads it (round-cap-filed.mjs runFileFindings), refuses the filing no wait would clear, or null:
-// a verdict still pending is null, since the merge gate waits for it; a failed read is a reason too.
+// trail under the policies and on the base that trail gives, by the filing's own read (round-cap-filed.mjs
+// filingTrail), never the policies the consent was read with, refuses the filing no wait would clear, or null: a
+// verdict still pending is null, since the merge gate waits for it; a trail on another base, or a failed read, is a
+// reason too.
 export function stopConsent({ project, forge, repo, url, base, pr = null }) {
   let on = null;
   let read = null;
@@ -120,7 +121,7 @@ export function stopConsent({ project, forge, repo, url, base, pr = null }) {
       const consent = residualConsent({ autonomy: resolveFullAutonomy({ project, policies, base }), policies, base });
       if (!consent.on) return consent.unread ? unread(consent.why) : { on: false, why: consent.why };
       if (noBotSet(policies)) return { on: false, why: NO_BOT_SET, unfiled: `${NO_BOT_SET}, so the overflow cannot be filed` };
-      read = { host, prefix, policies };
+      read = { host, prefix };
       return { on: true, why: consent.why };
     } catch (error) {
       return unread(String(error?.message ?? error).split('\n')[0]);
@@ -131,7 +132,8 @@ export function stopConsent({ project, forge, repo, url, base, pr = null }) {
     if (!answer.on) return answer.unfiled ?? answer.why;
     try {
       if (!Number.isSafeInteger(pr)) return 'the pull request\'s number is not known, so the review bot\'s verdict cannot be read';
-      const bot = botOf(read.policies, forge.reviewTrail(repo, pr, { host: read.host, paths: trailPaths(read.prefix) }), head);
+      const { trail, policies } = filingTrail(forge, { repo, host: read.host, pr, base, prefix: read.prefix });
+      const bot = botOf(policies, trail, head);
       return bot && bot.kind !== 'pending' ? `the review bot's verdict refuses the filing: ${bot.why}` : null;
     } catch (error) {
       return `the review bot's verdict could not be read (${String(error?.message ?? error).split('\n')[0]}), so nothing is filed; a later step may read it`;

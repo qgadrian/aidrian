@@ -1541,12 +1541,12 @@ The first files are every file the pull request changed at its first reviewed he
 included, and the new path of a first file a fix renamed whole, with no line lost (`git diff -M`), so a first file a
 fix moved stays a first file (`overflowBase`). Once a fix since that head removed a line from a first file, nothing is
 overflow: its code may have moved anywhere, into a file that exists already too, and no reading of git's can say
-where. The same holds for a first file deleted, one git counts no lines of, such as a binary file, one renamed with a
+where. The same holds for a first file deleted, an empty one included, by git's own deletion status, one git counts no lines of, such as a binary file, one renamed with a
 line lost, and a file renamed onto a first file's path. A copy names no first file: git's copy detection is off for
 this read, whatever the repository sets, so a copy of a first file counts as a file the fixes brought in. When round 1
 reviewed only part of the change, the rest pushed after it is no overflow: if the files the pull request changes now
 outside the first files outnumber the first files, nothing is overflow. The stop reads git's machine output
-(`--numstat -z`) under the C locale, so a warning reads the same on every machine: a diff too large for git to pair
+(`--raw --numstat -z`) under the C locale, so a warning reads the same on every machine: a diff too large for git to pair
 every rename splits nothing, and so does a git read that fails.
 
 The session fixes `fix` and `unnamed`, leaves `overflow`, and pushes. A stage whose every open finding is overflow is
@@ -1559,7 +1559,8 @@ timeout or a committed `config.json` that does not parse, whose reason says a la
 that is not set (`github.reviewer` `null` or `"none"`) on either branch, since no filing stands without its pass; and
 an open finding in a stage the Human took over and has not signed off, since no step prints that sign-off while a
 finding is open there. It also covers a review bot verdict on the head that refuses the filing and that no wait would clear,
-read from GitHub's review trail as `aidrian pr file-findings` reads it. An example is a status card of the head that
+read from GitHub's review trail as `aidrian pr file-findings` reads it, under the policies that trail gives and on its
+base, so the stop and the filing judge one verdict by one bot. An example is a status card of the head that
 still records an earlier finding of the bot's. So does a trail that cannot be read. A verdict still pending keeps the stop, and the
 merge gate waits for it.
 

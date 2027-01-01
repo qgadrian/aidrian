@@ -75,14 +75,16 @@ test('a first head that was part of the change splits nothing: the rest pushed l
 
 test('overflowBase: every first file, ignored ones too, a whole-file rename, and none once a fix removed a first file\'s line', (t) => {
   const base = (files) => overflowBase({ stopFiles: () => files });
-  const same = (file, removed = 0) => ({ from: file, to: file, removed });
+  const same = (file, removed = 0, deleted = false) => ({ from: file, to: file, removed, deleted });
   assert.deepEqual(base({ firstAll: ['a', 'gen/x'], nowAll: ['a', 'gen/x', 'o'], fixed: [same('a'), same('o')] }), ['a', 'gen/x']);
-  assert.deepEqual(base({ firstAll: ['a'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 0 }] }), ['a', 'b']);
+  assert.deepEqual(base({ firstAll: ['a'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 0, deleted: false }] }), ['a', 'b']);
   assert.deepEqual(base({ firstAll: ['a'], nowAll: ['a', 'o'], fixed: [same('o', 4)] }), ['a'], 'a line removed from a file the fixes brought in');
   assert.equal(base({ firstAll: ['a'], nowAll: ['a', 'b', 'c'], fixed: [] }), null, 'more new files than first ones');
   assert.equal(base({ firstAll: ['a'], nowAll: ['a', 'o'], fixed: [same('a', 1), same('o')] }), null, 'a fix removed a line from a first file');
   assert.equal(base({ firstAll: ['a'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 2 }] }), null, 'a rename that lost lines');
   assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [same('a', null)] }), null, 'a binary first file');
+  assert.equal(base({ firstAll: ['a'], nowAll: [], fixed: [same('a', 0, true)] }), null, 'an empty first file deleted');
+  assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [{ from: 'a', to: 'a', removed: 0 }] }), null, 'a change whose deletion status is not known');
   assert.equal(base({ firstAll: ['a', 'b'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 0 }] }), null, 'a first file renamed onto another');
   assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [{ from: 'o', to: 'a', removed: 0 }] }), null, 'a file renamed onto a first file');
   for (const missing of [{ firstAll: null }, { nowAll: null }, { fixed: null }, { firstAll: [] }, { fixed: [{ from: 'a' }] }]) {

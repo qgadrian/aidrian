@@ -1423,9 +1423,8 @@ test('a run in an unknown folder supports no claim held to a tree, whose refusal
   const going = { ...placed, status: 'unjudged', pass: null, fail: null };
   const here = (runs, key = claim.key) => claimFacts({ ...claim, key }, runs, { tree: 'tree of /x', commitOf: () => 'abc', named: () => 'named' });
   const NO_RESULT = "no counts or exit 0 establish a pass, and its call may have come back before its run ended, as one does when the host moves a run to the background at the call's time limit";
-  const WAIT = 'If the host says that run is still going and it records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, ' +
-    'wait until its last line reads `aidrian test changed: exit …` or `aidrian test run: exit …`, then write the claim from the result it recorded and run this gh command again. ' +
-    'Otherwise, report that outcome, or get a passing run.';
+  const WAIT = 'If the host says that run is still going, wait until the host reports it finished, then write the claim from the result it recorded, or report that it recorded none. ' +
+    'Otherwise: Report that outcome, or get a passing run.';
   assert.equal(here([going]), `the nearest recorded run is of \`node --test\`: unjudged, no counts; at commit named; ${NO_RESULT}. ${WAIT}`);
   assert.equal(here([{ ...going, command: 'aidrian test changed --base origin/main' }], 'aidrian test changed --base origin/main'),
     `the nearest recorded run is of \`aidrian test changed --base origin/main\`: unjudged, no counts; at commit named; ${NO_RESULT}. ${WAIT}`);

@@ -1211,29 +1211,23 @@ const CITE_UNCOUNTED = 'Cite it with no count: its command as written in the cal
 const NO_COMMIT = 'Commit the files it ran on and cite that commit, or run it at the commit you cite.';
 const NO_CITE = 'Report that outcome, or get a passing run.';
 // A run at the claim's tree with no verdict and no counts may be one whose call came back before it ended. The record
-// cannot tell whether it ended, or whether it records its own end, so the wait is a step only the agent, who saw the
-// host's word and the command, can choose. The end lines are what test-run.mjs prints.
+// cannot tell whether it ended, so the wait is a step only the agent, who saw the host's word, can choose.
 const NO_RESULT = "no counts or exit 0 establish a pass, and its call may have come back before its run ended, as one does when the host moves a run to the background at the call's time limit";
-const WAIT = 'If the host says that run is still going and it records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, ' +
-  'wait until its last line reads `aidrian test changed: exit …` or `aidrian test run: exit …`, then write the claim from the result it recorded and run this gh command again. ' +
-  'Otherwise, report that outcome, or get a passing run.';
+const WAIT = 'If the host says that run is still going, wait until the host reports it finished, then write the claim from the result it recorded, or report that it recorded none. ' +
+  `Otherwise: ${NO_CITE}`;
 // Why a run is at no commit whatever git holds, and what to do about it, or null for any other run.
 function placeless(run) {
   if (unplaced(run)) return { fact: 'its folder could not be told from its command', advice: RUN_PLACED };
   return run.filesChanged ? { fact: 'its files changed while it ran', advice: RUN_STILL } : null;
 }
-// Whether a run at `tree` has no verdict and no counts, at a commit git holds: one whose call may have come back before it ended.
-const pending = (run, tree) => run.status === 'unjudged' && typeof run.pass !== 'number' && typeof run.fail !== 'number' && !placeless(run) && atTree(run, tree);
 export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => null, named = () => null }) {
   if (unresolved) return `this occurrence is unverified (${unresolved} association), not a failed run. State an independent direct claim with its own evidence.`;
   const own = runs.filter((run) => run.command === key);
   const passed = (run) => run.status === 'passed' && run.pass !== 0;
   const runner = key.split(' ')[0];
   const others = runs.filter((run) => run.command !== key && run.command.split(' ')[0] === runner);
-  const passedHere = (run) => passed(run) && atTree(run, tree);
-  // The claimed command's newest row at the claim's tree, when it may still be going, comes before any other pass.
-  const latestHere = own.findLast((run) => atTree(run, tree));
-  const nearest = own.findLast(passedHere) ?? (latestHere && pending(latestHere, tree) ? latestHere : undefined) ?? others.findLast(passedHere)
+  // The claimed command's newest row at the claim's tree, whatever it recorded, comes before any other row.
+  const nearest = own.findLast((run) => atTree(run, tree)) ?? others.findLast((run) => passed(run) && atTree(run, tree))
     ?? own.findLast((run) => passed(run) && !placeless(run)) ?? own.at(-1);
   if (!nearest) {
     return 'the record holds no finished run of it: a run in the background with no `aidrian test run --` before it, inside ' +
@@ -1250,7 +1244,7 @@ export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => n
     commit ? `at commit ${commit}` : unfound,
     ...(nearest.pass === 0 ? ['it recorded zero passes, which supports no pass'] : []),
   ];
-  if (pending(nearest, tree)) return `${[...facts, NO_RESULT].join('; ')}. ${WAIT}`;
+  if (nearest.status === 'unjudged' && !held && !placeless(nearest) && atTree(nearest, tree)) return `${[...facts, NO_RESULT].join('; ')}. ${WAIT}`;
   if (nearest.status === 'unjudged') {
     facts.push(held ? 'the command exited nonzero despite passing counts' : 'no counts or confirmed successful exit establish a pass');
   }

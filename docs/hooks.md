@@ -4076,10 +4076,10 @@ Two checks read it:
   fit and nothing settles which, the edit is judged as if the body were new. An edit judges only the clauses its pull
   request's current body does not already hold.
   The deny ends with what the record shows for each of its first three claims: the facts of the nearest recorded run,
-  which is a pass of the command at those files, else its newest row there when that row may still be going (below),
-  else a pass of the same program with other words there, else the command's last pass at other files in a known
-  folder, else its last run. It states that run's status, its pass and fail counts, zero
-  recorded passes as such, and the full id of its commit: the one the claim names when the run matches its tree, else
+  which is the command's newest row at those files, whatever it recorded, else a pass of the same program with other
+  words there, else the command's last pass at other files in a known folder, else its last run.
+  It states that run's status, its pass and fail counts, zero recorded passes as such, and the full id of its commit:
+  the one the claim names when the run matches its tree, else
   the one among HEAD's last 100 that holds its files, or that none was found or git could not list them; with no run,
   what leaves no row. For a run that can support a pass claim, at a commit found, one instruction follows: cite one
   finished run, with its command as written in the call that ran it, its counts, and its commit; for a run with no pass
@@ -4088,13 +4088,12 @@ Two checks read it:
   one whose folder is unknown, it says so in place of the commit, and to run it again with a literal absolute path. For
   an unjudged one with no counts at the claim's files, in a known folder whose files did not change, it says no counts
   or exit 0 establish a pass, and that its call may have come back before its run ended, as when the host moves a run
-  to the background at the call's time limit. The record cannot tell whether that run ended, or whether it records its
-  own end, so the deny leaves that step to the agent, which saw what the host said: if the run is still going and
-  records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, wait until its last line reads
-  `aidrian test changed: exit …` or `aidrian test run: exit …`, then write the claim from the result it recorded and run
-  the gh command again; otherwise report that outcome, or get a passing run. The deny's usual steps stay beside it, and
-  a claim that states that run's recorded pass passes once its row lands. An unjudged one at other files gets no wait, since its
-  end clears no claim here. Where the deny advises the wrapper, it shows a setting before `aidrian`, as
+  to the background at the call's time limit. The record cannot tell whether that run ended, so the deny leaves that
+  step to the agent, which saw what the host said: if the run is still going, wait until the host reports it finished,
+  then write the claim from the result it recorded, or report that it recorded none; otherwise report that outcome, or
+  get a passing run. It names no output line, since a run may end with none or record nothing. The deny's usual steps
+  stay beside it, and a claim that states that run's recorded pass passes once its row lands. An unjudged one at other
+  files gets no wait, since its end clears no claim here. Where the deny advises the wrapper, it shows a setting before `aidrian`, as
   `CI=1 aidrian test run -- npm test`, since the wrapper runs its words with no shell.
   For any other, as a failed or unjudged one, one of zero passes, or none, it says to report that outcome or get a
   passing run. The run's record key only names it, since a key drops quotes and a long one is cut.

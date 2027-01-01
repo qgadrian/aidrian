@@ -9,7 +9,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, flagged, holdsMerge, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, TABLE_ACCEPTED } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -343,13 +343,23 @@ export function withEndedWaivers(state, ruled, carried) {
   return [...carried, ...ended.map(({ accepted_by: _acceptedBy, settled_by: _settledBy, ...entry }) => ({ ...entry, ended: true }))];
 }
 
-// The waivers above low that this pass's input no longer offers, as context copies, so a reviewer weighs each again: title,
-// file, line, and the severity it was waived at, with nothing on them that settles (settledEntries, offeredCarried).
-function endedContext(state, anchored) {
-  return unofferedWaivers(state, anchored).map(({ title, already_ruled: name, file, line, severity, settled_severity: cap }) => ({
+// The waivers above low that this pass's input no longer offers, then the rulings `reweighed` (tableHeld), each title and
+// file once, as context copies, so a reviewer weighs each again: title, file, line, and the severity it was waived at,
+// with nothing on them that settles (settledEntries, offeredCarried).
+function endedContext(state, anchored, reweighed = []) {
+  const copy = ({ title, already_ruled: name, file, line, severity, settled_severity: cap }) => ({
     title: trim(name ?? title), file, ...(line ? { line } : {}), severity: severityOf(cap) ?? severity,
-  }));
+  });
+  const waivers = unofferedWaivers(state, anchored).map(copy);
+  const seen = new Set(waivers.map(where));
+  return [...waivers, ...reweighed.map(copy).filter((each) => !seen.has(where(each)) && Boolean(seen.add(where(each))))];
 }
+
+// Whether a ruling holds the merge because the table accepted its finding above low on its reviewer's axes
+// (findings.mjs stepAcceptedHeld). The engine never lists such a finding as fixed, so the next head offers it as context
+// to weigh again instead of as settled (#836): a review that no longer reports it ends the hold, and one that does reports
+// a new finding, which the table rules on afresh. One marked security keeps its hold: only a security pass closes it.
+const tableHeld = (each) => each.accepted_by === TABLE_ACCEPTED && holdsMerge(each) && !flagged(each.security);
 
 // The accepted entries an anchored residual gives: one per raised finding it names (namedBy), at that finding's severity,
 // marked `residual` and `carried`. A raised finding is one a pass lists now or, while no pass lists that title in that
@@ -363,7 +373,8 @@ function endedContext(state, anchored) {
 // blocking, and only while it is listed: a reviewer cannot print one (cleanOutput keeps no such key), and the state the
 // late-round rule sets is accepted, which neither is fixed nor blocks, so a reviewer's finding is the anchor, never a
 // reopening of itself. A line's file scope reads every raised finding first (namedBy); only then does a finding above
-// PRIOR_CAP, fixed, or blocking drop out, so it cannot hand its line to another file.
+// PRIOR_CAP, fixed, or blocking drop out, so it cannot hand its line to another file. A line that names a finding the
+// table accepted above low never gets here (waivingResiduals).
 // A low ruling on a residual naming nothing is not an anchor: an entry with `from` residual counts only
 // with its `residual`, and the body's item must name it again on each head, so dropping the item ends the waiver. An ended
 // waiver is no kept entry (rulingsOf): shadowing a round entry could only keep a line's cap below what that entry holds, and
@@ -376,6 +387,25 @@ function anchoredResiduals(state, listed, residuals) {
   return residuals.flatMap((text) => namedBy(text, raised).filter(anchors).map(({ title, file, line, severity }) => ({
     title: trim(title), file: trim(file), ...(line ? { line } : {}), severity: severityOf(severity), state: 'accepted', already_ruled: trim(title), carried: true, residual: text,
   })));
+}
+
+// The body's residuals that may waive a repeat: `residuals` without each line that names a finding the finding index
+// holds, by title and file, as accepted by the table above low (tableHeld), read among the raised findings (namedBy over
+// raisedOf, those index entries added), so a line stays filtered after a covering pass ends the hold and the pass record
+// drops the finding. Such a line only describes that residual, which is weighed again on each later head (#836): it
+// anchors nothing and is no bare residual either, so no waiver of any severity takes the hold's place. Null stays null:
+// an agent pass reads no residuals.
+export function waivingResiduals(state, residuals) {
+  if (!Array.isArray(residuals)) return residuals;
+  const held = Object.values(isObject(state?.index) ? state.index : {}).filter((entry) => isObject(entry) && tableHeld(entry) && trim(entry.title) && trim(entry.file));
+  const reweighed = new Set(held.map(where));
+  if (!reweighed.size) return residuals;
+  const known = raisedOf(state);
+  const seen = new Set(known.map(where));
+  const raised = [...known, ...held.filter((entry) => !seen.has(where(entry)) && Boolean(seen.add(where(entry))))];
+  // Known limit, accepted in the pull request: an above-low body waiver an earlier version recorded in place of a table
+  // hold is not released here, but stays an ended waiver while its line remains.
+  return residuals.filter((text) => !namedBy(text, raised).some((each) => reweighed.has(where(each))));
 }
 
 // Every finding the passes list now, with the pass that lists it: [{ id, finding }].
@@ -412,10 +442,14 @@ export function raisedOf(state, listed = listedOf(state)) {
 // the body lists it. A carried ruling holds only while its source is
 // absent: while any pass lists a finding of that title in that file, in any state, that finding governs (accepted at its
 // severity now, or not at all). A finding ruled on a residual is not carried: the residual settles it again while the
-// body lists it, and stops when the body drops it. At most MAX_SETTLED, each title, file, and severity once, an anchored
-// residual apart (anchoredResiduals, after them): the cut takes only the accepted and carried entries, never an anchor.
-// After them, outside the cap, the waivers above low no longer offered, as context copies (endedContext), which settle nothing.
-export function recordSettled(state, prior, residuals = []) {
+// body lists it, and stops when the body drops it. Nor is a ruling that holds the merge because the table accepted its
+// finding above low (tableHeld), on a pass whose `files` cover its file or that has no file list (passInput gives a
+// delta pass the files its range changed): it is weighed again
+// instead. At most MAX_SETTLED, each title, file, and severity once, an
+// anchored residual apart (anchoredResiduals, after them): the cut takes only the accepted and carried entries, never an
+// anchor. After them, outside the cap, the waivers above low no longer offered and those rulings, as context copies
+// (endedContext), which settle nothing.
+export function recordSettled(state, prior, residuals = [], files = null) {
   const listed = listedOf(state);
   const present = new Set(listed.map(({ finding }) => where(finding)));
   const live = new Set(listed.filter(({ finding }) => finding.state !== 'accepted' || blocks(finding)).map(({ finding }) => where(finding)));
@@ -424,7 +458,13 @@ export function recordSettled(state, prior, residuals = []) {
   const ruledOn = new Set(rulings.map((finding) => where({ title: finding.already_ruled, file: finding.file })));
   const accepted = listed.filter(({ finding }) => finding.state === 'accepted' && finding.accepted_by !== BODY_ACCEPTED && !blocks(finding) && !live.has(where(finding)))
     .map(({ id, finding }) => ({ ...inputCopy(finding), settled_by: id, ...(ruledOn.has(where(finding)) ? { already_ruled: trim(finding.title), carried: true } : {}) }));
-  const carried = rulings
+  // Only a pass over the finding's file can weigh it again: a pass over other files carries the ruling as before.
+  const covers = (finding) => !Array.isArray(files) || files.includes(trim(finding.file));
+  const weighs = (finding) => tableHeld(finding) && covers(finding);
+  const reweighed = rulings.filter((finding) => weighs(finding) && !present.has(where({ title: finding.already_ruled, file: finding.file })));
+  // Known limit, accepted in the pull request: a slice not covering the file can save this ruling again after the covering
+  // slice ended it, so the hold can outlast its fix; it errs toward holding the merge.
+  const carried = rulings.filter((finding) => !weighs(finding))
     .map(({ file, line, severity, settled_severity: cap, settled_by: by, accepted_by: acceptedBy, already_ruled: name }) => ({
       title: trim(name), file, ...(line ? { line } : {}), severity: severityOf(cap) ?? severity, state: 'accepted', already_ruled: trim(name), carried: true, ...(trim(by) ? { settled_by: trim(by) } : {}), ...(trim(acceptedBy) ? { accepted_by: trim(acceptedBy) } : {}),
     }))
@@ -438,7 +478,7 @@ export function recordSettled(state, prior, residuals = []) {
   });
   const anchored = once.filter((finding) => finding.residual);
   const room = Math.max(0, MAX_SETTLED - anchored.length);
-  return [...once.filter((finding) => !finding.residual).slice(0, room), ...anchored, ...endedContext(state, anchored)];
+  return [...once.filter((finding) => !finding.residual).slice(0, room), ...anchored, ...endedContext(state, anchored, reweighed)];
 }
 
 // The carried rulings an exec pass was offered among its priorFindings (recordSettled marks each `carried`), as `ruled`

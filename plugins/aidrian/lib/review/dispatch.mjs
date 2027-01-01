@@ -18,7 +18,7 @@ import { fileAt, isAncestor } from './diff.mjs';
 import { blocks, isFindingId, listedTo, recordedFindings } from './findings.mjs';
 import { baseMergedBrief, belowRootBrief, earlierVerdictsBrief, flowBaseBrief, ID_BRIEF, remergeBrief, unreleasedBrief, VERDICT_MEANING } from './reviewers.mjs';
 import { identities } from './record-merge.mjs';
-import { contextFindings, idCopy, recordSettled, residualTexts } from './settled.mjs';
+import { contextFindings, idCopy, recordSettled, residualTexts, waivingResiduals } from './settled.mjs';
 import { patternsOf, textChecker } from './publish.mjs';
 import * as quota from './quota.mjs';
 import { attachMode, captureKeys, captureVisual, capturesBody, keepUploaded, readManifest, uploadCaptures, VISUAL_MARKER, signedVariants, visualInput } from './visual.mjs';
@@ -261,7 +261,19 @@ export function passInput(s, pass, stage) {
     } : {}),
   } : {};
   const visualChecklist = visual?.checklist ? { path: visual.checklist, text: fileAt(root, baseTip, visual.checklist.split('#')[0]) } : null;
-  const residuals = passResiduals(s, pass);
+  const residuals = waivingResiduals(state, passResiduals(s, pass));
+  // The files whose findings this pass can weigh again (recordSettled): on a full pass its file list, else every file;
+  // on a delta those of its list, or any, that the range changed, or none when git cannot read that range (a failed or
+  // timed-out read too), so its silence ends no hold.
+  const rangeFiles = () => {
+    try {
+      return (s.delta?.(from) ?? []).map((change) => change.file);
+    } catch {
+      return [];
+    }
+  };
+  const changed = from === base ? null : rangeFiles();
+  const covered = files && changed ? files.filter((file) => changed.includes(file)) : files ?? changed;
   return {
     ...split,
     // A merge's resolutions are the whole review: a pass of every changed file reads only the resolved ones. A bounded
@@ -278,7 +290,7 @@ export function passInput(s, pass, stage) {
     botComments: s.botComments ?? null,
     ...(merged ? { baseMerged: { base: merged.base, from, earlierBase: merged.earlierBase, merges: merged.merges, rolledBack: (merged.rolledBack ?? []).filter((file) => files.includes(file)) } } : {}),
     // Only the ids listed to this pass show: the only ones a finding it returns may take.
-    priorFindings: residuals ? [...contextFindings(earlier, listed), ...recordSettled(state, prior, residuals)] : earlier.map((finding) => idCopy(finding, listed)),
+    priorFindings: residuals ? [...contextFindings(earlier, listed), ...recordSettled(state, prior, residuals, covered)] : earlier.map((finding) => idCopy(finding, listed)),
     ...(residuals ? { acceptedResiduals: residuals } : {}),
     ...(scope ? { remerge: head } : {}),
     // An invariant is a claim about the whole change, so a delta pass still judges its flows from the merge base:

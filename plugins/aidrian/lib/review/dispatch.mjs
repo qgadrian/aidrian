@@ -26,15 +26,27 @@ import { visualReviewed } from './state.mjs';
 import { repoKey } from './state.mjs';
 import { inBaseWorktree, runHook } from './base-worktree.mjs';
 
-// The pull request's captures comment that aidrian may edit: the first that opens with the marker and that a member or
-// the session's own account posted (forges/index.mjs ownComment). Anyone can post a comment opening with the marker, and
-// an outsider's is never edited, whatever its heading says; with none of aidrian's own, the caller posts a new one.
-// `unread`: true when none was found and the session's login could not be read for a marker comment no member posted,
-// so the caller says the account's own comment may have been passed over.
-const capturesComment = (comments, forge) => {
+// The pull request's captures comments that aidrian may edit, in their order: those that open with the marker and that
+// a member or the session's own account posted (forges/index.mjs ownComment). Anyone can post a comment opening with the
+// marker, and an outsider's is never edited, whatever its heading says; with none of aidrian's own, the caller posts a
+// new one. `unread`: true when none was found and the session's login could not be read for a
+// marker comment no member posted, so the caller says the account's own comment may have been passed over.
+const capturesComments = (comments, forge) => {
   const own = ownComment(forge);
-  const known = (comments ?? []).find((comment) => typeof comment?.body === 'string' && comment.body.startsWith(VISUAL_MARKER) && own(comment)) ?? null;
-  return { known, unread: !known && own.viewerFailure() !== null };
+  const mine = (comments ?? []).filter((comment) => typeof comment?.body === 'string' && comment.body.startsWith(VISUAL_MARKER) && own(comment));
+  return { mine, unread: mine.length === 0 && own.viewerFailure() !== null };
+};
+// Writes `body` into the first of `mine` the forge lets the session edit. A member's comment the session's token may not
+// edit, such as another member's under a token without that right, is passed over, so a refused edit never blocks the
+// captures: with none editable, a new comment is posted, which a later step finds among `mine` and edits.
+const writeCaptures = (forge, repo, n, mine, body) => {
+  for (const comment of mine) {
+    try {
+      forge.editComment(repo, comment.id, body);
+      return;
+    } catch {}
+  }
+  forge.postComment(repo, n, body);
 };
 // The note of that failed read, in fixed words: the captures comment is public text, so no forge error goes in it.
 export const UNREAD_NOTE = "only a member's captures comment could be edited, because the session's account login could not be read";
@@ -67,12 +79,11 @@ export async function captureAndAttach(s) {
     uploadError = up.error;
   }
   if (mode !== 'off' && onPr) {
-    const { known, unread } = capturesComment(comments, forge);
+    const { mine, unread } = capturesComments(comments, forge);
     if (unread) uploadError = uploadError ? `${uploadError}; ${UNREAD_NOTE}` : UNREAD_NOTE;
     const body = capturesBody(manifest, state.captures ?? {}, { mode, visibility, error: uploadError });
     try {
-      if (known) forge.editComment(repo, known.id, body);
-      else forge.postComment(repo, n, body);
+      writeCaptures(forge, repo, n, mine, body);
     } catch (error) {
       uploadError = uploadError ?? `the captures comment was not written: ${error.message}`;
     }
@@ -85,13 +96,15 @@ export async function captureAndAttach(s) {
 
 // The captures comment of this head once a visual pass has its result on it (state.mjs visualReviewed): a failed
 // capture's reason, such as a preview still deploying, asked to wait and run the review again, which no longer holds, so
-// the comment is edited to say the passes reviewed the head without the capture. A comment that already says so, or
-// shows another head, is left alone; a failed edit is tried again by the next step.
+// the comment is edited to say the passes reviewed the head without the capture. The comment is the first of aidrian's
+// own that shows this head, so one posted beside a member's the session could not edit is found; a comment that already
+// says so is left alone, and a failed edit is tried again by the next step.
 export function settleCaptures(s) {
   const { project, forge, repo, n, head, comments, state, onPr } = s;
   if (!onPr || state.visual?.head !== head || !visualReviewed(state)) return;
-  const { known } = capturesComment(comments, forge);
-  if (!known || known.body.split(/\r?\n/u)[1] !== `### Visual capture: \`${head.slice(0, 7)}\``) return;
+  const heading = `### Visual capture: \`${head.slice(0, 7)}\``;
+  const known = capturesComments(comments, forge).mine.find((comment) => comment.body.split(/\r?\n/u)[1] === heading);
+  if (!known) return;
   const manifest = s.manifest ?? readManifest(project, n, head);
   if (!manifest || manifest.head !== head) return;
   const body = capturesBody(manifest, state.captures ?? {}, { mode: state.visual.mode, visibility: state.visual.visibility ?? null, error: state.visual.error ?? null, reviewed: true });

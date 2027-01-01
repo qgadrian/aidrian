@@ -9,7 +9,7 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { remoteIdentity } from '../plugins/aidrian/lib/forges/index.mjs';
-import { headRepoOf } from '../plugins/aidrian/lib/review/pushed.mjs';
+import { headRepoOf, headToReview } from '../plugins/aidrian/lib/review/pushed.mjs';
 import { reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 
@@ -73,7 +73,7 @@ function pushedRepo(t) {
     const project = projectAt(dir);
     return reviewStep({ pr: '7' }, { project, config: { ...loadConfig(project).config, review: { ...loadConfig(project).config.review, record: 'local' } }, forge, codex: () => ({ ok: true }), exec });
   };
-  return { git, write, commit, reported, step, forge, project: () => projectAt(dir) };
+  return { dir, git, write, commit, reported, step, forge, project: () => projectAt(dir) };
 }
 
 const finding = { file: 'src/app.js', line: 1, title: 'off by one', body: 'x', severity: 'high' };
@@ -143,12 +143,6 @@ test('a checkout on another branch, stacked on the pull request, reviews the hea
   assert.equal(result.local_head, undefined);
 });
 
-test('the fixture\'s origin names repository o/r on github.com', async (t) => {
-  const r = pushedRepo(t);
-  // process-proof: git's own remote.origin.url is the value the step reads as the fixture's repository.
-  assert.deepEqual(remoteIdentity(r.git('config', '--get', 'remote.origin.url')), { host: 'github.com', path: 'o/r' });
-});
-
 // The forge has not seen a push: the checkout's `origin/feat` is one commit past the head it reports.
 const pushedPast = (r) => {
   r.write('src/app.js', 'export const app = 3;\n');
@@ -182,50 +176,46 @@ test('a fork\'s pull request on a branch of the same name names no unpushed comm
   assert.doesNotMatch(result.reason ?? '', /push, then run the step again/u);
 });
 
-test('a pull request with no head repository, as a deleted fork\'s, reviews the head the forge reports', async (t) => {
-  const r = pushedRepo(t);
-  pushedPast(r);
-  r.reported.repo = null;
-  const result = await r.step(clean);
-  assert.equal(result.head, r.reported.head);
-  assert.equal(result.local_head, undefined);
-});
-
-test('the head repository matches the tracking remote whatever its case', async (t) => {
+// One fixture for the cases below, each asking headToReview itself, which is what the step asks (the two fork cases
+// above run the step): origin/feat is one commit past the head the forge reports, and each case restores what it moves.
+test('the upstream counts only on a remote that names the head repository on the pull request\'s host', async (t) => {
   const r = pushedRepo(t);
   const pushed = pushedPast(r);
-  r.reported.repo = ['O', 'R'];
-  const result = await r.step(clean);
-  assert.equal(result.head, pushed);
-});
+  const reported = r.reported.head;
+  const at = (headRepo) => headToReview(r.dir, reported, 'feat', headRepo);
+  // process-proof: git's own remote.origin.url is the value headToReview reads as the fixture's repository.
+  assert.deepEqual(remoteIdentity(r.git('config', '--get', 'remote.origin.url')), { host: 'github.com', path: 'o/r' }, 'the fixture names o/r');
 
-test('a branch with no tracking remote reviews the head the forge reports', async (t) => {
-  const r = pushedRepo(t);
-  pushedPast(r);
-  // process-proof: the step reads branch.feat.remote from git config, which this unset removes.
-  r.git('config', '--unset', 'branch.feat.remote');
-  const result = await r.step(clean);
-  assert.equal(result.head, r.reported.head);
-});
-
-test('the same owner and name on another host is another repository: the step reviews the head the forge reports', async (t) => {
-  const r = pushedRepo(t);
-  pushedPast(r);
-  // process-proof: the step reads remote.origin.url, now on another host, the same o/r path kept.
-  r.git('config', 'remote.origin.url', 'https://ghe.example.com/o/r.git');
-  const result = await r.step(clean);
-  assert.equal(result.head, r.reported.head);
-  assert.equal(result.local_head, undefined);
-});
-
-test('a tracking remote in a folder on disk names no forge repository: the step reviews the head the forge reports', async (t) => {
-  const r = pushedRepo(t);
-  pushedPast(r);
-  // process-proof: the step reads remote.origin.url, now a folder whose last two parts are o/r.
-  r.git('config', 'remote.origin.url', '/srv/git/o/r.git');
-  const result = await r.step(clean);
-  assert.equal(result.head, r.reported.head);
-  assert.equal(result.local_head, undefined);
+  await t.test('the head repository itself, in any case, is trusted', () => {
+    assert.deepEqual(at('github.com/o/r'), { head: pushed });
+    assert.deepEqual(at('GitHub.com/O/R'), { head: pushed });
+  });
+  await t.test('no head repository, as a deleted fork\'s, reads the report', () => {
+    assert.deepEqual(at(null), { head: reported });
+  });
+  await t.test('another repository on the same host reads the report', () => {
+    assert.deepEqual(at('github.com/other/r'), { head: reported });
+  });
+  await t.test('the same owner and name on another host reads the report', () => {
+    assert.deepEqual(at('ghe.example.com/o/r'), { head: reported });
+    // process-proof: headToReview reads remote.origin.url, now on another host, the same o/r path kept.
+    r.git('config', 'remote.origin.url', 'https://ghe.example.com/o/r.git');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the next cases read origin at github.com's o/r again.
+    r.git('config', 'remote.origin.url', ORIGIN);
+  });
+  await t.test('a remote in a folder on disk names no forge repository, and reads the report', () => {
+    // process-proof: headToReview reads remote.origin.url, now a folder whose last two parts are o/r.
+    r.git('config', 'remote.origin.url', '/srv/git/o/r.git');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the next cases read origin at github.com's o/r again.
+    r.git('config', 'remote.origin.url', ORIGIN);
+  });
+  await t.test('a branch with no tracking remote reads the report', () => {
+    // process-proof: headToReview reads branch.feat.remote from git config, which this unset removes.
+    r.git('config', '--unset', 'branch.feat.remote');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+  });
 });
 
 test('headRepoOf builds host/owner/name from the pull request, or null when any part is missing', () => {

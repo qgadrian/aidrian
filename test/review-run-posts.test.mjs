@@ -867,6 +867,17 @@ function markIndexOnly(r) {
   Object.assign(record, { revision: record.revision + 1, updatedAt: new Date(Date.now() + 1000).toISOString() });
   writeFileSync(file, JSON.stringify(record, null, 2));
 }
+// A clean merge of a new base commit into the pull request's branch, so the next step carries the review.
+function mergeBase(r) {
+  // process-proof: the base branch needs its own commit for the merge to be a two-parent merge.
+  r.git('switch', '-q', 'main');
+  r.write('src/lib.js', 'export const lib = 1;\n');
+  r.commit('on main');
+  // process-proof: the pull request's branch must be checked out again to take the merge.
+  r.git('switch', '-q', 'feat');
+  // process-proof: the carry reads git's remerge of a real two-parent merge commit.
+  r.git('merge', '-q', '--no-edit', 'main');
+}
 // The step after `marked`, which a mark made block again, saved as the retry: the record's outcome and the posted
 // copy's are that retry, never `received` beside the open finding, and the next step hands the finding back.
 async function retriedOnMark(r, marked, label) {
@@ -880,6 +891,7 @@ async function retriedOnMark(r, marked, label) {
 
 test('a security mark merged in after the stages decided received makes the step the retry: from the posted copy, from this machine`s record, and on a clean merge', async (t) => {
   // The posted copy another machine wrote while the reviewer ran marks the finding (run.mjs mergePosted).
+  // process-proof: the posted copy is the summary comment a real step wrote on a real head, and the mark reaches it between two steps.
   const posted = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
   inlineForge(posted);
   assert.equal((await posted.step({ exec: async () => found(contrivedFinding) })).status, 'received');
@@ -894,6 +906,7 @@ test('a security mark merged in after the stages decided received makes the step
   } }), 'the posted copy');
 
   // Another write of this machine's record while the reviewer ran marks it in the index alone (run.mjs settle).
+  // process-proof: the index-only mark is a second write of this machine's record file on disk, which the step reads back under its lock.
   const local = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
   assert.equal((await local.step({ exec: async () => found(contrivedFinding) })).status, 'received');
   local.write('src/app.js', 'export const app = 3;\n');
@@ -901,13 +914,10 @@ test('a security mark merged in after the stages decided received makes the step
   await retriedOnMark(local, await local.step({ exec: async () => (markIndexOnly(local), found(contrivedFinding)) }), 'this machine`s record');
 
   // A clean merge from the base branch carries the review, and the same write lands after its carry check (step.mjs).
+  // process-proof: a clean merge carries a review only when git's own merge of a real base commit changes nothing, marked locally.
   const merged = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
   assert.equal((await merged.step({ exec: async () => found(contrivedFinding) })).status, 'received');
-  merged.git('switch', '-q', 'main');
-  merged.write('src/lib.js', 'export const lib = 1;\n');
-  merged.commit('on main');
-  merged.git('switch', '-q', 'feat');
-  merged.git('merge', '-q', '--no-edit', 'main');
+  mergeBase(merged);
   const { pull } = merged.forge;
   merged.forge.pull = (...args) => (markIndexOnly(merged), pull(...args));
   // With no summary to refresh, the carry posts a new one, whose header names the status the step saved.
@@ -916,6 +926,54 @@ test('a security mark merged in after the stages decided received makes the step
   merged.forge.pull = pull;
   assert.equal(summaryComment(merged).body.split('\n').find((line) => line.startsWith('### ')), summaryHeader('incomplete'), 'the posted summary says the retry, not received');
   await retriedOnMark(merged, carried, 'a clean merge');
+
+  // A clean merge again, and the mark is another machine's write of the posted copy after the step read the pull
+  // request's comments: the carry reads the posted index again before it settles (run.mjs mergePosted).
+  // process-proof: a clean merge whose mark is another machine's posted copy needs a real reviewed head and a real base to merge.
+  const mergedPosted = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  inlineForge(mergedPosted);
+  assert.equal((await mergedPosted.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  mergeBase(mergedPosted);
+  const postedPull = mergedPosted.forge.pull;
+  mergedPosted.forge.pull = (...args) => {
+    const remote = readLocalState(mergedPosted.project, 7);
+    remote.index['R1-1'].security = true;
+    remote.revision += 3;
+    summaryComment(mergedPosted).body = summaryBody(remote, null, 'x', OPEN);
+    return postedPull(...args);
+  };
+  const carriedPosted = await mergedPosted.step({ exec: () => assert.fail('no reviewer runs on a carried review') });
+  mergedPosted.forge.pull = postedPull;
+  assert.equal(stateFromComment(summaryComment(mergedPosted).body, 7).index['R1-1'].security, true, 'the carry`s write of the posted copy keeps the mark');
+  await retriedOnMark(mergedPosted, carriedPosted, 'a clean merge, marked in the posted copy');
+});
+
+test('a security mark merged in during a step that reuses a pass result from an earlier head makes the step the retry: index only, and from the posted copy', async (t) => {
+  // An empty commit: the pass's result on the earlier head is reused (step.mjs resultFor), and no reviewer runs. The
+  // mark lands after the step read the record, so the reused result, whose count it raises, is one resultFor would
+  // no longer reuse.
+  const reusedThenMarked = async (r, mark, label) => {
+    assert.equal((await r.step({ exec: async () => found(contrivedFinding) })).status, 'received', label);
+    // process-proof: a new head with no change is what makes the step reuse the earlier head's pass result under its bounded delta.
+    r.git('commit', '-q', '--allow-empty', '-m', 'empty');
+    const { pull } = r.forge;
+    r.forge.pull = (...args) => (mark(), pull(...args));
+    const step = await r.step({ exec: () => assert.fail(`${label}: the earlier head's result is reused`) });
+    r.forge.pull = pull;
+    await retriedOnMark(r, step, label);
+  };
+  // process-proof: the reused result needs a real reviewed head, and the index-only mark a real record file on disk.
+  const local = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  await reusedThenMarked(local, () => markIndexOnly(local), 'index only');
+  // process-proof: the reused result needs a real reviewed head, and the posted mark a real summary comment that step wrote.
+  const posted = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  inlineForge(posted);
+  await reusedThenMarked(posted, () => {
+    const remote = readLocalState(posted.project, 7);
+    remote.index['R1-1'].security = true;
+    remote.revision += 3;
+    summaryComment(posted).body = summaryBody(remote, null, 'x', OPEN);
+  }, 'the posted copy');
 });
 
 test('two writers: a comment another write posts after the step read the marked posts, merged in and marked security, is read and deleted, not called gone', async (t) => {

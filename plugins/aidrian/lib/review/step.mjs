@@ -337,6 +337,9 @@ export async function prepareStep(s) {
     }
   }
   if (baseMerge?.clean) {
+    // A carried review saves a finished outcome, so it first takes in what another machine's write of the posted record
+    // marked meanwhile, as a finished step does (run.mjs mergePosted): settle then judges the passes on the marked record.
+    s.mergePosted();
     // A carried review answers the closed findings' threads as a finished step does (replies.mjs answerThreads), before
     // the record is written, so their marks are kept and posted.
     const replies = onPr ? answerThreads(s) : null;

@@ -102,6 +102,7 @@ async function stepOnce(opts, { project, config, env = process.env, forge = forg
     finish: (status, extra) => finish(s, status, extra),
     capReached: (extra) => capReached(s, extra),
     quotaStop: (pass, stage, reason, extra) => quotaStop(s, pass, stage, reason, extra),
+    mergePosted: () => mergePosted(s),
   });
   const ended = await prepareStep(s);
   const result = ended ?? await runStages(s);
@@ -311,13 +312,18 @@ function settle(s, result) {
   return result;
 }
 
-// The ids of the passes that count for this head whose result holds a finding that blocks: the step's own plan when it
-// planned one (`passes`, read through `resultFor`), else the record's noted plan, or every pass it holds, as the clean
-// merge's carry check reads them (step.mjs).
+// The ids of the passes that count for this head whose result, in the normalized record, holds a finding that blocks:
+// the step's own plan when it planned one (`passes`), else the record's noted plan, or every pass it holds, as the clean
+// merge's carry check reads them (step.mjs). Each is judged by the record's own count, never through `resultFor`: a
+// result reused from an earlier head that a mark raised above 0 is no result `resultFor` reuses, so it would count as
+// holding nothing, and the next step runs that pass again anyway. A result of the plan's pass on other files is not
+// that pass's, as `resultFor` reads it.
 function blockingPasses(s, state) {
-  if (Array.isArray(s.passes) && typeof s.resultFor === 'function') return s.passes.filter((pass) => s.resultFor(pass)?.open > 0).map((pass) => pass.id);
-  const planned = notedPlan(state)?.map((pass) => pass.id) ?? Object.keys(state.passes ?? {});
-  return planned.filter((id) => state.passes?.[id]?.open > 0);
+  const planned = Array.isArray(s.passes) ? s.passes : (notedPlan(state) ?? Object.keys(state.passes ?? {}).map((id) => ({ id })));
+  return planned.filter((pass) => {
+    const result = state.passes?.[pass.id];
+    return result?.open > 0 && (typeof s.sameFiles !== 'function' || s.sameFiles(pass, result));
+  }).map((pass) => pass.id);
 }
 
 // The statuses the step returns without deciding on the passes' results: nothing recorded meanwhile changes them.
@@ -385,7 +391,8 @@ export const preExisting = (passes, resultFor) => passes.flatMap((pass) => {
 });
 
 // With inline posting on, what another machine's write of the posted record closed, marked, or mapped in the finding
-// index while this step ran, read again from the pull request just before this step posts (state.mjs mergeIndex): no
+// index while this step ran, read again from the pull request just before this step posts or saves a finished outcome
+// (finish, and step.mjs's clean-merge carry; state.mjs mergeIndex): no
 // finding gets a second thread because a write that mapped its first was lost. A copy that is not private by the step's
 // reading is never built on (readRecord): from it the merge takes only what a restart from it would, the security marks
 // of this machine's own findings, by id and mint mark, and the forge's ids of their posts, which hold no text; never a

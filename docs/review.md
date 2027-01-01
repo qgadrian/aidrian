@@ -2742,9 +2742,11 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   reading the checks again from it.
   A `received` outcome is checked once more against the passes' counts after the write normalizes the record: a
   security mark merged in from the posted copy or from this machine's record, on a reviewed head or a clean merge
-  that carries a review, can make a finding the step accepted block again and raise its pass's `open` count. When a
-  pass that counts for the head then holds a blocking finding, the step saves the same retry, with those passes as
-  `recorded_meanwhile`, never `received` beside an open finding.
+  that carries a review, can make a finding the step accepted block again and raise its pass's `open` count. With
+  inline posting on, a clean merge's carry reads the posted copy again before it saves, as every finished step does.
+  When a pass of the plan then holds a blocking finding in the record, judged by the record's own count, including a
+  result reused from an earlier head, which the step no longer reuses once its count is above 0, the step saves the
+  same retry, with those passes as `recorded_meanwhile`, never `received` beside an open finding.
   Limits stay, each failing closed. The round evidence the step derived before its save (a round's open findings
   and the cap's cause) is saved beside that retry until the next step on that head derives it again. A finding the
   step closed as not reported while a concurrent `aidrian pr attest` reported it again keeps its closed index entry

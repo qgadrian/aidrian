@@ -122,6 +122,10 @@ test('twinMatch by body: the same file, at least 6 words of five letters or more
   const five = 'apple banana cherry damson elderberry with this that from when';
   assert.equal(twinMatch(at(1, five), at(90, five)), null, 'a body under 6 words of five letters matches nothing');
   assert.equal(twinMatch(at(1, `${five} guava`), at(90, `${five} guava`)), 'body', 'six such words are enough');
+  // A word counts its letters: six shared ids pair nothing (R4-11), while the same bodies' real words still do.
+  const ids = '10231 10232 10233 10234 10235 10236';
+  assert.equal(twinMatch(at(1, `retry loop drops ${ids}`), at(90, `invoice total wrong ${ids}`)), null, 'shared numeric ids alone');
+  assert.equal(twinMatch(at(1, `${ten} ${ids}`), at(90, `${ten} ${ids}`)), 'body', 'real words beside the ids');
   // The earlier pairings keep their order when the bodies match too.
   assert.equal(twinMatch({ ...at(1, ten), id: 'R1-1' }, { ...at(90, ten), id: 'R1-1' }), 'id');
   assert.equal(twinMatch(at(1, ten), at(3, ten)), 'place');

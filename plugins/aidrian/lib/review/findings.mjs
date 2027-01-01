@@ -380,14 +380,16 @@ export function normalizeTitle(title) {
 // Two bodies say the same thing when, in one file, each body's `excerpt`, which a round keeps (run.mjs noteFindings),
 // holds at least BODY_MIN_TERMS distinct words of BODY_SHORTEST letters or more, and the words they share are at least
 // BODY_SHARE of the smaller excerpt's. Words under five letters
-// ("this", "that", "when") would inflate the overlap; a body of a line or two matches nothing.
+// ("this", "that", "when") would inflate the overlap; a body of a line or two matches nothing. A word counts its letters
+// alone, so ids and numbers two unrelated reports both list ("12345") never pair them.
 const BODY_SHORTEST = 5;
 const BODY_MIN_TERMS = 6;
 const BODY_SHARE = 0.6;
+const bodyTerms = (text) => new Set([...termsOf(text, BODY_SHORTEST)].filter((word) => word.replace(/\P{L}+/gu, '').length >= BODY_SHORTEST));
 const sameBody = (a, b) => {
   if (typeof a.file !== 'string' || a.file === '' || a.file !== b.file || typeof a.excerpt !== 'string' || typeof b.excerpt !== 'string') return false;
-  const ours = termsOf(a.excerpt, BODY_SHORTEST);
-  const theirs = termsOf(b.excerpt, BODY_SHORTEST);
+  const ours = bodyTerms(a.excerpt);
+  const theirs = bodyTerms(b.excerpt);
   if (ours.size < BODY_MIN_TERMS || theirs.size < BODY_MIN_TERMS) return false;
   const shared = [...ours].filter((word) => theirs.has(word)).length;
   return shared >= BODY_SHARE * Math.min(ours.size, theirs.size);

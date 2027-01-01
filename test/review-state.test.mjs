@@ -1439,6 +1439,14 @@ test('a machine that builds on a higher-revision posted copy keeps every field t
   assert.equal(adopted.extensions[0].signals.evidence.looping, undefined, 'no looping entry comes back from this machine`s record (R3-8)');
   assert.equal(adopted.extensions[0].signals.looping, true, 'the signal stays');
   assert.equal(untextedBlocking(adopted), null);
+  // A newer private check of the same extension that cleared its loops keeps them cleared (R4-12).
+  const cleared = structuredClone(mine);
+  cleared.revision = mine.revision + 1;
+  cleared.extensions[0].signals.looping = false;
+  cleared.extensions[0].signals.evidence.looping = [];
+  const privateBody = summaryBody(cleared, null, 'x', { reading: { visibility: 'PRIVATE', inside: true }, checker: checker(), root, names: [] });
+  const recheck = readRecord(project, 7, [{ id: 1, body: privateBody, author_association: 'MEMBER' }], 'o/r').state;
+  assert.deepEqual([recheck.extensions[0].signals.looping, recheck.extensions[0].signals.evidence.looping], [false, []], 'no loop comes back from this machine`s record');
 
   // A restarted record reuses the id: other mint marks, another waiver time.
   const restarted = sentinelRecord(head);

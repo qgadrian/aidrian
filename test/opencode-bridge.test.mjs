@@ -4502,6 +4502,12 @@ test('a root session that handed its work to a background session gets the hando
   const at = (messages) => fakeContext({ sessions, messages: { ses_main: messages, ses_child: messages } });
   assert.equal(await helperPart('prompt-handoff', at([reply('Handed off.')]), 'ses_main'), handed);
   assert.equal(await helperPart('prompt-handoff-names', at([reply('I handed it off.')]), 'ses_main'), `${handed}\n${names}`, 'the names reminder follows it, as it reads alone');
+  // With no reply the names reminder can read, the handoff line still comes, and no names reminder with it: an
+  // interrupted turn, a completed reply with no text, one over the cap, and a session with no reply at all.
+  const interrupted = { type: 'assistant', finish: 'tool-calls', content: [{ type: 'text', text: 'I was cut off.' }] };
+  for (const [name, messages] of [['interrupted', [interrupted]], ['empty', [reply('')]], ['over-cap', [reply(`I ${'x'.repeat(32768)}`)]], ['none', []]]) {
+    assert.equal(await helperPart(`prompt-handoff-${name}`, at(messages), 'ses_main'), handed, name);
+  }
   // A child session's prompt adds nothing, though the store holds a start record under its id.
   assert.equal(await helperPart('prompt-handoff-child', at([reply('Handed off.')]), 'ses_child'), null);
   // A session in a folder with no project adds nothing.

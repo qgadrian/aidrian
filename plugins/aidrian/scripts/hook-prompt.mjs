@@ -15,7 +15,8 @@ import { findProject } from '../lib/project.mjs';
 import { readText } from '../lib/transcript.mjs';
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook). scripts/names-reminder.mjs, OpenCode's advisory
-// prompt helper, runs it as it is, without the attempt warning, so both lines reach OpenCode's next prompt too.
+// prompt helper, runs it as it is, without the attempt warning, on every root prompt: there the handoff lines come
+// whatever the turn before ended in, and the names reminder only when a completed reply came with the payload.
 import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
 export async function promptBody(input) {
   if (input.agent_id) return;

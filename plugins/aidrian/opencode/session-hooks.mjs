@@ -198,7 +198,8 @@ export function sessionRoutes(runner, hook, standard, { fields = () => ({}), app
   });
 }
 
-// The advisory helper receives only the previous completed root reply. It
+// The advisory helper runs on every root prompt, so the background-handoff line reaches it after any turn; it receives
+// the previous completed root reply when there is one, for the names reminder, and no reply field otherwise. It
 // cannot change the prompt text or issue a blocking verdict.
 export function namesHook(runner, scripts) {
   const script = 'names-reminder.mjs';
@@ -209,8 +210,8 @@ export function namesHook(runner, scripts) {
     const who = await sessionCall(runner, event.sessionID);
     if (who.skip || who.agent || !who.rootDir || who.root !== event.sessionID) return;
     const { last_assistant_message } = await promptFields(null, runner, who);
-    if (!last_assistant_message) return;
-    const payload = () => ({ cwd: who.rootDir, session_id: who.root, opencode: markOf(runner.context, {}), last_assistant_message });
+    const reply = last_assistant_message ? { last_assistant_message } : {};
+    const payload = () => ({ cwd: who.rootDir, session_id: who.root, opencode: markOf(runner.context, {}), ...reply });
     const result = await run(runner, helper, { base: who.rootDir, payload }, 5000);
     if (result.exit === 0 && !result.signal && !result.overflow && result.stdout?.trim()) {
       addPromptPart(event, result.stdout.trim());

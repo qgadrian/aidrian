@@ -1087,6 +1087,7 @@ test('passInput weighs a table-accepted ruling again only on a pass that covers 
 });
 
 test('passInput: a delta pass whose range git fails to read covers no file, so a table-accepted ruling stays carried (#836)', (t) => {
+  // process-proof: passInput asks git whether the earlier head is an ancestor before it reads a delta range
   const r = repo(t, body([]));
   const earlier = r.head();
   r.push('1\n2\n3\n');

@@ -23,7 +23,8 @@ export const refusingAutonomy = ({ main, policy, basePolicy }, base) =>
 // Whether full autonomy is on for `project`: { on, reason, why }. `reason` names the side that keeps it off: "local",
 // this machine's switch, read first, so a machine that turned it off reads nothing from the forge; "team", a branch
 // that does not allow it; or "unread", a read of the team's value that failed, or a branch whose pointer file does not
-// parse or names no usable folder (pointerProblem), which keeps it off. It is null when on.
+// parse or names no usable folder (pointerProblem), or a config.json that does not parse (branchPolicies' `unread`),
+// which keeps it off. It is null when on.
 // `why` says which, or, when on, how each switch reads. The team's value is read through `forge` (forgeFor's at the
 // project root unless given) at `repo` on `host`, at the default branch and at `base`, a pull request's base; with no
 // `repo`, at the repository the origin remote names, and with no `base`, at the default branch alone. `prefix` is the
@@ -51,6 +52,8 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
   const pointer = pointerProblem(read, branch);
   if (pointer) return { on: false, reason: 'unread', why: `the team's autonomy.full could not be read (${pointer})` };
   const refusing = refusingAutonomy(read, branch);
+  // A config.json that does not parse reads as the defaults (branchPolicies' `unread`): the read failed, and that is never the team's refusal.
+  if (refusing.length && read.unread) return { on: false, reason: 'unread', why: `the team's autonomy.full could not be read (${read.unread})` };
   if (refusing.length) return { on: false, reason: 'team', why: `the team does not allow it (autonomy.full.allow on ${refusing.join(' and ')})` };
   const machine = machineSwitch(local, () => soloOn(read) && (localSolo ?? localRefSolo(project)), project, localSolo ?? undefined);
   if (machine !== 'on') return notIn;

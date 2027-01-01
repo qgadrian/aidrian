@@ -346,12 +346,13 @@ export function startDocs(forge, pr, branch, configFile, prefix = '') {
 }
 
 // The team's config at the two branches that decide a ceiling: { main, policy, basePolicy, policyFiles, policyErrors,
-// baseErrors, configFile, texts }, the default branch's name, its config, the base's config (the same object when the base is the default
+// baseErrors, configFile, texts, unread, unreadOn }, the default branch's name, its config, the base's config (the same object when the base is the default
 // branch), every path read for them on either branch, each once: the files the gate reads its policy from, including a
 // folder the pointer file names; and each config's errors, one line each, whose keys then hold their defaults (the
 // same list when the base is the default branch), the config.json path the default branch's read located, from the
 // top of the repository, and each read's { branch, file, text }, text null for no file (review/from-projects.mjs
-// policyLinkProblem binds them to the branch's tree). Read in this order: the default branch, its config, then the base's
+// policyLinkProblem binds them to the branch's tree), the first config.json that did not parse (unreadConfig) or null,
+// and the branches whose config.json did not parse, each read once. Read in this order: the default branch, its config, then the base's
 // config, each config by branchConfig's reads. `pr` is { repo, host, base }; a null `base` is the default branch, for a
 // reader with no pull request (lib/solo.mjs). Throws as defaultBranch and branchConfig do.
 export function branchPolicies(forge, pr, prefix = '') {
@@ -363,9 +364,12 @@ export function branchPolicies(forge, pr, prefix = '') {
   // The default branch's failure is named first, since a reader that has only one sentence should get the branch every
   // key is read from.
   let unread = null;
+  const unreadOn = [];
   const readConfig = (errors, branch) => (text, file) => {
     const config = configFromText(text, file, errors);
-    unread ??= unreadConfig(config, text, file, `${pr.repo} ${branch}`);
+    const failed = unreadConfig(config, text, file, `${pr.repo} ${branch}`);
+    if (failed) unreadOn.push(branch);
+    unread ??= failed;
     return config;
   };
   const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
@@ -373,7 +377,7 @@ export function branchPolicies(forge, pr, prefix = '') {
   const configFile = seen.at(-1);
   const baseErrors = base === main ? policyErrors : [];
   const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
-  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
+  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread, unreadOn };
 }
 
 // Why one branch's config.json could not be read, or null, for a read that gave `config` from `text`. `configFromText`
@@ -416,18 +420,21 @@ export function trailPolicies(trail, pr, prefix = '') {
     const text = read(file);
     const config = configFromText(text, file, errors);
     // The same read failure the branch reads report, for the guard, which reaches its policies through the trail.
-    unread ??= unreadConfig(config, text, file, `${pr.repo} ${name}`);
+    const failed = unreadConfig(config, text, file, `${pr.repo} ${name}`);
+    if (failed) unreadOn.push(name);
+    unread ??= failed;
     return config;
   };
   const seen = [];
   const policyErrors = [];
   let unread = null;
+  const unreadOn = [];
   try {
     const policy = configOf(main, policyErrors, seen);
     const configFile = seen.at(-1);
     const baseErrors = branch === main.name ? policyErrors : [];
     const basePolicy = branch === main.name ? policy : configOf(base, baseErrors, seen);
-    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
+    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread, unreadOn };
   } catch (error) {
     if (error instanceof TrailMiss) return null;
     throw error;

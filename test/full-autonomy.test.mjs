@@ -139,6 +139,33 @@ test('a pull request\'s base must allow it too, besides the default branch', (t)
   const refused = resolve(project, fakeForge({ ...both, release: { version: 1 } }), { base: 'release' });
   assert.deepEqual([refused.on, refused.reason, refused.why], [false, 'team', 'the team does not allow it (autonomy.full.allow on release)']);
   assert.equal(resolve(project, fakeForge({ ...both, main: { version: 1 } }), { base: 'release' }).reason, 'team', 'the default branch must allow it');
+  // Review round 4 (R1-3): a config.json that does not parse reads as the defaults, whose autonomy.full.allow is unset.
+  // That is a failed read, never the team's refusal, and it still keeps full autonomy off.
+  for (const branch of ['main', 'release']) {
+    const got = resolve(project, fakeForge(both, { files: { [branch]: { '.aidrian/config.json': '{ not json' } } }), { base: 'release' });
+    assert.deepEqual([got.on, got.reason], [false, 'unread'], `${branch}: ${got.why}`);
+    assert.match(got.why, new RegExp(`^the team's autonomy\\.full could not be read \\(".aidrian/config\\.json" on acme/notes ${branch} does not parse`, 'u'), branch);
+    assert.doesNotMatch(got.why, /does not allow/u, branch);
+  }
+});
+
+// Review round 4 (R1-3): a config.json that does not parse says nothing the team allows or refuses.
+test('aidrian check names a config.json that does not parse, and never says the team does not allow the switch on', (t) => {
+  // process-proof: aidrian check reads the checkout's git state and its config.json from disk, so the broken file needs a real checkout.
+  const r = repo(t, { local: ON });
+  writeFileSync(path.join(r.dir, '.gitignore'), `${LOCAL}\n.worktrees/\n`);
+  writeFileSync(path.join(r.dir, '.aidrian/config.json'), '{ not json');
+  const printed = [];
+  t.mock.method(console, 'error', (text) => printed.push(String(text)));
+  t.mock.method(console, 'log', () => {});
+  let code;
+  try {
+    code = commands.check.run(['--project', r.dir]);
+  } finally {
+    t.mock.restoreAll();
+  }
+  assert.equal(code, 1, printed.join('\n'));
+  assert.doesNotMatch(printed.join('\n'), /the team does not allow it/u);
 });
 
 test('a tracked or broken local file reads the switch off, whatever it says, and solo does not turn it on', (t) => {

@@ -115,6 +115,8 @@ It writes nothing at all when a symlink would take a write outside the project, 
   `{ "enabled": false }`; another value is an error, and it reads `"off"`. Unset is off, unless the team sets `solo`.
   When it is on and config.json `autonomy.full.allow` is false, check prints
   `warning: full autonomy is on locally but the team does not allow it`, and does not fail.
+  None of these three warnings prints when config.json was not read, missing, not parsed, or of another version:
+  check names that error instead, since an unread file says nothing the team allows.
   When git tracks `.aidrian.local.json`, in any case, a branch could carry it,
   so `github.autoMerge`, `github.unattendedWaiver`, `reviewApprovals`, `handoff.background`, and `autonomy.full` read `"off"` and check names the
   error, with the fix `git rm --cached .aidrian.local.json`. So does a checkout where git cannot say whether it tracks the file.

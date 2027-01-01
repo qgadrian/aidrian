@@ -226,6 +226,20 @@ test('a merge from another project whose team config does not parse is refused a
   assert.deepEqual([off.code, off.result.allow, off.result.reason], [1, false, 'team']);
   assert.match(off.result.why, /^acme\/notes's github\.autoMerge\.fromProjects could not be read \(.*does not parse.*\), so this project run of acme\/widgets may not merge in it$/u);
   assert.doesNotMatch(off.result.why, /does not list/u);
+  // Review round 4 (R1-3): nor does the rest of the verdict say the team's list omits the run.
+  assert.doesNotMatch(JSON.stringify(off.result.others ?? []), /does not list/u, JSON.stringify(off.result.others));
+});
+
+// Review round 4 (R1-3): only the branch whose config did not parse is left out of the list's refusal; a branch read
+// whole that omits the run is still named, beside the failed read.
+test('a cross-project refusal names the failed read of one branch, and the list refusal only of the branch that was read', () => {
+  const from = { repo: 'acme/notes', host: 'github.com', source: { host: 'github.com', repo: 'acme/widgets' } };
+  const read = { version: 1, github: { autoMerge: { fromProjects: [] } } };
+  const failed = '".aidrian/config.json" on acme/notes main does not parse as a config of this folder version, so no key of it was read';
+  const one = [...fromProjectsProblems({ main: 'main', policy: {}, basePolicy: {}, unread: failed, unreadOn: ['main'] }, null, from)];
+  assert.deepEqual(one.map((why) => /could not be read|does not list/u.exec(why)?.[0]), ['could not be read']);
+  const both = [...fromProjectsProblems({ main: 'main', policy: {}, basePolicy: read, unread: failed, unreadOn: ['main'] }, 'release', from)];
+  assert.deepEqual(both.map((why) => /could not be read|does not list \S+ in github\.autoMerge\.fromProjects on [^\s,]+/u.exec(why)?.[0]), ['could not be read', 'does not list acme/widgets in github.autoMerge.fromProjects on release']);
 });
 
 test('a merge from another project never merges a change to that repository`s policy files, whatever its team lifts', (t) => {

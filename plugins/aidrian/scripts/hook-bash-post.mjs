@@ -8,12 +8,13 @@
 // loses no ledger row. The check-run record (docs/hooks.md#check-runs): one row in `checks.jsonl` for each test run on the
 // call's top level that the call ran to its end, with its status and counts (lib/check-runs.mjs), read through the
 // adapter's `shellRun`, and from the tail of the file the host kept a long output in; a call stopped, or started in or moved to the background, records none. The hook writes nothing
-// outside the session folders but the draft rows below, and always exits 0. Incomplete configuration reads emit a bounded, content-free
+// outside the session folders but the dispatch-log rows below, and always exits 0. Incomplete configuration reads emit a bounded, content-free
 // additionalContext diagnostic; healthy check recording is silent. It
 // writes nothing for a call the host stopped, a session id that fails SESSION_ID, or a folder with no project; a test run is
 // filed in the project of the call's folder, and in that of the folder it runs in, after a `cd` or with `env -C`.
 // On a host whose transcript the Stop hook does not read, it also appends the dispatch log's `draft_opened` and
-// `draft_settled` rows (recordDrafts, docs/dispatch-log.md), the record the review-loop check's draft half reads there.
+// `draft_settled` rows, the record the review-loop check's draft half reads there, and its `call_actions` row, the record
+// the merge hand-back check reads there (recordShellRows, docs/dispatch-log.md).
 
 import path from 'node:path';
 
@@ -68,9 +69,10 @@ async function body(input) {
     const folder = rows.length ? folderOf(project) : null;
     if (folder) appendLedger(folder, rows);
     try {
-      await recordDrafts(input, command, project);
+      await recordShellRows(input, command, project);
     } catch {
-      // A hook never breaks a session: a draft row that cannot be written is a missed reminder.
+      // A hook never breaks a session: a draft or hand-back row that cannot be written is a missed reminder. The draft
+      // rows are written first, so a throw while the hand-back row is read or written loses only that row.
     }
   }
   try {
@@ -83,36 +85,53 @@ async function body(input) {
 export const handle = withAttemptWarning('PostToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
-// The draft rows of the call, on a host whose transcript the Stop hook does not read, where they are the only record of
-// a draft a turn opened (lib/dispatch-owed.mjs draftObligation, docs/hooks.md#review-loop-check): a host that reads its
-// transcript folds the turn instead, and gets none. The call is read by lib/transcript-actions.mjs shellCall. An
-// opening's repository is the one its link names, else the project's origin; the Stop hook drops a row of any other.
-async function recordDrafts(input, command, project) {
+// The dispatch-log rows of the call, on a host whose transcript the Stop hook does not read, where they are the only
+// record of what the turn did: a host that reads its transcript folds the turn instead, and gets none.
+// - The draft rows, the record of a draft a turn opened (lib/dispatch-owed.mjs draftObligation,
+//   docs/hooks.md#review-loop-check), read by lib/transcript-actions.mjs shellCall. An opening's repository is the one
+//   its link names, else the project's origin; the Stop hook drops a row of any other.
+// - The `call_actions` row, the record the merge hand-back check reads (lib/dispatch-owed.mjs handBackActions,
+//   docs/hooks.md#merge-hand-back-check): the call's gate verdicts, filings, pushes and merges, read by shellActions. Only
+//   an exit the host reports as zero credits a filing, push or merge: a host that reports none, and a call the host saw
+//   not complete, credit none, so the reminder stays. Its gate verdicts are what the output printed either way.
+async function recordShellRows(input, command, project) {
   const host = detectHost({ input });
   if (host.capabilities?.transcripts === true) return;
   const run = host.shellRun?.(input.tool_response);
   const output = host.shellOutput?.(input.tool_response)?.output ?? '';
-  const { shellCall } = await import('../lib/transcript-actions.mjs');
+  const { shellActions, shellCall } = await import('../lib/transcript-actions.mjs');
   const call = shellCall(command, output, { error: run?.exitNonzero === true });
-  if (!call) return;
-  const [{ loadConfig }, { appendEvent, stamp }, { draftOpenedRow, draftSettledRow }, { GIT_TIMEOUT_MS }, { originRepo, repoName }] = await Promise.all([
+  let actions = [];
+  try {
+    actions = shellActions(command, output, { error: run?.exitZero !== true });
+  } catch {
+    // A call that cannot be read for its hand-back actions loses that row alone, never its draft rows.
+  }
+  if (!call && actions.length === 0) return;
+  const [{ loadConfig }, { appendEvent, stamp }, { callActionsRow, draftOpenedRow, draftSettledRow }, { GIT_TIMEOUT_MS }, { originRepo, repoName }] = await Promise.all([
     import('../lib/config.mjs'), import('../lib/dispatch-log.mjs'), import('../lib/dispatch-owed.mjs'),
     import('../lib/git.mjs'), import('../lib/remotes.mjs'),
   ]);
   const { config } = loadConfig(project);
   const base = { ts: stamp(Date.now()), session: input.session_id,
     mainThread: !(typeof input.agent_id === 'string' && input.agent_id !== '') };
-  const linked = () => {
-    const url = output.split('\n').map((line) => line.trim()).find((line) => /^https:\/\/\S+\/pull\/\d+$/u.test(line));
-    return (url ? repoName(url) : null) ?? originRepo(project, { timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' });
-  };
-  if (call.draft) appendEvent(project, config, draftOpenedRow({ ...base, repo: linked(), pr: call.opened ? call.pull : null }));
-  // A settle is the repository and pull request a printed review result names itself, so nothing is inferred from the
-  // command's words, and a result that names neither settles nothing.
-  for (const { repo, pr } of call.reviewed) {
-    const name = repoName(repo);
-    if (name) appendEvent(project, config, draftSettledRow({ ...base, repo: name, pr }));
+  if (call) {
+    const linked = () => {
+      const url = output.split('\n').map((line) => line.trim()).find((line) => /^https:\/\/\S+\/pull\/\d+$/u.test(line));
+      return (url ? repoName(url) : null) ?? originRepo(project, { timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    };
+    if (call.draft) appendEvent(project, config, draftOpenedRow({ ...base, repo: linked(), pr: call.opened ? call.pull : null }));
+    // A settle is the repository and pull request a printed review result names itself, so nothing is inferred from the
+    // command's words, and a result that names neither settles nothing.
+    for (const { repo, pr } of call.reviewed) {
+      const name = repoName(repo);
+      if (name) appendEvent(project, config, draftSettledRow({ ...base, repo: name, pr }));
+    }
   }
+  // No repository and no git call: the merge hand-back check matches gates by pull request alone, as the fold does.
+  // Accepted residual: `project` follows OpenCode's shell `workdir`, while Stop reads the session folder's log, so a
+  // check run in another project's folder is filed there and its refusal is never sent back, one send-back at most.
+  if (actions.length) appendEvent(project, config, callActionsRow({ ...base, actions }));
 }
 
 // The check-run rows of a finished call, appended to the session's record: all of them in the project of the call's

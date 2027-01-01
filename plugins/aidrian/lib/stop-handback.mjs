@@ -234,8 +234,9 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
 // actions). A later --json answer or pass of the gate for the pull request with no route, a merge of it, its filing
 // (filesRoute), and a send-back of this check naming it (ROUTE_TAIL) end it, so each is sent back once. A plain refusal
 // prints no route, so it leaves one standing. A merge of no known pull request ends the one route that stands, as it
-// clears the one refusal in mergeHandBack. A transcript the host does not write, as on Codex or OpenCode, reads none,
-// and the rule text is what holds there.
+// clears the one refusal in mergeHandBack. A host that writes no transcript, as Codex or OpenCode, hands in the actions
+// of its `call_actions` rows instead (lib/dispatch-owed.mjs handBackActions), which hold no send-back; where the host
+// reports no exit, as Codex, they credit no filing, push or merge, so only a later gate answer ends a route there.
 function unfiled(actions) {
   const open = new Map();
   actions.forEach((action) => {

@@ -32,7 +32,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before any tool call | The [agent gates](#agent-gates), when the project sets any | Claude Code, Codex, OpenCode ([opt-in](providers/opencode.md#optional-session-guards)) | yes |
 | A new turn starts: a prompt, a background agent's report, or a scheduled run | In the main session, the cancel of the `clear` [handoff continuation](handoff.md#the-clear-route) it armed, with one line, unless the prompt is the host's own clear or compact command, and one line naming the [background session](handoff.md#the-background-route) that owns the work when the session handed it off in the last 24 hours; then the [names reminder](config.md#names), when the last reply said "I" or "you" | Claude Code (cancel verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)); OpenCode (on every root prompt, the background session line and the names reminder; no clear route, so nothing to cancel) | no |
 | Before a Bash command | The [Bash rules](#bash-rules) | Claude Code, Codex, OpenCode (opt-in session tools only) | yes |
-| After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished, beside the one [aidrian writes for a run of its own](#runs-that-outlast-a-call); on Codex and OpenCode, the dispatch log's [`draft_opened` and `draft_settled`](dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft) rows the [review-loop check](#review-loop-check) reads there | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks) and ledger fixtures | no |
+| After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished, beside the one [aidrian writes for a run of its own](#runs-that-outlast-a-call); on Codex and OpenCode, the dispatch log's [`draft_opened` and `draft_settled`](dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft) rows the [review-loop check](#review-loop-check) reads there, and its [`call_actions`](dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check) row the [merge hand-back check](#merge-hand-back-check) reads | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks) and ledger fixtures | no |
 | Before a file edit | The [main-checkout rule](#main-checkout), when the project turns it on, then the [review-disposition rule](#review-dispositions), then the [terms rule](#terms) | Claude Code, Codex, OpenCode (opt-in); the review-disposition rule judges no `apply_patch` | yes |
 | Before `EnterWorktree` | In a subagent, a block: the tool would move the whole session into the worktree. In the main session, a block of entering an existing worktree (`path`): outside the repository's `.claude/worktrees/`, such as an `aidrian worktree new` worktree, the host asks the Human before that move whatever the permission rules say, and a session works in a linked worktree by absolute path instead | Claude Code | yes |
 | Before `AskUserQuestion` | A block when the dialog's text, option previews aside, says "I", "me", "my", "you", or "your" (or a form of them, such as "I'm" or "yourself") outside code and quotes: [Names](config.md#names); and a block when a question names the change at hand and an option recommends yes, as the [hand-back check](#hand-back-check) reads one | Claude Code, OpenCode (opt-in, its `question` tool) | yes |
@@ -47,7 +47,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before compaction | A checklist of what the summary must keep | Claude Code; OpenCode (native summary context); not Codex, which [discards the hook's plain stdout](providers/codex.md#the-compaction-checklist-does-not-reach-codex) | no |
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session's cost has a payback estimate and a ratio of at least `1 + (costRatio − 1) / 2` (1.5 by default) or, with `maxTokens` set (its default of 0 turns this off), its context reaches half of it | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
-| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), whose review step comes from the turn, the payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the session, the [judge-brief check](#judge-brief-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle, and the cost-ratio reminder from the [running service's history](providers/opencode.md#the-usage-read-over-the-service) by fixture only. Merge hand-back requires a Claude Code transcript; draft detection folds one there, and elsewhere reads a [`draft_opened`](dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft) row, by fixture only. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`), or at the next doubling of `maxTokens` the context has not yet reached |
+| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), whose review step comes from the turn, the payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the session, the [judge-brief check](#judge-brief-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle, and the cost-ratio reminder from the [running service's history](providers/opencode.md#the-usage-read-over-the-service) by fixture only. Merge hand-back and draft detection fold a Claude Code transcript; elsewhere merge hand-back reads [`call_actions`](dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check) rows, verified live on OpenCode 2.7.0 with a scripted model and on Codex by fixture only, and draft detection reads a [`draft_opened`](dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft) row, by fixture only. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`), or at the next doubling of `maxTokens` the context has not yet reached |
 | A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode, which [vouches for an idle](providers/opencode.md#hooks) rather than keeping a transcript | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
@@ -3395,9 +3395,12 @@ earlier in the turn, is read there as well.
   or `--disable-auto=false --body "$B"`, counts as a toggle. A merge with no target, or one this
   cannot read as a number, counts for the number gh printed in its `merged pull request` line; gh prints that line on a
   terminal only, so one that printed no number clears a refusal only when it is the one refusal that stands then.
-  A refused or failed merge clears nothing.
+  A merge in a call that ended in error clears nothing. Unlike a filing or a push ([below](#merge-hand-back-route)),
+  a merge is read by the whole call's exit, not each command's, so a fallback that succeeds after a failed merge, as in
+  `gh pr merge 12 || echo failed`, clears the refusal: an accepted residual that can only clear a refusal, never raise one.
 - The turn is the one the [review-loop check](#review-loop-check) reads: since the Human's last prompt. A refusal before
-  the Human last wrote never counts.
+  the Human last wrote never counts. A host with no transcript reads its rows since the last stop that judged them
+  instead ([below](#merge-hand-back-no-transcript)).
 - The item counts in any reply of the main session after the refusal in the turn, or in the final message, as an item of
   a list addressed to the Human, as the [hand-back check](#hand-back-check) reads one. It holds the pull request as `#<n>`,
   `/pull/<n>`, `PR <n>`, or `pull request <n>`, with no digit after it; the path as the gate quoted it, or as the reason
@@ -3449,8 +3452,45 @@ filing route, come first and the hand-over last.
 
 A path refusal of the turn is asked for first; once each is handed over or sent back, a route still not taken is asked for.
 
-It reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
-On Codex and OpenCode, where no transcript is read, the filing route has only the rule text behind it.
+<a id="merge-hand-back-no-transcript"></a>**On a host with no transcript.**
+On Claude Code it folds the turn from the transcript (`lib/transcript-actions.mjs` `turnActions`).
+On a host whose adapter declares no transcript, today Codex and OpenCode, it reads the dispatch log's
+[`call_actions`](dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check) rows instead: the
+Bash hook writes one for each shell call of the main session, in the project of the call's folder, with the same
+actions the fold would give that call, and both the path refusal and the filing route are read from them. The turn
+there is every row appended since the last settled stop that ran this check read the log: that stop writes where its
+read stopped, the log file and the byte offset, as a watermark, never a time, so a row appended after the read waits for
+the next settled stop, while it is still in the active log and in the last 512 KiB of it that a stop reads (when the log is over 512 KiB, a row that
+begins exactly at that tail's first byte is dropped, and a log truncated in place that regrew to or past the watermark before that read skips the rows below it), whatever it is stamped, before, equal to or after the rows the read held, since the Bash hook
+stamps a row before it appends it; each batch is judged once, whether the report handed it over or the stop sent it
+back, and an older stop that overlaps a newer one of the session judges nothing and keeps the newer watermark when that
+watermark is already written as it reads the note, which it reads against a time taken just before that read and judges
+against the file and the time of its own read of the log, so neither a later clock nor a rotation after both reads
+undoes it, while a watermark past its read that was written before that read began is a file truncated since, and a
+reset, even if the file grows back past the offset after that short read; a log truncated in place that regrew to or
+past the offset before the next stop's read looks untouched, and its fresh rows below the offset are skipped, a missed
+send-back; a watermark written in the instant before the note read, or across a rotation or truncation between the two
+reads, or a pre-truncation note whose stop took its clock late, can still be misread, a repeated or a missed send-back;
+a newer stop that writes its watermark between the older one's read
+of the note and its write is overwritten, so the rows between them are judged once more at the next settled stop, a
+repeated send-back and never a missed one; a
+row a stop never judged, because an earlier check sent it back first, a hook caused it, or a background task held it, is
+judged at the next settled stop while it is still in the active log and its last 512 KiB, past the tail's first row when the log is over 512 KiB, and above the watermark of a log truncated in place that regrew past it before that read:
+the stop never reads the
+rotated part or anything before that tail, so a row the log rotated out, or pushed out of the tail, before any stop read
+it is never judged.
+A filing or a push is credited as on the transcript path: only when the host reports the call's exit as zero and the
+line is one whose exit shows each command ran and succeeded ([above](#merge-hand-back-route)).
+The limits this accepts: the stop retires the whole batch whatever the check reported. Every path refusal the report
+left out goes back in one reason, but a filing route goes back only when no path refusal is missing, and then only the
+first, so with three routes outstanding the stop reports the first and retires the other two; a batch whose final
+message is blank retires unsent; a continuation a hook caused can
+finish unchecked, its refusal waiting for a later settled stop of the day; a shell `workdir` in another project files the
+row in that project's log, which this session's stop never reads; and a merge is credited by the whole call's exit, so
+`gh pr merge 12 || echo failed` clears its refusal. OpenCode is verified live on 2.7.0 with a scripted model
+(`scripts/opencode-stop-proof.mjs --handback`). Codex is reached by the same row, by payload fixture only, not live.
+Codex reports no exit for a shell call, so there a merge, a filing or a push is never credited: none clears a refusal or
+a route, and only a later gate answer does. With telemetry off the row is never written, and the check is silent there.
 It runs after the review-loop check and before the hand-back check, since its item carries the rating that check asks for;
 the hand-back check still reads the report that adds the item.
 

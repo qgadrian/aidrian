@@ -93,8 +93,8 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY, review: DAY, judge: DAY, draft: DAY, dispatch: DAY };
-const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree|review|judge|draft|dispatch)-/u;
+const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY, review: DAY, judge: DAY, draft: DAY, handback: DAY, dispatch: DAY };
+const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree|review|judge|draft|handback|dispatch)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
 export const CHAIN_CEILING = 10_000;
@@ -108,7 +108,7 @@ export const PLAIN_NAME = /^[\w .@:\u00b7-]{1,100}$/u;
 const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow|review|judge|draft|dispatch)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow|review|judge|draft|handback|dispatch)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
 export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
@@ -366,6 +366,23 @@ export const readDraftNote = (store, session, { now = Date.now() } = {}) =>
 export function noteDraft(store, session, seen, { now = Date.now() } = {}) {
   const value = { seen: seen.slice(-OBLIGATION_CAP), at: now };
   return isDraftNote(value) ? writeMarker(store, sessionFile('draft', session), value) : null;
+}
+
+// The merge hand-back watermark of `session`, in `handback-<session>.json`, as { file, offset, at }: the log file and
+// the byte offset where the read of the last settled stop that judged the session's rows stopped, on a host that reads
+// no transcript (lib/dispatch-owed.mjs handBackActions `cursor`), so no row that began before it is judged twice. It
+// lives a day, as the rows do. A note that cannot be read is null, which judges again, once, what the day still holds.
+export const isHandBackCursor = (value) => isObject(value) && Object.keys(value).length === 2
+  && typeof value.file === 'string' && /^\d+:\d+:\d+$/u.test(value.file) && Number.isSafeInteger(value.offset) && value.offset >= 0;
+const isHandBackNote = (value) => isObject(value) && Object.keys(value).length === 3 && Number.isFinite(value.at)
+  && isHandBackCursor({ file: value.file, offset: value.offset });
+export const readHandBackNote = (store, session, { now = Date.now() } = {}) =>
+  readMarker(store, sessionFile('handback', session), { now, field: 'at', shape: isHandBackNote });
+
+export function noteHandBack(store, session, cursor, { now = Date.now() } = {}) {
+  if (!isHandBackCursor(cursor)) return null;
+  const value = { file: cursor.file, offset: cursor.offset, at: now };
+  return isHandBackNote(value) ? writeMarker(store, sessionFile('handback', session), value) : null;
 }
 
 // A dispatch note's records: the dispatches the session was already told about (lib/continuation.mjs). `sent` holds at

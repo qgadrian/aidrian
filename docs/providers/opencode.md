@@ -6124,7 +6124,10 @@ On OpenCode 2.6.7 the skill description run printed
   Successful `knowledge` and `pr-product-feedback` preflight loads preserve the loop but
   cannot start it. Only the step kind (`dispatch` or `running`), pull request number
   and commit cross into the hook for this check.
-  Merge hand-back still requires a turn transcript ([payload fields](#payload-fields)).
+  Merge hand-back reads the `call_actions` row the Bash hook writes for each root shell call, with the call's own exit
+  ([merge hand-back check](../hooks.md#merge-hand-back-no-transcript)): verified live on 2.7.0 with a scripted model, a
+  stub gate's path refusal left out of the report sent back once and its control not
+  (`scripts/opencode-stop-proof.mjs --handback`).
   The draft half reads the `draft_opened` row that the Bash hook writes for a draft `gh pr create`, and a printed review
   result of that pull request closes it ([review-loop check](../hooks.md#review-loop-check)).
   This is verified by fixture through both hooks and has no live reading. Child task ownership and report-only handoff checks have

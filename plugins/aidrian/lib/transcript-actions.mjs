@@ -448,6 +448,26 @@ export function shellCall(command, output, { error = false } = {}) {
   return { draft: creates === 1 && !error, opened, pull: opened ? onePull(urlPulls(output)) : null, reviewed };
 }
 
+// The merge hand-back actions of one shell call, for a hook that sees the call and has no transcript to fold it from:
+// callActions of the call, settled as the transcript fold settles it, or [] for a call that holds none. Its gate
+// verdicts are what the output printed, whatever `error` says; its filings, pushes and merges count only when `error` is
+// false, so the default credits none and a caller that cannot show the call succeeded leaves the reminder standing.
+// One reading a call: there is no second parser and no second settle, only the fold's own over one synthetic pair.
+// SHORTCUT: the pair carries no structured result, so only BACKGROUND_LINE, Claude Code's own launch line, can mark the
+// call backgrounded; a host that calls this prints no such line, and a call it saw not finish reads as an error anyway.
+const SHELL_CALL_ID = 'shell';
+export function shellActions(command, output, { error = true } = {}) {
+  if (typeof command !== 'string') return [];
+  const entry = { message: { content: [
+    { type: 'tool_use', id: SHELL_CALL_ID, name: SHELL_TOOL, input: { command } },
+    { type: 'tool_result', tool_use_id: SHELL_CALL_ID, content: output ?? '', is_error: error === true },
+  ] } };
+  // Accepted residual: the merge credit is the whole call's exit, by settleCalls' SHORTCUT, so a fallback that succeeds,
+  // as in `gh pr merge 12 || echo failed`, clears a refusal the failed merge left; it can only clear, never raise, one.
+  const [call] = settleCalls(entry, new Map());
+  return call ? callActions(call) : [];
+}
+
 // The exits of a review that stopped on a question only the Human answers: human_required (9) and extension_ask (11)
 // in review/run.mjs EXIT, which test/transcript.test.mjs checks them against. exitOf reads the `Exit code <n>` line
 // Claude Code starts a failed Bash result with, or null.

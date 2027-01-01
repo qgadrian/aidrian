@@ -46,8 +46,8 @@
 // session cannot dispatch an agent inside its own cycle on every host, so an obligation a session cannot discharge
 // itself still has to reach a coordinator by hand. docs/hooks.md#review-loop-check describes the check that reads it.
 
-import { DISPATCH_CAP, isObligation, isSent, noteDispatch, noteDraft, noteJudge, noteReview, OBLIGATION_CAP,
-  OBLIGATION_KINDS, readDispatchNote, readDraftNote, readJudgeNote, readReviewNote } from './handoff-markers.mjs';
+import { DISPATCH_CAP, isObligation, isSent, noteDispatch, noteDraft, noteHandBack, noteJudge, noteReview, OBLIGATION_CAP,
+  OBLIGATION_KINDS, readDispatchNote, readDraftNote, readHandBackNote, readJudgeNote, readReviewNote } from './handoff-markers.mjs';
 
 export { DISPATCH_CAP, OBLIGATION_CAP, OBLIGATION_KINDS };
 
@@ -76,6 +76,8 @@ const NOTES = Object.freeze({
   review: { read: readReviewNote, write: noteReview },
   judge: { read: readJudgeNote, write: noteJudge },
   draft: { read: readDraftNote, write: noteDraft },
+  // Not an obligation note: the merge hand-back watermark, { file, offset, at }, read and written only by its own two below.
+  handback: { read: readHandBackNote, write: noteHandBack },
 });
 
 // The obligations the note `note` holds for `session`.
@@ -182,6 +184,31 @@ export function recordDraftObligation(store, session, evidence, { now = Date.now
 
 export const draftObligationsHeld = (store, session, { now = Date.now(), open } = {}) =>
   seenIn('draft', store, session, now).filter(stillOpen(open)).length;
+
+// The merge hand-back watermark of `session` on a host that reads no transcript, as `{ file, offset }`: the log file and
+// the byte offset where the read of the last settled stop that judged its rows stopped (lib/dispatch-owed.mjs
+// handBackActions `cursor`), null when the note is missing or cannot be read, which judges the day's rows again, once.
+// It holds no obligation, so it reads none of the rules above.
+export function handBackAfter(store, session, { now = Date.now() } = {}) {
+  return handBackNote(store, session, { now })?.after ?? null;
+}
+
+// The same watermark with the time its note was written, as `{ after, written }`, or null: handBackActions tells a
+// newer stop's watermark from a truncated file's by that time, which is that stop's clock after its read, so mostly.
+export function handBackNote(store, session, { now = Date.now() } = {}) {
+  const note = NOTES.handback.read(store, session, { now });
+  return note ? { after: { file: note.file, offset: note.offset }, written: note.at } : null;
+}
+
+// Records `cursor` as that watermark, or null when the store or the disk refuses it, or it is no cursor: a missed
+// retirement, which the rows' own day bounds.
+export function recordHandBack(store, session, cursor, { now = Date.now() } = {}) {
+  try {
+    return NOTES.handback.write(store, session, cursor, { now });
+  } catch {
+    return null;
+  }
+}
 
 // The dispatch `evidence` names, as `{ child, marker }`, or null when it names none. Its two fields are checked by the
 // store's own shape, so a dispatch this names is one the store can hold.

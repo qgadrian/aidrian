@@ -13,7 +13,7 @@ import { signoffProblems } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { EXIT } from '../plugins/aidrian/lib/review/run.mjs';
 import { pathsProblem, verdictLines } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { gateVerdicts } from '../plugins/aidrian/lib/pr-auto-merge-verdicts.mjs';
-import { HUMAN_EXITS, REVIEW_OUTPUT_STATUSES, SENT_BACK, callActions, sessionActions, turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
+import { HUMAN_EXITS, REVIEW_OUTPUT_STATUSES, SENT_BACK, callActions, sessionActions, shellActions, shellCall, turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
 import {
   aggregateUsage, estimateCostUsd, filesRead, partOf, subagentTranscripts, sumTokens, launchedTaskIds,
 } from '../plugins/aidrian/lib/transcript.mjs';
@@ -675,6 +675,67 @@ test('callActions credits a settled call`s filings and pushes only when it ran c
     assert.deepEqual(callActions({ ...call, ...change }), [gate], `${name}: its gate actions only`);
   }
   assert.deepEqual(callActions({ ...call, merged: [7, 8] }).slice(-2), [{ kind: 'merge', pr: 7 }, { kind: 'merge', pr: 8 }], 'a merge per pull request merged, after the rest');
+});
+
+// A host with no transcript reads one shell call through shellActions, which must give what the transcript fold gives
+// for that same call: one classifier, so the merge hand-back check reads the same actions on every host.
+const HAND_BACK_KINDS = new Set(['gate', 'filing', 'push', 'merge']);
+const folded = (command, output, error) => turnActions([turn.human('go'), turn.call('c1', 'Bash', { command }),
+  turn.result('c1', output, error)].join('\n')).filter((action) => HAND_BACK_KINDS.has(action.kind));
+
+test('shellActions gives the transcript fold`s actions for every gate, filing, push and merge call, with an error or not', () => {
+  const why = pathsProblem(changed('AGENTS.md'));
+  const head = 'a'.repeat(40);
+  const route = (kind, command) => JSON.stringify({ effective: false, reason: 'review', why: 'held', pr: 1450, repo: 'Acme/Notes', route: { kind, command } });
+  const pass = 'auto-merge allowed for #401 at abc1234, this check merges nothing: squash, delete the branch, keep the worktree';
+  const calls = [
+    ['aidrian pr auto-merge 12', gateLine(12, why)],
+    ['aidrian pr auto-merge 77 --json', gateJson(77, why)],
+    ['aidrian pr auto-merge 401 --check', pass],
+    ['aidrian pr auto-merge 1450 --check --json', route('file-residuals', 'aidrian pr file-residuals 1450 --security --brief')],
+    ['aidrian pr auto-merge 1450 --check --json', route('file-findings', `aidrian pr file-findings 1450 --issue <issue> --head ${head} --repo Acme/Notes`)],
+    ['aidrian pr auto-merge 1450 --check --json; cat notes.txt', route('file-residuals', 'aidrian pr file-residuals 1450 --brief')],
+    ['aidrian pr auto-merge 57; gh pr view 99', `${gateLine(57, why)}\n${gateLine(99, why)}`],
+    ['aidrian pr file-residuals 1450 --security --brief', '{"status":"brief"}'],
+    ['aidrian pr file-findings 1450 --issue 12 --repo=acme/notes', '{"status":"filed"}'],
+    ['aidrian pr file-residuals 1450 --brief --repo "$REPO"', 'ok'],
+    ['git push origin HEAD', 'ok'],
+    ['git -C /repo push -u origin HEAD', 'ok'],
+    ['git push || true', 'ok'],
+    ['git push --dry-run origin HEAD', 'ok'],
+    ['git push && aidrian pr auto-merge 1450 --check --json', JSON.stringify({ effective: true, reason: null, why: null, pr: 1450 })],
+    [`gh pr merge 401 --squash --match-head-commit ${head}`, '✓ Squashed and merged pull request acme/notes#401'],
+    ['gh pr merge --squash', '✓ Squashed and merged pull request acme/notes#12 (fix: a)'],
+    ['gh pr merge --squash', ''],
+    ['gh pr merge 401 --auto --squash', ''],
+    ['gh pr merge fix/x --squash', ''],
+    ['aidrian pr file-residuals 1450 --brief && git push', 'Command running in background with ID: b7k2.'],
+    ['gh pr view 401', 'nothing to do'],
+  ];
+  for (const [command, output] of calls) {
+    for (const error of [false, true]) {
+      assert.deepEqual(shellActions(command, output, { error }), folded(command, output, error), `${command}, error ${error}`);
+    }
+  }
+  assert.ok(calls.some(([command, output]) => shellActions(command, output, { error: false }).some(({ kind }) => kind === 'filing')), 'a filing is among them');
+});
+
+test('shellActions yields every action of a compound call that shellCall reads as none, and credits nothing by default', () => {
+  const why = pathsProblem(changed('AGENTS.md'));
+  const merges = 'gh pr merge 12 --squash && gh pr merge 13 --squash';
+  assert.deepEqual(shellActions(merges, 'ok', { error: false }), [{ kind: 'merge', pr: 12 }, { kind: 'merge', pr: 13 }], 'two merges');
+  assert.equal(shellCall(merges, 'ok'), null);
+  const mixed = 'aidrian pr auto-merge 12 --check; gh pr merge 13 --squash; aidrian pr review 14 > r.json';
+  assert.deepEqual(shellActions(mixed, gateLine(12, why), { error: false }),
+    [{ kind: 'gate', pr: 12, path: 'AGENTS.md', plain: true }, { kind: 'merge', pr: 13 }], 'a gate, a merge and a review');
+  assert.equal(shellCall(mixed, gateLine(12, why)), null);
+  const pushed = 'aidrian pr file-residuals 1450 --brief && git push origin HEAD && gh pr merge 12 --squash';
+  assert.equal(shellActions(pushed, 'ok', { error: false }).length, 3, 'with the exit shown, its filing, push and merge');
+  assert.deepEqual(shellActions(pushed, 'ok'), [], 'with no error flag given, none');
+  assert.deepEqual(shellActions('aidrian pr auto-merge 12', gateLine(12, why)), [{ kind: 'gate', pr: 12, path: 'AGENTS.md', plain: true }],
+    'and still the gate verdict the output printed');
+  for (const command of [undefined, null, 42, ['gh pr merge 12']]) assert.deepEqual(shellActions(command, 'ok', { error: false }), [], String(command));
+  assert.deepEqual(shellActions('gh pr merge 12 --squash', undefined, { error: false }), [{ kind: 'merge', pr: 12 }], 'no output reads as none');
 });
 
 // R3-16: another command's output in the same call must not choose the filing a send-back recommends.

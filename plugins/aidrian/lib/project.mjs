@@ -345,29 +345,64 @@ export function configFiles(project) {
   return [...new Set(project.checkouts.flatMap((base) => names.map((name) => path.join(base, name))))];
 }
 
-// The config.json path, from the project root, that `commit` names through its own `.aidrian.json`, or the default
-// folder's when that commit has none; null when its `.aidrian.json` cannot be read or names no usable folder. What a
-// working copy's `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when
-// git does not answer, stopped by a timeout or the like, or cannot read a file the commit does have. 128 on the list is
-// git saying there is no such commit here. `git` gives each read's options, asked for before each one, so a hook's two
-// reads end inside the time it has.
+// The mode of the entry `commit` holds at exactly `name`, from the project root: '' when it holds none, and null when
+// there is no such commit here. The name is a literal path, never pathspec magic such as a leading colon, and only an
+// entry at that very path counts. The `:(literal)` magic rather than git's --literal-pathspecs keeps the question one
+// whose answer this process keeps (git-answers.mjs). Throws as committedConfigFile does.
+function committedMode(project, commit, name, git) {
+  const listed = runGit(['ls-tree', '-z', commit, '--', `:(literal)${name}`], project.root, git());
+  if (listed.status === 128) return null;
+  if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${name} failed`);
+  const entry = listed.stdout.split('\0').find((line) => line.includes('\t') && line.slice(line.indexOf('\t') + 1) === name);
+  return entry ? entry.split(' ')[0] : '';
+}
+
+// Whether a mode is a regular file's: a folder, symlink or submodule at a name is no file a reader opens there.
+const isFileMode = (mode) => mode === '100644' || mode === '100755';
+
+// The `.aidrian.json` `commit` holds, parsed: undefined when it has none or there is no such commit here, and
+// { broken: true } for text that is no JSON or an entry that is no regular file. The commit's own text, with no read of
+// this disk: what the working tree holds at that name cannot change the answer.
 // Most commits have none, so the commit's own list is asked first: git's answer that a list lacks a name is one this
 // process keeps (git-answers.mjs), and its failure to show a missing file is not.
-export function committedConfigFile(project, commit, git = () => undefined) {
-  const listed = runGit(['ls-tree', '-z', '--name-only', commit, '--', OVERRIDE], project.root, git());
-  if (listed.status === 128 || (listed.status === 0 && listed.stdout === '')) return `${DEFAULT_DIR}/config.json`;
-  if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${OVERRIDE} failed`);
+function committedPointer(project, commit, git) {
+  const mode = committedMode(project, commit, OVERRIDE, git);
+  if (!mode) return undefined;
+  if (!isFileMode(mode)) return { broken: true };
   const shown = runGit(['show', `${commit}:./${OVERRIDE}`, '--'], project.root, git());
   if (shown.status !== 0) throw new Error(`git show ${commit}:./${OVERRIDE} failed`);
-  let raw;
   try {
-    raw = JSON.parse(shown.stdout);
+    return { raw: JSON.parse(shown.stdout) };
   } catch {
-    return null;
+    return { broken: true };
   }
-  // The commit's own text, with no read of this disk: what the working tree holds at that name cannot change the answer.
-  const dir = joinedInside('', raw?.dir);
-  return dir ? `${dir}/config.json` : null;
+}
+
+// The config.json path, from the project root, that `commit` names through its own `.aidrian.json`, or the default
+// folder's when that commit has none; null when its `.aidrian.json` cannot be read, names no usable folder, holds a key
+// besides `dir`, or names a folder that commit holds no config.json in, as strictConfigPathIn reads it. A base with
+// neither file is the pull request that adopts aidrian, and keeps the default folder. What a working copy's
+// `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when git does not
+// answer, stopped by a timeout or the like, or cannot read a file the commit does have. 128 on the list is git saying
+// there is no such commit here. `git` gives each read's options, asked for before each one, so a hook's reads end inside
+// the time it has.
+export function committedConfigFile(project, commit, git = () => undefined) {
+  const pointer = committedPointer(project, commit, git);
+  if (pointer === undefined) return `${DEFAULT_DIR}/config.json`;
+  if (pointer.broken || unknownPointerKey(pointer.raw) !== undefined) return null;
+  const dir = joinedInside('', pointer.raw?.dir);
+  // A folder with no config.json would leave a reader on the default folder's stale file, which the pointer retired.
+  return dir && isFileMode(committedMode(project, commit, `${dir}/config.json`, git)) ? `${dir}/config.json` : null;
+}
+
+// The config.json path a checkout at `commit` opens, as folderDir picks it from that commit's `.aidrian.json`: the default
+// folder's when it has none, does not parse, or names no usable folder, and the folder it names otherwise, whatever other
+// key it holds and whether that folder has a config.json. For a preflight that must say what that checkout's own hold
+// would say; committedConfigFile is the strict read of a commit's policy. Throws as committedConfigFile does.
+export function checkoutConfigFileAt(project, commit, git = () => undefined) {
+  const pointer = committedPointer(project, commit, git);
+  const dir = isObject(pointer?.raw) ? joinedInside('', pointer.raw.dir) : null;
+  return `${dir ?? DEFAULT_DIR}/config.json`;
 }
 
 // The config path, from the repository top, that the `.aidrian.json` at `<ref>:<prefix>` names, or null when the ref holds
@@ -412,6 +447,10 @@ export function configPathIn(read) {
   return `${(isObject(raw) ? joinedInside('', raw.dir) : null) ?? DEFAULT_DIR}/config.json`;
 }
 
+// Only `dir` belongs in the pointer, as a checkout's own read holds it (folderDir): the first other key of the parsed
+// `.aidrian.json` `raw`, or undefined.
+const unknownPointerKey = (raw) => (isObject(raw) ? Object.keys(raw).find((key) => key !== 'dir') : undefined);
+
 // configPathIn for a reader that must not fall back to the default folder: an `.aidrian.json` that is there but does not
 // parse, names no usable folder, or names one with no config.json throws. No `.aidrian.json` is still the default folder.
 export function strictConfigPathIn(read) {
@@ -423,8 +462,7 @@ export function strictConfigPathIn(read) {
   } catch (error) {
     throw new Error(`${OVERRIDE}: invalid JSON (${error.message})`);
   }
-  // Only `dir` belongs in the pointer, as a checkout's own read holds it (folderDir): any other key is an error here.
-  const unknown = isObject(raw) ? Object.keys(raw).find((key) => key !== 'dir') : undefined;
+  const unknown = unknownPointerKey(raw);
   if (unknown !== undefined) throw new Error(`${OVERRIDE}: unknown key ${JSON.stringify(unknown)}`);
   const dir = isObject(raw) ? joinedInside('', raw.dir) : null;
   if (!dir) throw new Error(`${OVERRIDE}: "dir" must be a relative folder inside the project`);
@@ -517,7 +555,7 @@ function readLocal(checkouts, { errors, warnings }, unreadable, read) {
   } else unreadable.push(holder === checkouts[0] ? LOCAL : path.join(holder, LOCAL));
   const mainFile = holder === main ? own : mainLocal(main, errors, warnings);
   let asked = null;
-  const tracked = () => (asked ??= runGit(['ls-files', '--error-unmatch', '--', `:(icase)${LOCAL}`], main, typeof read === 'function' ? read() : undefined)).status;
+  const tracked = () => (asked ??= localTracked(main, typeof read === 'function' ? read() : undefined)).status;
   const switches = machineSwitches(mainFile, tracked, errors);
   const feedbackAuto = mainFeedbackAuto(mainFile?.raw, tracked, errors);
   const forgeTokenKeychain = mainKeychain(mainFile, tracked, errors);
@@ -671,7 +709,13 @@ function mainFeedbackAuto(raw, tracked, errors) {
 export function mayFollowTeamDefault(project, options) {
   if (typeof project.recordedFollow === 'boolean') return project.recordedFollow;
   const main = project.checkouts.at(-1);
-  return runGit(['ls-files', '--error-unmatch', '--', `:(icase)${LOCAL}`], main, options).status === 1;
+  return localTracked(main, options).status === 1;
+}
+
+// git's answer to whether the checkout `main` tracks a local file under any case: 0 when it does, 1 when it does not.
+// `options` are runGit's.
+function localTracked(main, options) {
+  return runGit(['ls-files', '--error-unmatch', '--', `:(icase)${LOCAL}`], main, options);
 }
 
 // The machine settings of the local file's `github` group, the only keys it takes: { autoMerge, unattendedWaiver, problems }.

@@ -100,10 +100,19 @@ test('create adds the branch with no upstream and runs the bootstrap inside the 
 test('create runs the repository\'s post-checkout hook in the new worktree, as git worktree add by hand does', (t) => {
   const { repo, create } = fixture(t);
   const hook = path.join(repo, '.git/hooks/post-checkout');
-  writeFileSync(hook, '#!/bin/sh\npwd > checked-out.txt\n', { mode: 0o755 });
+  writeFileSync(hook, '#!/bin/sh\npwd > checked-out.txt\necho "$GIT_ICASE_PATHSPECS" > pathspecs.txt\n', { mode: 0o755 });
   const dir = path.join(repo, '.worktrees/x');
-  assert.equal(create({ branch: 'feat/x' }).status, 'created');
+  // The hook runs as the person's own git would run it: with the caller's pathspec setting as it is.
+  const inherited = process.env.GIT_ICASE_PATHSPECS;
+  process.env.GIT_ICASE_PATHSPECS = '1';
+  try {
+    assert.equal(create({ branch: 'feat/x' }).status, 'created');
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_ICASE_PATHSPECS;
+    else process.env.GIT_ICASE_PATHSPECS = inherited;
+  }
   assert.equal(realpathSync(readFileSync(path.join(dir, 'checked-out.txt'), 'utf8').trim()), dir, 'the hook ran, in the new worktree');
+  assert.equal(readFileSync(path.join(dir, 'pathspecs.txt'), 'utf8').trim(), '1', 'the hook kept the caller\'s pathspec setting');
 });
 
 test('an existing local or remote branch is reused only after approval, and the remote one tracks origin', (t) => {

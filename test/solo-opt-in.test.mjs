@@ -17,10 +17,12 @@ import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { backgroundGate, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { noteFrom } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { pathsProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { branchPolicies, pathsProblem, soloOn, trailPolicies } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { runSettle } from '../plugins/aidrian/lib/review-gate.mjs';
+import { teamPolicy } from '../plugins/aidrian/lib/project-run-policy.mjs';
 import { POLICY_PATHS, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
+import { baseReviewAt, holdToBase } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
 import { guardWaiver, waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { continuation } from '../plugins/aidrian/lib/session-length.mjs';
@@ -73,8 +75,8 @@ const notFound = () => {
 
 // The forge as GitHub answers for REPO alone: `branches` maps a branch to the config.json it commits, the default branch
 // is `main`, and the pull request is on `base`. `down` makes every call fail, as an unreachable forge does. Every call is
-// counted.
-function fakeForge(branches = { main: SOLO }, { base = 'main', down = false } = {}) {
+// counted. `pointers` maps a branch to the text of the `.aidrian.json` it commits, which no branch has by default.
+function fakeForge(branches = { main: SOLO }, { base = 'main', down = false, pointers = {} } = {}) {
   const calls = [];
   const fail = () => {
     throw Object.assign(new Error('gh: could not connect'), { stderr: 'error connecting to api.github.com' });
@@ -95,7 +97,7 @@ function fakeForge(branches = { main: SOLO }, { base = 'main', down = false } = 
       const text = (branch) => (Object.hasOwn(branches, branch) ? JSON.stringify(branches[branch]) : null);
       return {
         head: HEAD, base, mergeQueue: false, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: [BOT_PASS], commentsComplete: true,
-        branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: { name: base, pointer: null, config: text(base) } },
+        branches: { default: { name: 'main', pointer: pointers.main ?? null, config: text('main'), knowledge: null }, base: { name: base, pointer: pointers[base] ?? null, config: text(base) } },
       };
     },
     contents: (name, file, ref) => {
@@ -104,6 +106,7 @@ function fakeForge(branches = { main: SOLO }, { base = 'main', down = false } = 
       if (name !== REPO) notFound();
       const branch = ref.replace(/^refs\/heads\//u, '');
       if (file === '.aidrian/config.json' && Object.hasOwn(branches, branch)) return encode(branches[branch]);
+      if (file === '.aidrian.json' && Object.hasOwn(pointers, branch)) return { type: 'file', encoding: 'base64', content: Buffer.from(pointers[branch]).toString('base64') };
       return notFound();
     },
   };
@@ -166,7 +169,7 @@ test('solo on the base branch, with no local setting, turns each of the three sw
   const log = logPath(project, loadConfig(project).config);
   mkdirSync(path.dirname(log), { recursive: true });
   writeFileSync(log, `${JSON.stringify({ event: 'dispatch', ts: '2026-11-03T14:30:00.000Z', session_id: 'sess-judge', dispatcher: 'main', agent_id: 'judge-1', agent_type: 'aidrian:code-reviewer' })}\n`);
-  assert.deepEqual(guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: fakeForge(), startedAt: Date.now() }), { allow: true, note: '', route: '' });
+  assert.deepEqual(guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: fakeForge(), startedAt: 0, now: () => 0 }), { allow: true, note: '', route: '' });
   // Through a pull request number, as aidrian pr settle reads it.
   assert.equal(prSolo(project, 5, { forge: fakeForge() }), true);
   // The base read on the forge is the pull request's, besides the default branch: both must commit it.
@@ -189,6 +192,17 @@ test('a tracked or broken local file wins over solo', (t) => {
   ]) {
     const project = repo(t, options).project();
     assert.deepEqual(onOff(switches(project, fakeForge())), ALL_OFF, name);
+  }
+  // An inherited GIT_LITERAL_PATHSPECS would read the `:(icase)` magic as name text, and git would say it tracks nothing.
+  // process-proof: only a real git index answers whether it tracks the local file under the inherited pathspec setting.
+  const tracked = repo(t, { local: {}, tracked: true });
+  const inherited = process.env.GIT_LITERAL_PATHSPECS;
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    assert.deepEqual(onOff(switches(tracked.project(), fakeForge())), ALL_OFF, 'a tracked file under an inherited GIT_LITERAL_PATHSPECS');
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+    else process.env.GIT_LITERAL_PATHSPECS = inherited;
   }
 });
 
@@ -236,6 +250,117 @@ test('a local ref that says solo turns nothing on when the forge says no or cann
   const local = repo(t);
   execFileSync('git', ['-C', local.dir, 'remote', 'set-url', 'origin', '/srv/git/notes']);
   assert.equal(forgeSolo(local.project(), { forge: fakeForge() }), false);
+});
+
+test('a pointer file that does not read strictly, on the default branch or the base, keeps solo and the waiver off', (t) => {
+  // The default folder on every branch is stale and says solo and allows every switch: only the pointer can refuse.
+  const where = { repo: REPO, host: 'github.com' };
+  // process-proof: soloOf reads the default branch's solo from this checkout's origin ref, which the signoff row needs.
+  const unset = repo(t).project();
+  // The waiver's machine switch on, so the team's allow alone decides it.
+  // process-proof: git must report the local file untracked for the waiver's machine switch to read on.
+  const on = repo(t, { local: { github: { unattendedWaiver: { enabled: true } } } }).project();
+  assert.equal(on.localUnattendedWaiver, 'on');
+  // The merge guard's entry point, for a recorded waive on HEAD at the cap whose judge each machine's dispatch log shows:
+  // with no pointer file it stands, so only the pointer can refuse it.
+  const state = {
+    ...emptyState(5, 'acme/notes'), outcome: { status: 'round_limit', head: HEAD, at: T0, cap: { head: HEAD, reviewed: HEAD, items: [], counted: 0, itemized: true, unrun: [], unsigned: [], flows: [], tests_removed: [], checks_failing: 0, bot: false, human: [] } },
+    signoffable: { head: HEAD, flows: [] },
+    waivers: [{ head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'nits', judge: 'judge', judge_id: 'judge-1', session: 'sess-judge', at: '2026-11-03T15:00:00.000Z' }],
+  };
+  for (const project of [unset, on]) {
+    const log = logPath(project, loadConfig(project).config);
+    mkdirSync(path.dirname(log), { recursive: true });
+    writeFileSync(log, `${JSON.stringify({ event: 'dispatch', ts: '2026-11-03T14:30:00.000Z', session_id: 'sess-judge', dispatcher: 'main', agent_id: 'judge-1', agent_type: 'aidrian:code-reviewer' })}\n`);
+  }
+  // The guard's clock is frozen at its start, so no row can run past the hook's deadline on a slow machine.
+  const guard = (project, forge) => guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge, startedAt: 0, now: () => 0 });
+  const forgeOf = (branch, pointer) => (branch === 'main'
+    ? fakeForge({ main: SOLO }, pointer === null ? {} : { pointers: { main: pointer } })
+    : fakeForge({ main: SOLO, release: SOLO }, { base: 'release', ...(pointer === null ? {} : { pointers: { release: pointer } }) }));
+  // `trailReads` says whether the review trail stands in for the branch reads: not for a pointer to another folder, whose
+  // config.json the trail never reads, so the guard reads that branch over REST.
+  const read = (branch, pointer, trailReads = true) => {
+    const forge = forgeOf(branch, pointer);
+    const policies = branchPolicies(forge, { ...where, base: branch }, '');
+    const trail = trailPolicies(forge.reviewTrail(REPO, 5, {}), { repo: REPO, base: branch }, '');
+    assert.equal(trail !== null, trailReads, 'the trail stands in for the reads only when it read them');
+    return {
+      solo: forgeSolo(unset, { forge, ...where, base: branch }),
+      soloOn: soloOn(policies, branch),
+      signoff: settleSwitch(BASE_REVIEW, unset, () => soloOf(unset, { forge, ...where, base: branch })).on,
+      waiverSolo: waiverGate({ project: unset, forge, ...where, base: branch, prefix: '' }).on,
+      waiver: waiverGate({ project: on, forge, ...where, base: branch, prefix: '' }),
+      guardSolo: guard(unset, forge),
+      guard: guard(on, forge),
+    };
+  };
+  for (const branch of ['main', 'release']) {
+    // With no pointer file the same stale folder is the project's, and turns each switch on.
+    const plain = read(branch, null);
+    assert.deepEqual([plain.solo, plain.soloOn, plain.signoff, plain.waiverSolo, plain.waiver.on, plain.guardSolo.allow, plain.guard.allow], [true, true, true, true, true, true, true], `${branch}: no pointer`);
+    // A folder with no config.json read as defaults, all off, before the strict read too: its row documents the case.
+    for (const [kind, pointer, trailReads] of [['invalid JSON', '{ "dir": '], ['no folder', '{}'], ['a folder outside the project', JSON.stringify({ dir: '../elsewhere' })], ['an unknown key', JSON.stringify({ dir: '.aidrian', extra: true })], ['a folder with no config.json', JSON.stringify({ dir: 'team' }), false]]) {
+      const name = `${kind} on ${branch}`;
+      const got = read(branch, pointer, trailReads);
+      assert.deepEqual([got.solo, got.soloOn, got.signoff, got.waiverSolo], [false, false, false, false], `${name}: solo and what it fills`);
+      const why = `the team's github\\.unattendedWaiver could not be read \\(\\.aidrian\\.json: .*, on ${branch}\\)`;
+      assert.deepEqual([got.waiver.on, got.waiver.reason], [false, 'unread'], `${name}: waiver`);
+      assert.match(got.waiver.why, new RegExp(`^${why}$`, 'u'), `${name}: waiver`);
+      // What the merge guard's denial says, with the machine's switch on and with it following solo.
+      for (const [reader, denial] of [['guard', got.guard], ['guard under solo', got.guardSolo]]) {
+        assert.deepEqual([denial.allow, denial.note], [false, ''], `${name}: ${reader}`);
+        assert.match(denial.route, new RegExp(`^ A judge's verdict cannot stand for this head: ${why}\\.$`, 'u'), `${name}: ${reader}`);
+      }
+    }
+  }
+});
+
+test('a project run reads solo as off under a pointer file on the default branch that does not read strictly', (t) => {
+  // The base branch, locally and on the forge, allows project runs and says solo, from the stale default folder.
+  const RUN = { ...SOLO, projectRun: { allow: true } };
+  // process-proof: teamPolicy reads projectRun.allow and solo from the base branch commit git holds locally.
+  const project = repo(t, { committed: RUN }).project();
+  const repository = { host: 'github.com', owner: 'acme', name: 'notes' };
+  assert.equal(teamPolicy(project, repository, fakeForge({ main: RUN })).solo, true, 'no pointer: solo');
+  assert.equal(teamPolicy(project, repository, fakeForge({ main: RUN }, { pointers: { main: '{ "dir": ' } })).solo, false, 'invalid JSON');
+});
+
+// Why an explicit sign-off switch needs no forge pointer read: a local "on" returns from machineSwitch before the solo
+// read is called, and the team's review.unattendedSignoff.allow comes from the base commit this checkout fetched, whose
+// pointer the review step reads strictly. committedConfigFile gives null for a pointer that does not parse, holds a key besides `dir`, or names a folder with no config.json, and the
+// step's hold (in-force.mjs holdToBase) refuses before any ruling is weighed.
+test('an explicit sign-off switch reads the base commit\'s pointer strictly and never the forge\'s', (t) => {
+  const commitPointer = (dir, text) => {
+    writeFileSync(path.join(dir, '.aidrian.json'), text);
+    // process-proof: the pointer must be in the base commit the review step reads, not only in the working copy.
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, 'add', '.aidrian.json']);
+    // process-proof: committing it moves the branch tip the base ref then names.
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, 'commit', '-q', '-m', 'pointer']);
+    // process-proof: origin's ref of main is the base tip holdToBase resolves, so it must name the new commit.
+    execFileSync('git', ['-C', dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  };
+  // A broken pointer in the base commit: the hold refuses, so no ruling is weighed, whatever the local switch says.
+  // process-proof: the hold reads the base commit's pointer through git, which a broken one must be committed in.
+  // A pointer with a valid `dir` and an unknown key is refused the same way, as the strict read refuses it.
+  for (const [name, text] of [['invalid JSON', '{ "dir": '], ['an unknown key', JSON.stringify({ dir: '.aidrian', extra: true })]]) {
+    // process-proof: each broken pointer needs a repository of its own, whose base commit the hold reads through git.
+    const broken = repo(t, { local: { unattendedSignoff: 'on' } });
+    commitPointer(broken.dir, text);
+    assert.equal(broken.project().localUnattendedSignoff, 'on', name);
+    assert.throws(() => holdToBase(broken.project(), null, { repo: REPO, base: 'main' }), /project folder differs from acme\/notes main/u, name);
+  }
+  // A valid pointer in the base commit: the ruling counts on the base's allow and the local "on" alone, and the forge,
+  // whose pointer is broken here, is never read.
+  // process-proof: the hold and baseReviewAt read the committed config at the base tip through git.
+  const valid = repo(t, { local: { unattendedSignoff: 'on' } });
+  commitPointer(valid.dir, JSON.stringify({ dir: '.aidrian' }));
+  const project = valid.project();
+  const { baseTip } = holdToBase(project, null, { repo: REPO, base: 'main' });
+  const forge = fakeForge({ main: SOLO }, { pointers: { main: '{ "dir": ' } });
+  const signoff = settleSwitch(baseReviewAt(project, baseTip), project, () => soloOf(project, { forge, repo: REPO, host: 'github.com', base: 'main' }));
+  assert.deepEqual(signoff, { on: true, off: null });
+  assert.deepEqual(forge.calls, [], 'no forge read, so the forge\'s pointer is never read');
 });
 
 test('the team\'s own key for each switch is still required: solo replaces only the machine\'s word', (t) => {

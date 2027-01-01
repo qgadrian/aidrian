@@ -552,6 +552,19 @@ test('start on Codex refuses a clone whose base tracks opencode.json or .opencod
     assert.match([...result.out, ...result.err].join('\n'), new RegExp(`holds ${name.replaceAll('.', '\\.')}, a link, where a host loads its files from any depth.*replace the link with the folder`, 'u'), name);
     assert.equal(fx.fake.call(), null, `${name}: no codex process started`);
   }
+  // An inherited GIT_LITERAL_PATHSPECS would read the index check's glob magic as name text, and list no link.
+  const fx = codexRun(t, { files: { 'shared/keep.md': 'x\n' }, links: { '.opencode': 'shared' } });
+  const inherited = process.env.GIT_LITERAL_PATHSPECS;
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    const result = fx.cmd(['start', 'launch', 'ENG-1'], { env: { ...fx.env, GIT_LITERAL_PATHSPECS: '1' } });
+    assert.equal(result.exitCode, 1, 'under an inherited GIT_LITERAL_PATHSPECS');
+    assert.match([...result.out, ...result.err].join('\n'), /holds \.opencode, a link, where a host loads its files from any depth/u);
+    assert.equal(fx.fake.call(), null, 'no codex process started under an inherited GIT_LITERAL_PATHSPECS');
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+    else process.env.GIT_LITERAL_PATHSPECS = inherited;
+  }
 });
 
 test('start on Codex allows through its network proxy exactly the forge\'s hosts and the registries both reads list, and passes corepack the npm registry', (t) => {
@@ -968,9 +981,11 @@ test('a clone denied the main checkout reads the machine switches and feedback o
       chmodSync(fx.dir, 0o755);
     }
   };
-  // The team allows the waiver on both branches, as the forge would answer.
+  // The team allows the waiver on both branches, as the forge would answer, with the reads branchPolicies keeps: no
+  // pointer file, so the default folder's config.json is the team's.
   const allowed = { github: { unattendedWaiver: { allow: true } }, solo: false };
-  const waiver = (project) => waiverGate({ project, forge: null, repo: 'acme/widgets', host: 'github.com', base: 'main', prefix: '', policies: { main: 'main', policy: allowed, basePolicy: allowed } });
+  const kept = [{ branch: 'main', file: '.aidrian.json', text: null }, { branch: 'main', file: '.aidrian/config.json', text: '{}' }];
+  const waiver = (project) => waiverGate({ project, forge: null, repo: 'acme/widgets', host: 'github.com', base: 'main', prefix: '', policies: { main: 'main', policy: allowed, basePolicy: allowed, texts: kept } });
   const inside = denied(() => projectAt(work));
   assert.equal(inside.localFeedbackAuto, false, 'the session keeps the machine`s opt-out');
   assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals, inside.localFullAutonomy, inside.localHandoffBackground], ['on', 'on', 'on', 'on', 'off']);

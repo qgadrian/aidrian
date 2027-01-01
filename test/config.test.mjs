@@ -808,7 +808,7 @@ test('the lookup of a commit\'s project folder asks for its options before each 
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-config-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   t.after(() => stubGitSpawn());
-  // What git says to `ls-tree`, then to `show`; an answer left out must not be asked for.
+  // What git says to `ls-tree`, then to `show`, then to `ls-tree` of the folder's config.json; an answer left out must not be asked for.
   const lookup = (...answers) => {
     const limits = [];
     stubGitSpawn((program, args, { timeout }) => {
@@ -824,12 +824,60 @@ test('the lookup of a commit\'s project folder asks for its options before each 
       return [error.message, limits];
     }
   };
-  const named = { stdout: '.aidrian.json\0' };
+  const entry = (name) => ({ stdout: `100644 blob ${'a'.repeat(40)}\t${name}\0` });
+  const named = entry('.aidrian.json');
   assert.deepEqual(lookup({}), ['.aidrian/config.json', [2000]]);
   assert.deepEqual(lookup({ status: 128 }), ['.aidrian/config.json', [2000]], 'no such commit');
-  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }), ['harness/config.json', [2000, 1000]], 'the second read has only the time left');
+  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }, entry('harness/config.json')), ['harness/config.json', [2000, 1000, 0]], 'each later read has only the time left');
+  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }, {}), [null, [2000, 1000, 0]], 'a folder the commit holds no config.json in');
+  for (const mode of ['040000 tree', '120000 blob', '160000 commit']) {
+    const other = { stdout: `${mode} ${'a'.repeat(40)}\tharness/config.json\0` };
+    assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }, other), [null, [2000, 1000, 0]], `no regular file: ${mode}`);
+  }
+  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }, entry('other/config.json')), [null, [2000, 1000, 0]], 'an entry at another path');
+  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }, { status: null, signal: 'SIGKILL' }), ['git ls-tree HEAD -- harness/config.json failed', [2000, 1000, 0]], 'a stopped list of the folder ends the lookup');
   assert.deepEqual(lookup({ status: null, signal: 'SIGKILL' }), ['git ls-tree HEAD -- .aidrian.json failed', [2000]], 'a stopped list ends the lookup');
   for (const failed of [{ status: 128 }, { status: null }]) assert.deepEqual(lookup(named, failed), ['git show HEAD:./.aidrian.json failed', [2000, 1000]], 'a file the commit has, and git cannot read');
+});
+
+test('a commit\'s pointer counts only a regular file at exactly the config.json it names', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-config-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => {
+    // Without the pathspec settings the lookup below is asked under, so each `:(literal)` add reads as magic.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_(?:LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS$/u.test(key)));
+    // process-proof: each literal path must reach a real commit tree, whose entry modes only git's own ls-tree reports.
+    const out = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env });
+    assert.equal(out.status, 0, out.stderr);
+  };
+  // process-proof: committedConfigFile reads the commit's tree through git, so each case is a commit of its own.
+  git('init', '-q');
+  // Each case commits its files alone, in a fresh tree, and asks what the pointer at `name` resolves to.
+  const at = (name, files) => {
+    // process-proof: the index must be emptied so each commit holds only its case's files.
+    git('rm', '-rq', '--cached', '--ignore-unmatch', '.');
+    rmSync(path.join(dir, '.aidrian.json'), { force: true });
+    for (const [file, text] of Object.entries({ '.aidrian.json': JSON.stringify({ dir: name }), ...files })) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), text);
+      // process-proof: the file must be in the commit's tree, as a literal name.
+      git('add', '--', `:(literal)${file}`);
+    }
+    // process-proof: the commit is what the lookup reads.
+    git('commit', '-q', '-m', name);
+    return committedConfigFile({ root: dir }, 'HEAD');
+  };
+  assert.equal(at(':policy', { ':policy/config.json': '{}' }), ':policy/config.json', 'a folder whose name starts with a colon');
+  assert.equal(at(':decoy', { 'decoy/config.json': '{}' }), null, 'an unrelated path that git would match for a leading colon');
+  assert.equal(at('folder', { 'folder/config.json/inner': '{}' }), null, 'a folder named config.json');
+  const inherited = process.env.GIT_LITERAL_PATHSPECS;
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    assert.equal(at('policy', { 'policy/config.json': '{}' }), 'policy/config.json', 'an inherited GIT_LITERAL_PATHSPECS still finds the pointer');
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+    else process.env.GIT_LITERAL_PATHSPECS = inherited;
+  }
 });
 
 test('the committed decisions of a project below the repository root are its own file\'s, not the ask-only block', (t) => {

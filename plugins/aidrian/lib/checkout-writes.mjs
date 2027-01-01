@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto';
 import { linkSync, lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { withoutPathspecSettings } from './git.mjs';
+
 // `file`'s own entry, never followed, or undefined when nothing is there. Any other error is the caller's to answer:
 // a folder a command cannot read is no proof that the file it would write is absent.
 export function stat(file) {
@@ -51,7 +53,7 @@ export function checkDirectory(root, directory) {
 // The checkout the command runs in: { root, gitDir }. `command` is the caller's own name, such as `aidrian agents`, so
 // a refusal in a scrollback of several commands says which one refused.
 export function checkout(command = 'this command') {
-  const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+  const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: withoutPathspecSettings() };
   try {
     const root = execFileSync('git', ['rev-parse', '--show-toplevel'], options).trimEnd();
     const gitDir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], options).trimEnd();

@@ -25,7 +25,7 @@ import { checkDeadline, PastDeadline, remainingMs } from './deadline.mjs';
 import { isManifestPath } from './finding-disposition.mjs';
 import { forgeWorkflowFolders } from './forges/index.mjs';
 import { foldCase, foldPath, globParts, isWithin, joinSpelled } from './fs.mjs';
-import { gitConfigFiles, gitFolders, repositoryCheckouts, runGit, underGit, withGitFacts, withoutPathspecSettings } from './git.mjs';
+import { gitConfigFiles, gitFolders, repositoryCheckouts, runGit, underGit, withGitFacts } from './git.mjs';
 import { GLOB_WORD, globStarts, sameFile } from './glob-links.mjs';
 import { globReaches, modeTargets, sessionWorktrees, startedFolder, stateFolders, storeMatch } from './handoff-guard.mjs';
 import { credentialStores, fileEditOf, instructionNames, nestedGlobs, nestedPathspecs, nestedProtected, opaqueShellCommand, protectedFile, protectedPaths, scratchVariables, sessionScratch, transcriptFolders } from './hosts/index.mjs';
@@ -492,8 +492,7 @@ function indexLinks(work) {
   } catch {
     return [];
   }
-  // The glob magic must not be read as name text under an inherited pathspec setting, which would list no link.
-  const listed = runGit(['ls-files', '--stage', '-z', '--', ...INDEX_LINKS], work, { ...gitBudget(), maxBuffer: INDEX_BUFFER, env: withoutPathspecSettings() });
+  const listed = runGit(['ls-files', '--stage', '-z', '--', ...INDEX_LINKS], work, { ...gitBudget(), maxBuffer: INDEX_BUFFER });
   if (listed.status !== 0) return null;
   return hostFileLinks(listed.stdout).map((parts) => ({ at: real(path.join(work, ...parts)), parts }));
 }

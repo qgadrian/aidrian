@@ -101,7 +101,9 @@ function run(command, args, { repositoryHooks = false, ...options } = {}) {
     if (refused) return { status: 1, stdout: '', stderr: refused };
   }
   const hardened = command === 'git' && !repositoryHooks;
-  const spawned = hardened ? { args: hardenedArgs(args), env: { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' } } : { args, env: options.env };
+  // Every git runs with no pathspec setting of the caller's environment, as runGit's do.
+  const gitEnv = command === 'git' ? withoutPathspecSettings(options.env) : options.env;
+  const spawned = hardened ? { args: hardenedArgs(args), env: { ...gitEnv, GIT_NO_REPLACE_OBJECTS: '1' } } : { args, env: gitEnv };
   const result = spawnSync(command, spawned.args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options, ...(spawned.env ? { env: spawned.env } : {}) });
   return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? result.error?.message ?? '' };
 }
@@ -504,8 +506,7 @@ function treeState(dir, folders) {
 function filesIn(dir, folders) {
   const glob = (folder) => `:(exclude,glob)**/${folder.replace(/[*?[\\]/gu, '\\$&')}/**`;
   const untracked = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=no']);
-  // With no inherited pathspec setting, which would read the exclude magic as name text and list the folders' files.
-  const ignored = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=traditional', '--', '.', ...folders.map(glob)], { env: withoutPathspecSettings() });
+  const ignored = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=traditional', '--', '.', ...folders.map(glob)]);
   const staged = git(dir, ['ls-files', '--stage', '-z']);
   if (untracked.status !== 0 || ignored.status !== 0 || staged.status !== 0) return null;
   return new Map([...records(untracked.stdout), ...records(ignored.stdout), ...gitlinks(dir, staged.stdout)]);

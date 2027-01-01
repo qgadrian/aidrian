@@ -102,21 +102,29 @@ export function hardenedArgs(args) {
   return [...GATE_CONFIG, first, ...(GATE_ARGS[first] ?? []), ...rest];
 }
 
+// The settings that change how every pathspec of a git call reads: under GIT_LITERAL_PATHSPECS a `:(literal)` or
+// `:(glob)` prefix is file name text, and the call lists nothing; with GIT_GLOB_PATHSPECS `--literal-pathspecs` fails.
+const PATHSPEC_VARS = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
+
+// `env` (this process's by default) without PATHSPEC_VARS, a copy. Every plugin git call runs under it, so each reads
+// its pathspecs as it spells them, whatever the caller's shell set.
+export const withoutPathspecSettings = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !PATHSPEC_VARS.includes(name)));
+
 // The environment `env` (this process's by default) for a git the plugin runs with arguments it cannot change, as a test
-// replaces its spawn: the HARDENED_PAIRS as GIT_CONFIG_COUNT settings after any the environment has, and
-// GIT_NO_REPLACE_OBJECTS=1, so no replace ref stands in for an object it reads.
+// replaces its spawn: the HARDENED_PAIRS as GIT_CONFIG_COUNT settings after any the environment has,
+// GIT_NO_REPLACE_OBJECTS=1, so no replace ref stands in for an object it reads, and no PATHSPEC_VARS.
 export function hardenedEnv(env = process.env) {
   const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10);
   const base = Number.isInteger(count) && count >= 0 ? count : 0;
   const pairs = Object.fromEntries(HARDENED_PAIRS.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${base + i}`, key], [`GIT_CONFIG_VALUE_${base + i}`, value]]));
-  return { ...env, ...pairs, GIT_CONFIG_COUNT: String(base + HARDENED_PAIRS.length), GIT_NO_REPLACE_OBJECTS: '1' };
+  return { ...withoutPathspecSettings(env), ...pairs, GIT_CONFIG_COUNT: String(base + HARDENED_PAIRS.length), GIT_NO_REPLACE_OBJECTS: '1' };
 }
 
 // The raw spawn result: { status, stdout, stderr, error }. Some git commands use exit 1 as an answer, not a failure.
 // A git stopped by the timeout, and every later call that does not set its own timeout, has `status` null. Every call
-// runs hardened (hardenedArgs), with GIT_NO_REPLACE_OBJECTS=1. A call in a project run's attempt clone whose git folder
-// holds a `commondir`, or whose own config sets a key that runs a program (attempt-clone.mjs cloneGitProblem), runs no
-// git: it answers `status` null with the reason on stderr and an `error` whose code is EREFUSED, as git not answering.
+// runs hardened (hardenedArgs), with GIT_NO_REPLACE_OBJECTS=1 and no pathspec setting of the caller's environment
+// (withoutPathspecSettings). A call in a project run's attempt clone whose git folder holds a `commondir`, or whose own
+// config sets a key that runs a program (attempt-clone.mjs cloneGitProblem), runs no git: it answers `status` null with the reason on stderr and an `error` whose code is EREFUSED, as git not answering.
 // A question asked before in this process is answered without git while every file its answer came from is unchanged
 // (git-answers.mjs), after the refusals above. A call with a `spawnSync` option KEPT_OPTIONS does not name always runs git.
 // The -c settings override core.fsmonitor and core.hooksPath, but not a config a commondir leads git to.
@@ -134,7 +142,8 @@ export function runGit(args, cwd, options = {}) {
   options = scopedOptions(options);
   const held = heldBack(cwd, options);
   if (held) return held;
-  const env = { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' };
+  // The environment git runs under, which a kept answer's key is built from too (git-answers.mjs).
+  const env = { ...withoutPathspecSettings(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' };
   const plain = !spawnGit && spawnSync === nodeSpawn && Object.keys(options).every((name) => KEPT_OPTIONS.includes(name));
   const form = plain && (Object.hasOwn(options, 'encoding') ? options.encoding : 'utf8') === 'utf8' ? `maxBuffer ${options.maxBuffer}` : null;
   let spent = 0;
@@ -321,13 +330,6 @@ export const LOCATION_VARS = Object.freeze([
 
 // `env` (this process's by default) without LOCATION_VARS, a copy.
 export const withoutLocation = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !LOCATION_VARS.includes(name)));
-
-// The settings that change how every pathspec of a git call reads: under GIT_LITERAL_PATHSPECS a `:(literal)` or
-// `:(glob)` prefix is file name text, and the call lists nothing.
-const PATHSPEC_VARS = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
-
-// `env` (this process's by default) without PATHSPEC_VARS, a copy: for a call whose pathspecs spell their own magic.
-export const withoutPathspecSettings = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !PATHSPEC_VARS.includes(name)));
 
 // Drops LOCATION_VARS for the rest of a command, so each of its git calls reads and writes only the repository at its
 // own folder, whatever the caller's environment points git at: from this process's own environment, in place, which

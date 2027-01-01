@@ -552,6 +552,19 @@ test('start on Codex refuses a clone whose base tracks opencode.json or .opencod
     assert.match([...result.out, ...result.err].join('\n'), new RegExp(`holds ${name.replaceAll('.', '\\.')}, a link, where a host loads its files from any depth.*replace the link with the folder`, 'u'), name);
     assert.equal(fx.fake.call(), null, `${name}: no codex process started`);
   }
+  // An inherited GIT_LITERAL_PATHSPECS would read the index check's glob magic as name text, and list no link.
+  const fx = codexRun(t, { files: { 'shared/keep.md': 'x\n' }, links: { '.opencode': 'shared' } });
+  const inherited = process.env.GIT_LITERAL_PATHSPECS;
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    const result = fx.cmd(['start', 'launch', 'ENG-1'], { env: { ...fx.env, GIT_LITERAL_PATHSPECS: '1' } });
+    assert.equal(result.exitCode, 1, 'under an inherited GIT_LITERAL_PATHSPECS');
+    assert.match([...result.out, ...result.err].join('\n'), /holds \.opencode, a link, where a host loads its files from any depth/u);
+    assert.equal(fx.fake.call(), null, 'no codex process started under an inherited GIT_LITERAL_PATHSPECS');
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+    else process.env.GIT_LITERAL_PATHSPECS = inherited;
+  }
 });
 
 test('start on Codex allows through its network proxy exactly the forge\'s hosts and the registries both reads list, and passes corepack the npm registry', (t) => {

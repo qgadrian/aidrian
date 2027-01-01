@@ -13,7 +13,7 @@ import { anchorReaders, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { loadConfig, pluginRepository } from './config.mjs';
 import { localForgeTokenKeychain, splitUnknownKeys } from './config-local.mjs';
 import { foldPath, insidePath, isDirectory, isFile, isObject, isWithin, joinedInside, knownFields, quoteName, readJson } from './fs.mjs';
-import { checkoutRoots, mainRoot, readOriginUrl, readPrefix, readRemoteUrls, repositoryCheckouts, runGit, withoutPathspecSettings } from './git.mjs';
+import { checkoutRoots, mainRoot, readOriginUrl, readPrefix, readRemoteUrls, repositoryCheckouts, runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { stateRoot } from './state-root.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -348,11 +348,9 @@ export function configFiles(project) {
 // The mode of the entry `commit` holds at exactly `name`, from the project root: '' when it holds none, and null when
 // there is no such commit here. The name is a literal path, never pathspec magic such as a leading colon, and only an
 // entry at that very path counts. The `:(literal)` magic rather than git's --literal-pathspecs keeps the question one
-// whose answer this process keeps (git-answers.mjs). An inherited pathspec setting, such as GIT_LITERAL_PATHSPECS, would
-// read that magic as file name text and list nothing, so the read runs without them. Throws as committedConfigFile does.
+// whose answer this process keeps (git-answers.mjs). Throws as committedConfigFile does.
 function committedMode(project, commit, name, git) {
-  const options = git() ?? {};
-  const listed = runGit(['ls-tree', '-z', commit, '--', `:(literal)${name}`], project.root, { ...options, env: withoutPathspecSettings(options.env) });
+  const listed = runGit(['ls-tree', '-z', commit, '--', `:(literal)${name}`], project.root, git());
   if (listed.status === 128) return null;
   if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${name} failed`);
   const entry = listed.stdout.split('\0').find((line) => line.includes('\t') && line.slice(line.indexOf('\t') + 1) === name);
@@ -715,9 +713,9 @@ export function mayFollowTeamDefault(project, options) {
 }
 
 // git's answer to whether the checkout `main` tracks a local file under any case: 0 when it does, 1 when it does not.
-// Run without an inherited pathspec setting, which would read the `:(icase)` magic as file name text. `options` are runGit's.
+// `options` are runGit's.
 function localTracked(main, options) {
-  return runGit(['ls-files', '--error-unmatch', '--', `:(icase)${LOCAL}`], main, { ...options, env: withoutPathspecSettings(options?.env) });
+  return runGit(['ls-files', '--error-unmatch', '--', `:(icase)${LOCAL}`], main, options);
 }
 
 // The machine settings of the local file's `github` group, the only keys it takes: { autoMerge, unattendedWaiver, problems }.

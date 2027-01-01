@@ -10,7 +10,7 @@
 import { maskSecrets } from './clean-text.mjs';
 import { checkDeadline, PastDeadline, remainingMs } from './deadline.mjs';
 import { forgeWorkflowFolders } from './forges/index.mjs';
-import { runGit, WHOLE_TREE_BUFFER, withoutPathspecSettings } from './git.mjs';
+import { runGit, WHOLE_TREE_BUFFER } from './git.mjs';
 import { INDEX_RECIPE, PLAIN_FILE } from './index-edits.mjs';
 import { startLoadRule } from './pr-auto-merge-docs.mjs';
 import { foldPath, isGuardedPath, policyRule, spellingRule } from './project.mjs';
@@ -25,12 +25,11 @@ const BASE_REFS = ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main'];
 const NO_BASE = 'it pushes from a checkout where git names no merge base with origin\'s default branch (refs/remotes/origin/HEAD or origin/main), so its commits may change the forge\'s workflow files; run `git fetch origin` (with a git older than 2.48, then `git remote set-head origin --auto`), then push again';
 const SLOW = 'git could not say in time';
 
-// runGit within the guards' budget, in `folder`; `whole` for a read whose output lists a whole tree's paths. With no
-// inherited pathspec setting, so a `:(top,literal)` magic is never read as name text.
+// runGit within the guards' budget, in `folder`; `whole` for a read whose output lists a whole tree's paths.
 function budgeted(args, folder, whole = false) {
   checkDeadline();
   const budget = Number.isFinite(remainingMs()) ? { timeout: Math.max(1, Math.floor(remainingMs())) } : {};
-  return runGit(args, folder, { ...budget, ...(whole ? { maxBuffer: WHOLE_TREE_BUFFER } : {}), env: withoutPathspecSettings() });
+  return runGit(args, folder, { ...budget, ...(whole ? { maxBuffer: WHOLE_TREE_BUFFER } : {}) });
 }
 
 // Why the push from `folder`, inside the session's root `root` ({ root, common }, real and case-folded by `fold`), is

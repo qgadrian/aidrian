@@ -940,16 +940,23 @@ test('a row appended after the stop read the log, stamped before, equal to, or a
   }
 });
 
-// Runs `during` once, the first time the stop's read of the log has taken the file's size and before it reads a byte:
-// the one moment a row can land in the file after that read began and still be inside it.
-async function duringLogRead(log, during, run) {
+// Runs `during` once in the stop's read of the log (lib/dispatch-owed.mjs tailOf): at 'open', once the file is open and
+// before the read takes its size, so a row appended then is inside the read; at 'stat', once the read has taken the
+// size and before it reads a byte, so a row appended then is past the read's end, with the file's stat handed over.
+async function duringLogRead(log, when, during, run) {
   const real = { open: fs.openSync, fstat: fs.fstatSync };
   let fd = null;
   let done = false;
   mock.method(fs, 'openSync', function opened(file, ...rest) {
     const got = real.open.call(this, file, ...rest);
     // The read's own open, read-only (lib/dispatch-owed.mjs tailOf), never an append to the same log.
-    if (file === log && fd === null && typeof rest[0] === 'number' && (rest[0] & 3) === fs.constants.O_RDONLY) fd = got;
+    if (file === log && fd === null && typeof rest[0] === 'number' && (rest[0] & 3) === fs.constants.O_RDONLY) {
+      fd = got;
+      if (when === 'open') {
+        done = true;
+        during();
+      }
+    }
     return got;
   });
   mock.method(fs, 'fstatSync', function stat(at, ...rest) {
@@ -974,14 +981,15 @@ const named = (stops, pr) => stops.filter((stop) => stop.stderr.includes(`#${pr}
 
 // A row the stop's read holds is stamped before it was appended, so before the read ended: the stop's time of freshness
 // is taken after that read. Taken before it, a row appended between the two reads as future-dated and is dropped, while
-// the watermark moves past it. The row lands inside the read, stamped a clock tick after the stop began. The review loop
+// the watermark moves past it. The row lands inside the read, stamped a clock tick after the stop began, and the stop
+// judges it: 402 is named by exactly one of the two stops, as 401 is. The review loop
 // and the judge brief are off, so the hand-back is the stop's first reader of the log and its own read is the one that
 // happens after its time: with either on, that reader reads the window first and the hand-back's time comes after it.
 test('a refusal appended after the stop began and before its read of the log is judged, never retired unread', async (t) => {
   const p = noTranscriptProject(t, { config: { github: { reviewLoop: 'ask', judgeBrief: 'off' } } });
   const session = 'ses_fresh';
   await p.gate(session);
-  const stops = [await duringLogRead(p.log, () => {
+  const stops = [await duringLogRead(p.log, 'open', () => {
     const started = Date.now();
     while (Date.now() <= started) { /* the next millisecond, so the stamp is after any time the stop took before */ }
     appendFileSync(p.log, gateRow(session, 402));
@@ -1003,7 +1011,7 @@ test('an older overlapping stop neither repeats a refusal nor moves the watermar
   appendFileSync(p.log, gateRow(session, 402));
   let newer;
   // While the older stop reads the log, a newer stop of the session reads it with one more row and judges all of it.
-  const older = await duringLogRead(p.log, (stat) => {
+  const older = await duringLogRead(p.log, 'stat', (stat) => {
     appendFileSync(p.log, gateRow(session, 403));
     newer = { file: [stat.dev, stat.ino, stat.birthtimeNs].join(':'), offset: statSync(p.log).size, at: Date.now() };
     writeFileSync(p.note(session), JSON.stringify(newer));

@@ -341,17 +341,13 @@ test('status exits 3 when a branch\'s config is there but cannot be read as the 
   assert.equal(status(t, r, { files: { [MAIN_FILE]: configText({ auto: true }) } }).json.reason, 'no_file_lists');
 });
 
-test('a file list shorter than changedFiles, or one holding a rename or no change type, counts as user-facing', (t) => {
+test('a file list no read makes whole, or one with no change type, counts as user-facing, and a rename counts by both its paths', (t) => {
   const r = repo(t);
   const docs = [{ path: 'docs/a.md', changeType: 'MODIFIED' }];
   assert.equal(status(t, r, { view: { files: docs } }).json.reason, 'not_user_facing');
   assert.equal(status(t, r, { view: { files: docs, changedFiles: 2 } }).json.reason, 'not_run', 'gh listed fewer than it changed');
-  assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md', changeType: 'RENAMED' }] } }).json.reason, 'not_run', 'a rename hides the path it replaced');
+  assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md', changeType: 'RENAMED' }] } }).json.reason, 'not_run', 'a rename with no base commit to compare hides the path it replaced');
   assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md' }] } }).json.reason, 'not_run', 'no change type may hide one too');
-});
-
-test('a rename counts by both its paths, from the merge gate\'s whole file list, and a list it cannot make whole still owes', (t) => {
-  const r = repo(t);
   const BASE = 'c'.repeat(40);
   const live = { head: { sha: HEAD }, base: { ref: 'main', sha: BASE, repo: { fork: false } } };
   // gh's view lists the rename by its new path alone; the comparison of its two commits names the old one.

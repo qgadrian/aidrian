@@ -208,7 +208,7 @@ test('the upstream counts only on a remote that names the head repository on the
     // process-proof: headToReview reads remote.origin.url, now a folder whose last two parts are o/r.
     r.git('config', 'remote.origin.url', '/srv/git/o/r.git');
     assert.deepEqual(at('github.com/o/r'), { head: reported });
-    // process-proof: the next cases read origin at github.com's o/r again.
+    // process-proof: the no-tracking-remote case reads origin back at github.com's o/r, off the folder on disk.
     r.git('config', 'remote.origin.url', ORIGIN);
   });
   await t.test('a branch with no tracking remote reads the report', () => {

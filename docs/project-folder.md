@@ -1162,6 +1162,7 @@ A decision that changes what any slice must do is content, so it never goes in a
 | `aidrian plan set <file> --plan in-progress\|complete\|blocked` | The frontmatter's `status:` line. `in-progress` is taken from `ready` or `in-progress` alone; `complete` needs every slice `complete`. |
 | `aidrian plan record <file> --by <who> (--text TEXT \| --text-file FILE)` | One entry, `- <date>, <who>: <text>`, at the end of `## Revision history`, or that section added at the end of the file. The date is today's in UTC. |
 | `aidrian plan marks <file>` | Nothing: it takes no lock, records no mark, and writes no file. It prints the [warning](#another-session-marked-the-plan), or `no other session marked this plan within 2 hours`. |
+| `aidrian plan adopt <file>` | No byte of the plan: it only records the session the host names as one that marked it (below). It takes the file rules below and their exit 2, and an extra operand exits 2 too; an unknown option or an invalid config.json exits 1, as for the others. The write guard, the plan's lock, and the fail-open record further down are `set`'s and `record`'s alone, since `adopt` writes no plan: exit 0 prints the file and the session it recorded, then the [warning](#another-session-marked-the-plan) on stderr as `set` does, and with no session named, or a record refused or not written, it exits 1 with one line saying so and records nothing, since the record is all it does. The [session-continue](../plugins/aidrian/skills/session-continue/SKILL.md) skill runs it on a typed resume for the plan its brief names: no chain floor links such a session to the one that marked the plan, so that plan does not reach it through the handoff. |
 
 - A slice is found by the first word after `### Slice `, outside every code fence, without a colon after it.
   Its own block is the fenced block whose `slice_id` is that word, or the first one under its heading when none there holds a `slice_id`.
@@ -1175,8 +1176,8 @@ A decision that changes what any slice must do is content, so it never goes in a
 - The file is a `.md` file directly in the state folder's own `plans/`, not in a subfolder, with every symlink resolved, and one git does not track:
   a `state.dir` may lie in a checkout. It is checked by path and written by path, which hostile code that shares the folder can still race.
   The command checks nothing about who runs it: it records the session the host names (below), and allows or refuses nothing by it.
-  On a host with the guards, the [write guard](hooks.md#agent-gates) reads the file as a path the call writes,
-  so a session no Human attends marks only the plans it may write, and writes `plan`, the action,
+  For `set` and `record`, on a host with the guards, the [write guard](hooks.md#agent-gates) reads the file as a path the call writes,
+  so a session no Human attends edits only the plans it may write; `adopt` writes no plan, so that guard holds no `adopt`, and writes `plan`, the action,
   and the file out in full, with no variable, glob, or `~`. The hold has that guard's limits: what a script or another program runs is not read,
   nor what a program or script built at run time runs, and a host with no guard holds nothing.
 - `--by` is the caller's word: no record and no note is a gate's approval, whatever handoff file it names.
@@ -1199,21 +1200,25 @@ A decision that changes what any slice must do is content, so it never goes in a
   plan name, and one more for each `"` in it, which JSON escapes. Another plan's only row, of `p` bytes, stays while
   the `k` rows of repeats after it, each of `r` bytes, leave room for it, `k × r + p ≤ 8192`. So it can go at the
   repeat after `⌊(8192 − p) / r⌋ + 1` of them, whatever the record held before. On a file system whose names hold 255
-  bytes, the plan's released lock `<name>.lock.<generation>.released` limits every mark: a name of up to 238 bytes
-  can be marked repeatedly, through lock generation 99. An edit also writes a temporary file beside the plan, which
+  bytes, the plan's released lock `<name>.lock.<generation>.released` limits every `set` and `record`: a name of up to 238 bytes
+  can be marked repeatedly, through lock generation 99. `adopt` takes no lock, so it marks any name the record takes,
+  up to 255 bytes. An edit also writes a temporary file beside the plan, which
   holds it to 229 bytes for a seven-digit process id. So the row can go after as few as 16 repeats, where the
   repeated plan's name is 235 `"` and `.md` and the other's 234 `"` and `a.md`, rows of 531 and 530 bytes; 28 with
   two 238-byte names of no `"`, 296-byte rows; and 86 with 96-byte rows. Longer serialized rows give lower
-  floors, so 16, for the 531- and 530-byte rows, is the lowest `aidrian plan` can reach. Within 2 hours, the
+  floors, so 16, for the 531- and 530-byte rows, is the lowest `set` and `record` can reach; `adopt` reaches 15, where
+  the repeated plan's name is 252 `"` and `.md` and the other's 251 `"` and `a.md`, rows of 565 and 564 bytes. Within 2 hours, the
   warning then misses that session for the other plan, and the snapshot counts one plan where it marked two.
   Exit 0 then prints the [warning](#another-session-marked-the-plan) on stderr, when it names anything, and nothing more.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),
   [Codex](providers/codex.md#session-ids), [OpenCode](providers/opencode.md#session-ids)): a mark in a Claude Code
   subagent files under the main session, one in any Codex thread under `CODEX_SESSION_ID`, and one in an OpenCode
-  child under the child's own id. A shell whose host names no session, or an id that fails `SESSION_ID`, records nothing
+  child under the child's own id. For `set` and `record`, a shell whose host names no session, or an id that fails `SESSION_ID`, records nothing
   and says nothing of the record; its warning leaves out no session as its own.
-  The record is fail-open: one it cannot write, as in a sandbox or where `plans.jsonl` is a symlink or a named pipe,
-  leaves the plan marked, stdout and the exit status as they were, and prints one line on stderr naming the session.
+  For `set` and `record` the record is fail-open: one it cannot write, as in a sandbox or where `plans.jsonl` is a symlink or a named pipe,
+  leaves the plan marked, stdout and the exit status as they were, and prints one line on stderr naming the session and
+  which read or write refused it: a file name the record takes no row of, checkouts git could not list, or a session
+  folder it cannot write. `adopt` names the same three, and a session the host does not name, in its one line at exit 1.
   A refusal or a failed write of the plan records nothing.
 - Exit 2 says why it refused, and wrote nothing. Besides the rules above: a slice the plan lacks or holds twice, one with no fenced block of its own
   or no `status:` line it can read, a notes field whose end it cannot tell, `--plan complete` with a slice not complete or with no slice, an empty record,
@@ -1222,7 +1227,7 @@ A decision that changes what any slice must do is content, so it never goes in a
 
 #### Another session marked the plan
 
-After a mark, `aidrian plan set` and `record` print on stderr what `aidrian plan marks` prints on stdout
+After a mark, `aidrian plan set`, `record`, and `adopt` print on stderr what `aidrian plan marks` prints on stdout
 (`lib/session-plan-marks.mjs` `otherMarks`). It is information: no command, hook, or gate refuses by it, and the
 exit status and stdout stay as they were. Each line is one of:
 

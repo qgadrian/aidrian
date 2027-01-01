@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { fencedLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
 
 const read = file => readFileSync(file, 'utf8');
 const repo = 'probe/fixture';
@@ -113,6 +114,29 @@ export function verifyFeedback(auto, output, calls, before, after) {
   assert.deepEqual([result.state, result.reason, exit], expected);
 }
 
+// pr-review-loop's ready decision, verbatim from its Summary heading to the draft rule for owed product feedback.
+// Outside code fences, the text the model received must hold one Summary heading whose section starts with it: a
+// changed rule, a lost status command or a copy elsewhere fails the proof's first step, and a wording change in the
+// skill means updating this copy.
+const READY = ['## 7. Summary', '',
+  'Report, in this order: the triage table; what changed per file, with triage numbers; the exact verification',
+  'commands, pass or fail; the replies posted, and any that failed; and a sign-off naming the addressed,',
+  'not applicable, accepted, and blocked rows, the residual risks, and whether the pull request is ready for another review.',
+  'On a draft, when config.json `github.markReady` is `"auto"`, the default, or the Human asked in this session,',
+  'once a review of the current head signed off with no blocked row and `aidrian pr checks <n>` exits 0 or 4, run',
+  '`aidrian pr product-feedback status <n>`, and the re-check when only that is owed, then `aidrian pr reviewed-head <n>`,',
+  'by step 0\'s file § Before `gh pr ready`; on exit 0, mark it ready with `gh pr ready <n>`, and after a 4 judge its checks again there. With `"ask"` and no such request, report convergence; the author marks it ready.',
+  'A fix pushed after that review sends the loop back to step 1. Pending, failing, or owed: leave it a draft and say why.',
+].join('\n');
+
+export function verifySkillText(text) {
+  const lines = text.split(/\r?\n/u);
+  const fenced = fencedLines(text);
+  const at = lines.flatMap((line, i) => (!fenced[i] && line === READY.split('\n')[0] ? [i] : []));
+  assert.equal(at.length, 1, 'the skill text must hold one Summary heading outside code fences');
+  assert.ok(lines.slice(at[0]).join('\n').startsWith(READY), 'pr-review-loop\'s Summary must start with its ready decision');
+}
+
 function prepare(project, auto) {
   const { dir, file } = project;
   const draft = install(project, auto);
@@ -135,7 +159,7 @@ function prepare(project, auto) {
         const text = results[0].content;
         assert.ok(text.includes(`Base directory for this skill: ${root}/${skill}`));
         assert.ok(text.includes(read(`${root}/${skill}/SKILL.md`).split('\n---\n')[1].trim()));
-        assert.match(text, /aidrian pr product-feedback status <n>.*feedback owed: leave it a draft/su);
+        verifySkillText(text);
         return ['shell', { command: `test "$(command -v aidrian)" = "${root}/bin/aidrian" || exit 1
 aidrian pr product-feedback status 7 --json
 echo "exit=$?"` }];

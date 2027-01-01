@@ -1887,7 +1887,8 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   The whole command's text counts: a heredoc body, a commit message, the arguments of `echo` or `printf`, and a `jq`
   filter that name a store refuse like a read of it. One exemption, as the security ruling sets it: the body of a
   heredoc is cut out before the text is read, by the range the shared lexer measured in the raw command and before any
-  unquoting, when the command is exactly one lexed segment, a newline after the terminator counting as a separator,
+  unquoting, when the command is exactly one lexed segment, so a further shell command after the terminator line,
+  on the same or a later line, makes the call ineligible, while the terminator line's own final newline is fine,
   with no command substitution anywhere; the program is the literal word `cat` or `tee`, with no assignment before it,
   no wrapper, no path, and no option but tee's `-a` and `--`, and at least one file written; every heredoc in it has a
   delimiter that is a plain name wholly in single or double quotes or after a backslash, a terminator line, and

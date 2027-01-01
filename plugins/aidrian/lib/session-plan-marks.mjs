@@ -1,5 +1,5 @@
 // The plans a session marked: `plans.jsonl` in its session folder (lib/session-folder.mjs APPENDED_FILES), a row
-// `{ at, kind: "plan", plan }` for each mark an `aidrian plan set` or `aidrian plan record` that exited 0 makes
+// `{ at, kind: "plan", plan }` for each mark an `aidrian plan set`, `record`, or `adopt` that exited 0 makes
 // (lib/plan-cli.mjs), every mark appended (recordPlanMark), `plan` the
 // plan's file name in the state folder's `plans/`. The `progress` section of `aidrian session snapshot` reads it, through
 // markedGroups, and the warning of `aidrian plan` reads it, through otherMarks; nothing refuses by it.

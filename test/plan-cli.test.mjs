@@ -698,12 +698,87 @@ test('records the session that marked the plan, on each host, for set and record
   }
 });
 
+// A session resuming a brief typed by a person has no chain floor naming the session that marked the plan, so the mark
+// the earlier session made does not reach it: `adopt` records the plan for it without changing a byte of the plan.
+test('adopt records the session on each host and changes no byte of the plan or the folder it sits in', async (t) => {
+  for (const [host, variables, id] of HOST_SHELLS) {
+    const fx = fixture(t);
+    const [bytes, names] = [readFileSync(fx.file), readdirSync(fx.plans)];
+    const marked = await fx.run.as({ ...process.env, ...variables }, 'adopt', fx.file);
+    assert.deepEqual([marked.status, marked.stderr], [0, ''], host);
+    assert.match(marked.stdout, new RegExp(`adopted for session ${id}`), host);
+    const rows = planMarks(fx, id);
+    assert.equal(rows.length, 1, host);
+    assert.ok(isPlanRow(rows[0]), host);
+    assert.equal(rows[0].plan, 'abc-483-implementation.md', host);
+    assert.deepEqual(readFileSync(fx.file), bytes, `${host}: the plan is as it was`);
+    assert.deepEqual(readdirSync(fx.plans), names, `${host}: no lock or other file beside the plan`);
+  }
+});
+
+test('adopt with no host session, or a second operand, records nothing and does not pass for a mark', async (t) => {
+  const fx = fixture(t);
+  const bare = await fx.run('adopt', fx.file);
+  assert.equal(bare.status, 1);
+  assert.match(bare.stderr, /^[^\n]*: not adopted: the host names no session to this shell\n$/, 'one line');
+  assert.equal(fs.existsSync(path.join(fx.state, 'sessions')), false, 'no session named: no sessions folder');
+  await refused(fx, ['adopt', fx.file, 'S1'], /unexpected argument: S1/);
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' };
+  const outside = await fx.run.as(env, 'adopt', path.join(fx.root, 'elsewhere.md'));
+  assert.equal(outside.status, 2, 'a file outside the plans folder is refused as set refuses it');
+  assert.equal(planMarks(fx, 'ses_A'), null);
+});
+
+test('adopt exits 1 with one line naming which read or write refused the record, and never passes for a mark', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}POSIX file names` }, async (t) => {
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' };
+  const named = fixture(t, PLAN, 'a\\b-plan.md');
+  const odd = await named.run.as(env, 'adopt', named.file);
+  assert.deepEqual([odd.status, odd.stdout], [1, '']);
+  assert.match(odd.stderr, /^[^\n]*: not adopted for session ses_A: the session record takes no plan of this file name\n$/, 'one line');
+  assert.equal(planMarks(named, 'ses_A'), null);
+  const fx = fixture(t);
+  mkdirSync(path.join(fx.state, 'sessions'), { recursive: true });
+  writeFileSync(path.join(fx.state, 'sessions', 'ses_A'), 'a file where the folder goes');
+  const bytes = readFileSync(fx.file);
+  const blocked = await fx.run.as(env, 'adopt', fx.file);
+  assert.deepEqual([blocked.status, blocked.stdout], [1, '']);
+  assert.match(blocked.stderr, /^[^\n]*: not adopted for session ses_A: this shell cannot write the session's folder under [^\n]*\n$/, 'one line');
+  assert.deepEqual(readFileSync(fx.file), bytes, 'the plan is as it was');
+});
+
+// GIT_WORK_TREE points git at another work tree, so the checkouts are unknown (lib/git.mjs repositoryCheckouts), and
+// the record refuses before it opens any folder: the line names the failed git read, not the session folder.
+test('a checkout list git could not give is named as such, by adopt at exit 1 and by set at exit 0', async (t) => {
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A', GIT_WORK_TREE: path.join(tmpdir(), 'aidrian-no-work-tree') };
+  const fx = fixture(t);
+  const adopted = await fx.run.as(env, 'adopt', fx.file);
+  assert.deepEqual([adopted.status, adopted.stdout], [1, '']);
+  assert.match(adopted.stderr, /^[^\n]*: not adopted for session ses_A: git could not list the checkouts of the project\n$/, 'one line');
+  const set = await fx.run.as(env, 'set', fx.file, 'S1', 'in_progress');
+  assert.equal(set.status, 0, 'the edit stands: the record is fail-open for set');
+  assert.match(set.stderr, /^the plan is marked, and not recorded for session ses_A: git could not list the checkouts of the project$/mu);
+  assert.equal(planMarks(fx, 'ses_A'), null);
+});
+
+// The usual typed resume: the session that wrote the brief marked the plan minutes ago, and it is no ancestor of the
+// resumed session, so adopt names it as set would.
+test('adopt names another session that marked the plan recently, on stderr, and still records and exits 0', async (t) => {
+  const fx = fixture(t);
+  assert.equal(recordPlanMark({ state: fx.state, checkouts: [], session: 'ses_B', plan: path.basename(fx.file), now: new Date(Date.now() - 10 * 60 * 1000) }), true);
+  const adopted = await fx.run.as({ ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' }, 'adopt', fx.file);
+  assert.equal(adopted.status, 0);
+  assert.match(adopted.stderr, /^another session marked this plan within 2 hours and may be driving it: ses_B, last mark /u);
+  assert.equal(planMarks(fx, 'ses_A').length, 1);
+});
+
 // The longest plan names `aidrian plan` marks on a file system whose names hold 255 bytes. Every mark releases the
 // plan's lock as `<name>.lock.<generation>.released`, so a name of up to 238 bytes can be marked repeatedly, through
 // lock generation 99. An edit also writes `.<name>.<pid>.<12 hex>.tmp`: 229 bytes for a seven-digit process id. The
 // floors the docs state are for LONGEST_MARKED.
 const LONGEST_MARKED = 255 - '.lock.99.released'.length;
 const LONGEST_EDITED = 255 - '..0000000.000000000000.tmp'.length;
+// `aidrian plan adopt` takes no lock and writes no file beside the plan, so the record's own 255 bytes are its bound.
+const LONGEST_ADOPTED = 255;
 const QUOTE_NAMES = process.platform === 'win32' && `${SKIP_REQUIRES}a double quote in a file name`;
 
 test('plan set marks a 238-byte name repeatedly, past lock generation 9, and an edit a name of 229 bytes for a seven-digit process id', { skip: QUOTE_NAMES }, async (t) => {
@@ -722,11 +797,21 @@ test('plan set marks a 238-byte name repeatedly, past lock generation 9, and an 
   assert.deepEqual(planMarks(marked, 'ses_long').map(({ plan }) => plan), Array(times).fill(path.basename(marked.file)), 'each recorded under its name');
 });
 
+test('plan adopt marks a 255-byte name, the longest the record takes, with no lock or other file left beside it', { skip: QUOTE_NAMES }, async (t) => {
+  const fx = fixture(t, PLAN, `${'"'.repeat(LONGEST_ADOPTED - 3)}.md`);
+  const names = readdirSync(fx.plans);
+  const adopted = await fx.run.as({ ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_long' }, 'adopt', fx.file);
+  assert.deepEqual([adopted.status, adopted.stderr], [0, '']);
+  assert.deepEqual(planMarks(fx, 'ses_long').map(({ plan }) => plan), [path.basename(fx.file)]);
+  assert.deepEqual(readdirSync(fx.plans), names);
+});
+
 // Every mark appends, so one plan marked again and again brings on the rewrite at 16 KiB, which keeps the new row and
 // the newest earlier rows that fit in 8 KiB, counted as serialized JSON lines: another plan's only row, of p bytes,
 // goes once k repeat rows of r bytes after it pass k * r + p > 8192. docs/project-folder.md#marking-a-plan states the
 // floor, the fewest repeats after it that can drop it, whatever the record held before, floor((8192 - p) / r) + 2,
-// for names of at most LONGEST_MARKED bytes, the longest the CLI marks (the case above): 16 for 235 `"` and `.md`,
+// for names of at most LONGEST_ADOPTED bytes, the longest adopt marks: 15 for 252 `"` and `.md`, 565 bytes, beside
+// 251 `"` and `a.md`, 564 bytes; for names of at most LONGEST_MARKED bytes, the longest set and record mark: 16 for 235 `"` and `.md`,
 // which JSON escapes to 531 bytes, beside 234 `"` and `a.md`, 530 bytes; 28 for two 238-byte names of no `"`
 // (296 bytes); 86 for 96-byte rows. The case pins each by running the writer:
 // over every size the record can hold before the other plan's mark for the long rows, and for the short ones over
@@ -761,6 +846,8 @@ test('repeats of one plan drop another plan`s only row no sooner than the floor 
     return Infinity;
   };
   const cases = [
+    // adopt takes no lock, so it marks any name the record takes, up to 255 bytes: the lowest floor of all.
+    [`${'"'.repeat(LONGEST_ADOPTED - 3)}.md`, `${'"'.repeat(LONGEST_ADOPTED - 4)}a.md`, 565, 564, 15, 'all'],
     [`${'"'.repeat(LONGEST_MARKED - 3)}.md`, `${'"'.repeat(LONGEST_MARKED - 4)}a.md`, 531, 530, 16, 'all'],
     [`${'x'.repeat(LONGEST_MARKED - 3)}.md`, `${'x'.repeat(LONGEST_MARKED - 4)}a.md`, 296, 296, 28, 'all'],
     [`${'y'.repeat(35)}.md`, 'other-plan.md', 96, 71, 86, 'near'],

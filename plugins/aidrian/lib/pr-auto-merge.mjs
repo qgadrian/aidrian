@@ -377,6 +377,14 @@ export function branchPolicies(forge, pr, prefix = '') {
     // A read that fails once a pointer file read so far did not read strictly on its own, such as the default folder's
     // config.json that pointer falls back to: the error still throws, and carries `policies`, the defaults with the reads
     // kept, so a caller that refuses on the pointer (policiesOrPointer, pointerProblem) names it, not the read.
+    // A read of the default branch that failed leaves the base's reads undone, so they are made once here, their answer
+    // unused: a pointer the base holds that does not read strictly is then why, whichever branch's read failed. A
+    // failure of those reads too leaves the first error as it is.
+    if (base !== main && !texts.some((each) => each.branch === base)) {
+      try {
+        branchConfig(forge, pr, base, prefix, { seen, texts });
+      } catch { /* the first failure is the one reported. */ }
+    }
     if ([main, base].some((branch) => strictPointerOf(texts, branch)?.problem) && error && typeof error === 'object') {
       error.policies = { main, policy: DEFAULTS, basePolicy: DEFAULTS, policyFiles: [...new Set(seen)], policyErrors: [], baseErrors: [], configFile: seen.at(-1) ?? null, texts, unread: null };
     }
@@ -493,11 +501,10 @@ const POINTER = trailPaths('').pointer;
 // they are.
 export function pointerProblem({ main, texts }, base = main) {
   if (!Array.isArray(texts)) return 'the reads of the team\'s config were not kept';
-  for (const branch of new Set([main, base])) {
-    const found = strictPointerOf(texts, branch);
-    if (found) return found.problem ?? found.unread;
-  }
-  return null;
+  // A pointer that does not read strictly is named before a read that was not kept, on whichever branch: it is the
+  // cause a Human can fix, and the read it left out is its consequence.
+  const found = [...new Set([main, base])].map((branch) => strictPointerOf(texts, branch));
+  return found.find((each) => each?.problem)?.problem ?? found.find(Boolean)?.unread ?? null;
 }
 
 // pointerProblem for one branch: { problem } when its kept reads in `texts` do not read strictly, { unread } when a read

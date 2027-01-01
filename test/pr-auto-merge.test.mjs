@@ -1485,6 +1485,11 @@ test('a pointer file that does not read strictly, on the default branch or the b
       const unread = run(t, r, ['7', '--check', '--json'], { files: { ...stale, [`acme/notes@${branch}:.aidrian/config.json`]: broken, [`acme/notes@${branch}:.aidrian.json`]: text }, view });
       assert.equal(unread.code, 1, `${name}, the fallback unreadable: ${unread.err.join('\n')}`);
       assert.deepEqual([json(unread).reason, json(unread).why], ['team', got.why], `${name}, the fallback unreadable`);
+      // On a feature base, the default branch's own config.json the forge cannot read, read before the base's pointer.
+      if (branch === 'main') continue;
+      const first = run(t, r, ['7', '--check', '--json'], { files: { ...stale, 'acme/notes@main:.aidrian/config.json': broken, [`acme/notes@${branch}:.aidrian.json`]: text }, view });
+      assert.equal(first.code, 1, `${name}, the default branch unreadable: ${first.err.join('\n')}`);
+      assert.deepEqual([json(first).reason, json(first).why], ['team', got.why], `${name}, the default branch unreadable`);
     }
   }
 });

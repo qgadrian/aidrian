@@ -976,6 +976,80 @@ test('a security mark merged in during a step that reuses a pass result from an 
   }, 'the posted copy');
 });
 
+// ---- The tail of a finished step (run.mjs closeOut), shared by the clean-merge carry ----
+
+// Another machine's write of the posted copy that marks R1-1 security, after this step read the pull request.
+function markPosted(r) {
+  const remote = readLocalState(r.project, 7);
+  remote.index['R1-1'].security = true;
+  remote.revision += 3;
+  summaryComment(r).body = summaryBody(remote, null, 'x', OPEN);
+}
+// The contrived medium at the medium finding's place: the same finding, which the table now accepts.
+const acceptedMedium = { ...mediumFinding, likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+
+test('the tail with inline posting off reads the posted copy again, and takes in its security mark', async (t) => {
+  // process-proof: the posted copy is the summary comment a real step wrote on a real head, under the default publish settings.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  await retriedOnMark(r, await r.step({ exec: async () => (markPosted(r), found(contrivedFinding)) }), 'inline off');
+});
+
+test('the tail whose read of the posted copy fails keeps the posted record, and saves the retry, not received', async (t) => {
+  // process-proof: the kept record is the summary comment a real step wrote on a real head.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  const before = summaryComment(r).body;
+  const { conversationComments } = r.forge;
+  const step = await r.step({ exec: async () => {
+    r.forge.conversationComments = () => { throw new Error('HTTP 502'); };
+    return found(contrivedFinding);
+  } });
+  r.forge.conversationComments = conversationComments;
+  assert.deepEqual([step.status, step.retry_recommended], ['incomplete', true]);
+  assert.match(step.summary_error, /the posted review record could not be read again before the publish \(HTTP 502\)/u);
+  assert.match(step.reason, /could not be read again/u);
+  assert.equal(summaryComment(r).body, before, 'the posted record is left as it was');
+  assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete', 'this machine`s merge guard reads no received');
+});
+
+test('a clean-merge carry that takes in a security mark deletes the existing public comment with the finding`s text', async (t) => {
+  // process-proof: the carry needs a real reviewed head, a real base to merge, and the comment a real step posted.
+  const r = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  const posts = inlineForge(r);
+  r.forge.visibility = () => 'PUBLIC';
+  assert.deepEqual((await r.step({ exec: async () => found(mediumFinding) })).inline_review.threads, ['R1-1']);
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  assert.equal((await r.step({ exec: async () => found(acceptedMedium) })).status, 'received');
+  assert.ok(posts.reviewComments.some((each) => each.id === 1000 && each.body.includes('It should stay 1.')), 'the public comment holds the text');
+  mergeBase(r);
+  const { pull } = r.forge;
+  r.forge.pull = (...args) => (markPosted(r), pull(...args));
+  const carried = await r.step({ exec: () => assert.fail('no reviewer runs on a carried review') });
+  r.forge.pull = pull;
+  assert.ok((carried.comment_deletes?.deleted ?? []).some((each) => each.finding === 'R1-1' && each.id === 1000), JSON.stringify(carried.comment_deletes));
+  assert.ok(!posts.reviewComments.some((each) => each.body.includes('It should stay 1.')), 'no comment with the text is left on the pull request');
+});
+
+test('a finding a security mark opens again in the tail is not answered as accepted on its thread', async (t) => {
+  // process-proof: the thread is the one a real step posted, and the mark reaches the posted copy while the next step runs.
+  const r = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  const posts = inlineForge(r);
+  assert.deepEqual((await r.step({ exec: async () => found(mediumFinding) })).inline_review.threads, ['R1-1']);
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  const step = await r.step({ exec: async () => (markPosted(r), found(acceptedMedium)) });
+  assert.notEqual(step.status, 'received');
+  assert.ok(!(step.replies?.replied ?? []).includes('R1-1'), JSON.stringify(step.replies));
+  assert.ok(!posts.reviewComments.some((each) => each.in_reply_to_id === 1000), 'no acceptance reply on the thread');
+  assert.equal(readLocalState(r.project, 7).index['R1-1'].state, 'open');
+});
+
 test('two writers: a comment another write posts after the step read the marked posts, merged in and marked security, is read and deleted, not called gone', async (t) => {
   const r = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
   const posts = inlineForge(r);

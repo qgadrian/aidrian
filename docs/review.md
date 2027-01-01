@@ -943,7 +943,9 @@ reads, so it never causes `fix_required` or `round_limit` alone.
   `open` is never below the listed findings that block. So an attest that gives counts alone over the kept list, and
   already leaves the outside finding out, is not lowered a second time when the next step flags that finding again.
   One exception: when such an attest also counts a finding its list does not name as open, the next step can subtract
-  that unlisted blocker, since the floor counts only listed findings; the gate-level attest still holds the merge.
+  that unlisted blocker, since the floor counts only listed findings. Only a separate gate-level attest, `aidrian pr
+  attest` without `--pass`, still holds the merge then: `attest --pass` records the pass alone and writes no gate-level
+  record, so without one the next step's `received` is what the merge checks read.
 - **Security and medium fixes stay blocking.** A finding marked `security`, one of `high` or `critical` severity, one
   from a pass the plan holds to the security reviewer, which marks every finding it reports, and one of `medium`
   severity the table says to fix (`fix_now`) or has not rated (`needs_axis`, or no disposition at all, as an exec
@@ -2698,8 +2700,11 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   merge base. A fix in a quiet push gets that push alone, and a rebased head gets a range git can show. An entry closed
   as `fixed` or `not_reported` posts no title on any repository.
 - *Two writers.* A step writes the record whole under local cooperative locks, and each write keeps what a write it did not read made in
-  the index, as it merges `pending`: before every write, from this machine's record on disk, and, with
-  `review.publish.inline` on, from the pull request's posted record, read again just before the step posts. For an id
+  the index, as it merges `pending`: before every write, from this machine's record on disk, and, whatever
+  `review.publish.inline` says, from the pull request's posted record, read again just before a finished step or a clean
+  merge's carry posts anything or saves its outcome. When that read fails, the step publishes no summary, so the posted
+  record stays as it was, a `received` is saved as the retry (`incomplete` with `retry_recommended`, the reason naming
+  the failed read), and `summary_error` says so. For an id
   both hold as one finding (no two different mint marks), the security mark, which only widens, is kept, a `fixed` or
   `not_reported` state, with its `closed_in`, wins over one that is not, and a post another write mapped (`reviewId`,
   `commentId`, or `fallbackId`) is kept where this write maps none, and so is each reply another write set aside in
@@ -2747,8 +2752,9 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   reading the checks again from it.
   A `received` outcome is checked once more against the passes' counts after the write normalizes the record: a
   security mark merged in from the posted copy or from this machine's record, on a reviewed head or a clean merge
-  that carries a review, can make a finding the step accepted block again and raise its pass's `open` count. With
-  inline posting on, a clean merge's carry reads the posted copy again before it saves, as every finished step does.
+  that carries a review, can make a finding the step accepted block again and raise its pass's `open` count. A clean
+  merge's carry ends as every finished step does: it reads the posted copy again, sweeps, and normalizes the record
+  before it answers any thread, so a finding a mark opened again is never answered as accepted.
   When a pass of the plan then holds a blocking finding in the record, judged by the record's own count, including a
   result reused from an earlier head, which the step no longer reuses once its count is above 0, the step saves the
   same retry, with those passes as `recorded_meanwhile`, never `received` beside an open finding.
@@ -3008,7 +3014,8 @@ Neither holds the finding's title or body, but a notification email the forge al
   step stops for a held record, from this machine's record alone and with no write, before a stop for a finding with
   no text, and before a stop for a local commit past the pull request's head. A step that sets the mark itself, through what its own reviewers report, its plan, or the ids it gives
   late, and goes on to its result, deletes in that same step: the delete runs again when the step finishes, before it
-  posts anything or writes the record. It skips a comment it already deleted, failed to delete, or left to another
+  posts anything or writes the record. So does a clean merge's carry, and that second sweep also reaches a mark another
+  machine's posted record brought in the read just before it. It skips a comment it already deleted, failed to delete, or left to another
   member's machine; one it kept, such as one spared under `"full"` for holding none of a finding's text, is checked
   again against every finding that is a security finding by then. A step that stops early after
   its plan note or late ids set a mark (`too_large`, `unsatisfied`, `none_needed`) posts nothing and publishes no

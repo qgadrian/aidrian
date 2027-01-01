@@ -23,7 +23,6 @@ import { isFindingId, MAX_COUNTER, notedPlan, recordFindings, scopeFindings } fr
 import { deleteOwn, handledKeys } from './delete.mjs';
 import { mappedPosts } from './markers.mjs';
 import { fillThreads, raiseFloor, readMarked } from './inline.mjs';
-import { answerThreads } from './replies.mjs';
 import { gitPaths, trackedSet, untextedBlocking } from './publish.mjs';
 import { closingRange, fromInside, postContext, readReading } from './dispatch.mjs';
 import { acceptByBody } from './settled.mjs';
@@ -337,23 +336,20 @@ export async function prepareStep(s) {
     }
   }
   if (baseMerge?.clean) {
-    // A carried review saves a finished outcome, so it first takes in what another machine's write of the posted record
-    // marked meanwhile, as a finished step does (run.mjs mergePosted): settle then judges the passes on the marked record.
-    s.mergePosted();
-    // A carried review answers the closed findings' threads as a finished step does (replies.mjs answerThreads), before
-    // the record is written, so their marks are kept and posted.
-    const replies = onPr ? answerThreads(s) : null;
+    // A carried review saves a finished outcome, so it ends as a finished step does (run.mjs closeOut): it takes in what
+    // another machine's write of the posted record marked meanwhile, sweeps for that mark, and answers the closed
+    // findings' threads on the normalized record, before the record is written, so their marks are kept and posted.
+    // settle then judges the passes on the marked record.
     const merge = humanMerge(countedFor(state, head, { status: 'received', head, carried_from: reviewedHead }));
-    const carried = settle({
-      ...(replies ? { replies } : {}), ...(merge ? { human_merge: merge } : {}),
+    const carried = settle(s.closeOut({
+      ...(merge ? { human_merge: merge } : {}),
       status: 'received', pr: n, repo, head, base, carried_from: reviewedHead, carried_base: mergedBase, round: state.rounds.length, depth: 'none',
       max_rounds: roundCap({ baseline: opts.maxRounds ?? cap, granted: grantedRounds(state, 'plan', policy, null, closing) }).maxRounds,
       plan: { depth: 'none', reasons: [`a clean merge from ${info.baseRefName}: the review of ${reviewedHead.slice(0, 7)} carries to this head`], flows: [], stages: [] },
-    });
+    }));
     // Published as the review step publishes, so another machine's merge guard reads the same record, with the status
     // settle saved: the retry, when the write's normalization made a pass block again (run.mjs blockingPasses).
-    const summaryError = onPr ? publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, n, body), edit: (id, body) => forge.editComment(repo, id, body), viewer }, carried.status, post()) : null;
-    return summaryError ? { ...carried, summary_error: summaryError } : carried;
+    return onPr ? s.publishSummary(carried, () => publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, n, body), edit: (id, body) => forge.editComment(repo, id, body), viewer }, carried.status, post())) : carried;
   }
   // A head at the round cap that only caught up with the base branch since the last round's head (diff.mjs
   // baseCatchUp): the cap carries to it (run.mjs capReached), with no round and no extra-round question, unless the

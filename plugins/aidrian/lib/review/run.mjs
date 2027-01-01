@@ -38,7 +38,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
-import { blocks, isFindingId, isOutside, LATE_ACCEPTED, notedPlan, recordingId, TABLE_ACCEPTED } from './findings.mjs';
+import { blocks, isFindingId, isOutside, LATE_ACCEPTED, normalizeFindings, notedPlan, recordingId, TABLE_ACCEPTED } from './findings.mjs';
 import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
@@ -102,7 +102,8 @@ async function stepOnce(opts, { project, config, env = process.env, forge = forg
     finish: (status, extra) => finish(s, status, extra),
     capReached: (extra) => capReached(s, extra),
     quotaStop: (pass, stage, reason, extra) => quotaStop(s, pass, stage, reason, extra),
-    mergePosted: () => mergePosted(s),
+    closeOut: (result) => closeOut(s, result),
+    publishSummary: (result, write) => publishSummary(s, result, write),
   });
   const ended = await prepareStep(s);
   const result = ended ?? await runStages(s);
@@ -300,8 +301,11 @@ function settle(s, result) {
   // takeRecorded), or kept in a record a clean merge carries, can make a finding it accepted block, and raise its pass's
   // `open` count. Both merge gates trust a finished outcome, so the step saves the retry, whose next step decides on
   // the marked record.
+  // A `received` whose tail could not read the posted record again (closeOut) may stand on a copy another machine's mark
+  // made stale: it is saved as the retry too.
   const decide = (taken) => {
-    if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
+    if (s.rereadError && result.status === 'received') retryInstead(result, [], `${s.rereadError}: run the step again`);
+    else if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
     else if (result.status === 'received') {
       const holding = blockingPasses(s, state);
       if (holding.length) retryInstead(result, holding);
@@ -333,13 +337,13 @@ const KEPT = ['pr', 'repo', 'head', 'base', 'depth', 'round', 'max_rounds', 'eng
 
 // `result`, in place, as the step's retry once another command recorded `taken` while it ran, pass results by their ids
 // and `extensions` for the extension checks (state.mjs takeRecorded): `incomplete` with `retry_recommended`, so no merge
-// counts it as finished and no owed review is answered by it.
-export function retryInstead(result, taken) {
+// counts it as finished and no owed review is answered by it. `reason`, when given, replaces the default one.
+export function retryInstead(result, taken, reason = null) {
   const kept = Object.fromEntries(KEPT.filter((key) => result[key] !== undefined).map((key) => [key, result[key]]));
   for (const key of Object.keys(result)) delete result[key];
   return Object.assign(result, kept, {
-    status: 'incomplete', reason: `another command recorded ${taken.join(', ')} while the step ran, which the step decided without: run the step again`,
-    retry_recommended: true, recorded_meanwhile: taken,
+    status: 'incomplete', reason: reason ?? `another command recorded ${taken.join(', ')} while the step ran, which the step decided without: run the step again`,
+    retry_recommended: true, ...(taken.length ? { recorded_meanwhile: taken } : {}),
   });
 }
 
@@ -390,32 +394,66 @@ export const preExisting = (passes, resultFor) => passes.flatMap((pass) => {
   }));
 });
 
-// With inline posting on, what another machine's write of the posted record closed, marked, or mapped in the finding
-// index while this step ran, read again from the pull request just before this step posts or saves a finished outcome
-// (finish, and step.mjs's clean-merge carry; state.mjs mergeIndex): no
-// finding gets a second thread because a write that mapped its first was lost. A copy that is not private by the step's
+// What another machine's write of the posted record closed, marked, or mapped in the finding index while this step ran,
+// read again from the pull request just before this step posts or saves a finished outcome, whether inline posting is
+// on or off (closeOut; state.mjs mergeIndex): no finding gets a second thread because a write that mapped its first was
+// lost, and no security mark is lost to a publish of this step's older copy. A copy that is not private by the step's
 // reading is never built on (readRecord): from it the merge takes only what a restart from it would, the security marks
 // of this machine's own findings, by id and mint mark, and the forge's ids of their posts, which hold no text; never a
-// closed state. A read that fails merges nothing.
+// closed state. A read that fails merges nothing and sets `s.rereadError`: the step then publishes no summary, which
+// keeps the posted record, and saves no `received` (settle).
 function mergePosted(s) {
   if (!s.onPr) return;
-  const context = s.post();
-  if (context.publish?.inline !== true) return;
+  const own = isPrivate(s.post().reading);
   let comments;
   try {
     comments = s.forge.conversationComments(s.repo, s.n);
-  } catch {
+  } catch (error) {
+    s.rereadError = `the posted review record could not be read again before the publish (${error.message}): the summary comment was left as it was`;
     return;
   }
   const posted = stateFromComment(summaryComment(comments)?.body, s.n);
-  const own = isPrivate(context.reading);
   if (posted) mergeIndex(s.state, posted, removedPosts(s.deletes), { closed: own, strict: !own });
+}
+
+// The one tail of every step that saves a finished outcome, `finish` and step.mjs's clean-merge carry, onto `result`:
+// the posted index read again (mergePosted), the delete sweep over the record that read gives, for a security mark it
+// or the step set after the first sweep (step.mjs sweep), skipping every comment the first one dealt with, and the
+// record normalized as the write will (findings.mjs normalizeFindings), so a finding a mark opened again is answered as
+// open, never as accepted. Then, on the pull request, a step that hands findings back posts its new blocking ones as one
+// review on the head (`open`, review.publish.inline), and every step answers each closed finding's thread that still
+// lacks its reply or its resolve (review.publish.replies), whatever its status, so one a step could not answer is tried
+// again by the next; `replies.unanswered` names those.
+function closeOut(s, result, open = null) {
+  mergePosted(s);
+  if (typeof s.sweep === 'function') s.deletes = mergeDeletes(s.deletes, s.sweep(s.state, s.onPr ? 'posted' : 'local', s.deletes));
+  normalizeFindings(s.state);
+  if (!s.onPr) return result;
+  const inline = Array.isArray(open) ? postInline(s, open) : null;
+  if (inline) result.inline_review = inline;
+  const replies = answerThreads(s);
+  if (replies) result.replies = replies;
+  return result;
+}
+
+// The summary comment's write, `write()`, after closeOut: none when the posted record could not be read again, so a
+// stale copy never replaces it. Either error is the result's `summary_error`.
+function publishSummary(s, result, write) {
+  let error = s.rereadError ?? null;
+  if (!error) {
+    try {
+      error = write() ?? null;
+    } catch (thrown) {
+      error = thrown.message;
+    }
+  }
+  if (error) result.summary_error = error;
+  return result;
 }
 
 // `flows` is the list the result prints, when it holds more than the round keeps (capReached).
 function finish(s, status, extra, flows = extra.flows) {
   const { forge, repo, n, head, base, onPr, summary, state, plan, passes, resultFor, fallbacks, keptSignoffs, maxRounds, flowStatus, disputesOf, outsideClosed, approvalPath, approvals } = s;
-  mergePosted(s);
   answerRequests(s);
   noteFindings(s, extra);
   // § Proportion's signals (lib/review/proportion.mjs), read after noteFindings, so this round's own findings are in
@@ -423,22 +461,9 @@ function finish(s, status, extra, flows = extra.flows) {
   const proportion = status === 'fix_required' ? proportionOf(s) : null;
   // `round_kept`: a quiet push kept the round (lib/review/stages.mjs), the head it moved from and why.
   const result = { status, pr: n, repo, head, base, depth: plan.depth, round: state.rounds.length, ...(s.roundKept ? { round_kept: s.roundKept } : {}), max_rounds: maxRounds, engine: plan.engine, ...extra, ...(proportion ? { proportion } : {}), ...(flows ? { flows } : {}) };
-  // A security mark this step set itself, after its first sweep (an exec pass's findings, the plan note, the ids given
-  // late, each through the twin rule), is deleted for in this same step, before anything posts or the record is written:
-  // the same sweep, over the step's final record, skipping every comment the first one dealt with.
-  if (typeof s.sweep === 'function') s.deletes = mergeDeletes(s.deletes, s.sweep(state, onPr ? 'posted' : 'local', s.deletes));
-  // A step that hands findings back as open posts its new blocking ones as one review on the head (review.publish.inline),
-  // and notes where each went in the finding index before the record is written.
-  if (s.onPr && Array.isArray(extra.open)) {
-    const inline = postInline(s, extra.open);
-    if (inline) result.inline_review = inline;
-  }
-  // Every step answers each closed finding's thread that still lacks its reply or its resolve (review.publish.replies),
-  // whatever its status, so one a step could not answer is tried again by the next; `replies.unanswered` names those.
-  if (s.onPr) {
-    const replies = answerThreads(s);
-    if (replies) result.replies = replies;
-  }
+  // A security mark this step set itself (an exec pass's findings, the plan note, the ids given late, each through the
+  // twin rule) is deleted for by the tail's sweep, before anything posts or the record is written.
+  closeOut(s, result, extra.open);
   // The residual rows the session copies into the pull request body pass the text decision: a finding whose text it
   // withholds is named by its id, and its row anchors nothing.
   const late = lateResiduals(passes, resultFor);
@@ -479,11 +504,9 @@ function finish(s, status, extra, flows = extra.flows) {
   settleCaptures(s);
   if (onPr) {
     const body = summaryBody(state, { ...plan, flows: plan.flows.map((flow) => ({ ...flow, signed: flowStatus(flow).signed, humanSigned: keptSignoffs.has(flow.id) })) }, result.status, { ...s.post(), diffPaths: new Set((s.changes ?? []).map((change) => change.file)) });
-    try {
+    publishSummary(s, result, () => {
       writeSummary(summary, (id) => forge.editComment(repo, id, body), () => forge.postComment(repo, n, body));
-    } catch (error) {
-      result.summary_error = error.message;
-    }
+    });
   }
   result.plan = { depth: plan.depth, reasons: plan.reasons, flows: plan.flows.map((flow) => flow.id), stages: plan.stages.map((stage) => ({ name: stage.name, passes: stage.passes.map((pass) => pass.id) })) };
   return result;

@@ -89,7 +89,8 @@ function shellMayBeLocal(rsh, invocation) {
   return value.dynamic === true || !isRemoteShell(value.text.trim().split(/\s+/u)[0]);
 }
 // The path part of a remote operand, `.` when it names none, as `host:` lands in the folder the other side starts in.
-const remotePart = (token) => ({ ...token, text: token.text.slice(SHELL_REMOTE.exec(token.text)[0].length) || '.' });
+// A quote around the host, as in `"~host:~/x"`, marks the word, not the path cut from it: that path loses the mark.
+const remotePart = (token) => ({ ...unmarked(token), text: token.text.slice(SHELL_REMOTE.exec(token.text)[0].length) || '.' });
 
 // A write target as the shell reads a leading `~`: `~` and `~/x` are in the home folder, not in the shell's folder.
 // `~user` stays as written, and so does a token marked `literal`, cut from inside a word or built by this rule: the shell

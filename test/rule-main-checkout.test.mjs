@@ -246,6 +246,20 @@ test('a path joined to a folder reads its tilde as it did before the quoted-tild
   assert.deepEqual(texts("ruby -i.bak -pe x '~/a.js'"), ['~/a.js', '/h/a.js.bak'], 'a backup reads the tilde as before');
 });
 
+// The path cut from a quoted remote operand, as in `"~host:~/src/app.js"`, is no word read alone: its `~` is the home
+// folder the remote shell's side expands. HOME is the main checkout, so each remote-shell form writes a tracked file.
+test('a remote path cut from a quoted rsync operand reads its tilde as the home folder', (t) => {
+  const home = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = home;
+  });
+  const { base, repo } = fixture(t);
+  process.env.HOME = repo;
+  for (const command of ['rsync -a -e ./sh a "~host:~/src/app.js"', 'rsync -a --rsh=./sh a "~host:~/src/app.js"', 'RSYNC_RSH=./sh rsync -a a "~host:~/src/app.js"']) {
+    assert.match(check(command, { cwd: base, env: { HOME: repo } }) ?? '', /^Blocked/u, command);
+  }
+});
+
 test('in a repository whose git folder is separate, the main checkout is still guarded', (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-guard-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));

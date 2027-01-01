@@ -1239,7 +1239,9 @@ shows nothing of the bot's was answered: a finding that lived only in a review b
 reason, with that flag true, no review by the bot of any commit of the pull request may have its finding in its body
 alone: one that is neither an approval nor dismissed and has no inline comment, since no resolved thread answers it.
 So two conditions apply: a review of the head must be an approval with no inline comment, while a review of an earlier
-commit holds nothing once each of its inline comments' threads is resolved, or once it was dismissed. The bot's pass
+commit holds nothing once each of its inline comments' threads is resolved. Dismissal takes a review out of the
+body-only check alone: a dismissed review with no inline comment holds nothing, while the thread of each inline comment
+of a dismissed review must still be resolved, like every other bot thread. The bot's pass
 then has no open finding, the signal carries `clean` and `settled_finding`, and every step result that counts the
 answer, a clean base merge that carries it included, carries `human_merge`: one line that says the card still records an
 earlier finding, that the bot has nothing left to fix, and that the Human merges, because [merge trust](#merge-trust)

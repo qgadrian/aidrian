@@ -308,7 +308,10 @@ whatever the config says, and `background` only when the config says `"backgroun
    other bytes, an edit of the same brief or another brief, starts nothing until the host's own listing shows the
    started session as done. It prints `continue: none` and a `fallback:` line that names that session, what the listing
    said, and how to open it, and arms no clear beside it. A listing that gives no answer, or does not name that session,
-   counts as still running, as does a session the host lists as failed or stopped. The refusal lifts once the host
+   counts as still running, as does a session the host lists as failed or stopped. The listing names the session by
+   the full id the record holds: a record that holds only the short id a host printed, as when its listing lagged,
+   names none, since another session can share that prefix, so it counts as running until it lapses
+   ([Claude Code](providers/claude-code.md#the-background-route)). The refusal lifts once the host
    lists the session as done, or when the record lapses; a person can resume the brief by hand at any time.
    The gate checks this at its hold, just before the host would start a session, so a start that cannot run for
    another reason, such as no host command on PATH, still names that reason, and arms no clear while the record lives.

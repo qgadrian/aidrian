@@ -1983,7 +1983,7 @@ test('Claude Code answers a problem when claude is not on PATH and when the list
   assert.ok(oneLine(listBackground(failed).problem));
 });
 
-test('Claude Code held matches a full id, a printed short id, and no row, from one listing read', () => {
+test('Claude Code held matches a full id and no row, and cannot say for a printed short id alone, from one listing read', () => {
   const { run, calls, resolve } = agentsListing(ROWS_2_1_331);
   const sessions = [
     { id: '42cf8d0a', session: BLOCKED },
@@ -1996,13 +1996,13 @@ test('Claude Code held matches a full id, a printed short id, and no row, from o
     { id: '' },
     {},
   ];
-  assert.deepEqual(heldSessions({ sessions, env: {}, run, resolve }), { held: [true, true, true, true, false, false, true, null, null] },
-    'the full id decides when given; a short id matches the row id or the start of its session id; an interactive row is no background session');
+  assert.deepEqual(heldSessions({ sessions, env: {}, run, resolve }), { held: [true, true, null, null, false, false, true, null, null] },
+    'the full id decides when given; a short id alone names no row, as another session can share it; an interactive row is no background session');
   assert.deepEqual(calls, [['agents', '--json']]);
 });
 
 test('Claude Code held is unknown, never false, for a session no row names while a row of the listing cannot be read', () => {
-  const sessions = [{ id: '42cf8d0a', session: BLOCKED }, { id: 'ffff0000' }, { id: '0badf00d', session: OWN }];
+  const sessions = [{ id: '42cf8d0a', session: BLOCKED }, { id: 'ffff0000', session: 'ffff0000-1111-4222-8333-444455556666' }, { id: '0badf00d', session: OWN }];
   const ask = (rows) => { const { run, resolve } = agentsListing(rows); return heldSessions({ sessions, env: {}, run, resolve }).held; };
   assert.deepEqual(ask(ROWS_2_1_331), [true, false, false], 'every row reads, the interactive one left out');
   for (const row of [null, 'ffff0000', {}, { kind: 'background', state: 'working' }, { kind: 'background', sessionId: '?' }, { sessionId: 'ffff0000-1111-4222-8333-444455556666' }, { kind: 'other', sessionId: 'ffff0000-1111-4222-8333-444455556666' }]) {
@@ -2019,7 +2019,7 @@ test('Claude Code\'s adapter answers backgroundList and backgroundHeld through a
   const { run, calls } = agentsListing(ROWS_2_1_331);
   const env = { PATH: bin };
   assert.deepEqual(backgroundList(claudeCode, { env, run }).sessions.map(({ id, idle }) => [id, idle]), [['306d6ea0', false], ['42cf8d0a', true], ['189eaf3d', true], ['48fd3d0f', false]]);
-  assert.deepEqual(backgroundHeld(claudeCode, { sessions: [{ id: '189eaf3d', session: DONE }, { id: 'ffff0000' }], env, run }), { held: [true, false] });
+  assert.deepEqual(backgroundHeld(claudeCode, { sessions: [{ id: '189eaf3d', session: DONE }, { id: 'ffff0000', session: 'ffff0000-1111-4222-8333-444455556666' }], env, run }), { held: [true, false] });
   assert.deepEqual(calls, [['agents', '--json'], ['agents', '--json']]);
   const { stop, stopLine } = claudeCode.capabilities.backgroundSessions;
   assert.equal(stop, undefined, 'no harness command stops a held session through this capability: `aidrian sessions prune` prints the stop line');

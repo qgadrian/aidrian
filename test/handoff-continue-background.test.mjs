@@ -22,7 +22,7 @@ import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, del
 import { handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { CHAIN_CEILING, chainOwner, CLAIM_AGE, MAY_HAVE_COMPACTED, OWNED_ELSEWHERE, claimStart, dropClaim, keepClaim, launchBusy, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { claudeOnPath, readAsked, sessionEnded, sessionMode, sessionModel, startBackground, startChoice, startFolder as adapterFolder, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
+import { claudeOnPath, heldSessions, readAsked, sessionEnded, sessionFinished, sessionMode, sessionModel, startBackground, startChoice, startFolder as adapterFolder, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
@@ -707,7 +707,10 @@ test('a name a shell would read is passed as one argument and never printed: the
 
 // A start that printed the short id `abcd1234`, after which the listing holds `rows` as new background sessions in the
 // start folder, each with the `id` and name its case gives, or none: the session startBackground binds.
-function boundBy(t, rows) {
+const boundBy = (t, rows) => launchedBy(t, rows).session;
+
+// The same start, and startBackground's whole answer: the record the gate keeps of it.
+function launchedBy(t, rows) {
   const setting = setup(t);
   const { run: fakeListing } = fakeRun({ own: setting.dir, lag: Infinity });
   let begun = false;
@@ -717,8 +720,21 @@ function boundBy(t, rows) {
     if (args[0] !== 'agents' || !begun) return answer;
     return { ...answer, stdout: JSON.stringify([...JSON.parse(answer.stdout), ...rows.map((row) => ({ kind: 'background', cwd: setting.dir, ...row }))]) };
   };
-  return startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run, start: judgedFolder(setting, run) }).session;
+  return startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run, start: judgedFolder(setting, run) });
 }
+
+// The launch rejected the one row under the printed id for its name, and the session it started is still unlisted: the
+// end checks and the held read must not take that row, done, for the record's session, or a second continuation starts.
+test('a record the launch bound to no row, as the only one under its printed id has another name, reads as neither ended nor held', (t) => {
+  const other = { id: 'abcd1234', sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' };
+  const record = launchedBy(t, [other]);
+  assert.deepEqual([record.id, record.session], ['abcd1234', null], 'the launch kept the printed id alone');
+  const listing = () => ({ status: 0, stdout: JSON.stringify([{ ...other, kind: 'background', state: 'done', status: 'idle' }]), stderr: '' });
+  const ask = { id: record.id, session: record.session, env: {}, run: listing, resolve: () => '/bin/claude' };
+  assert.equal(sessionEnded(ask), false, 'the handoff gate counts it running');
+  assert.equal(sessionFinished(ask), false, 'a project run counts it running');
+  assert.deepEqual(heldSessions({ sessions: [{ id: record.id, session: record.session }], env: {}, run: listing, resolve: () => '/bin/claude' }).held, [null], 'whether the host holds it is unknown');
+});
 
 test('a launched session binds by its id prefix only when its name is the launch\'s: of two that start with the printed id, the one named so', (t) => {
   const named = 'abcd1234-0000-4000-8000-00000000000b';
@@ -966,7 +982,7 @@ test('the host reads a started session as ended only when every row that names i
   const ended = (rows, record) => sessionEnded({ ...record, env: {}, run: answer(rows), resolve: () => '/bin/claude' });
   const done = { id: 'abcd1234', sessionId: NEW_SESSION, kind: 'background', state: 'done' };
   assert.equal(ended([done], { id: 'abcd1234', session: NEW_SESSION }), true);
-  assert.equal(ended([done], { id: 'abcd1234', session: null }), true, 'by the short id the start printed');
+  assert.equal(ended([done], { id: 'abcd1234', session: null }), false, 'the short id the start printed alone names no row, even its own');
   assert.equal(ended([{ ...done, state: 'working' }], { id: 'abcd1234', session: NEW_SESSION }), false);
   assert.equal(ended([{ ...done, state: undefined }], { id: 'abcd1234', session: NEW_SESSION }), false, 'no state is no end');
   assert.equal(ended([done, { ...done, sessionId: `${NEW_SESSION.slice(0, 8)}-other`, id: undefined, state: 'working' }], { id: 'abcd1234', session: null }), false, 'a short id that names a running session too');

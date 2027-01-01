@@ -229,9 +229,22 @@ test('a commit in an attempt clone runs no project git hook, and the commit guar
   const linked = commit(work, as(STARTED[0].session));
   assert.deepEqual(ran().slice(2), [['user', realpathSync(work)]], 'a user-level hooksPath reaches the clone');
   assert.deepEqual([linked.status, linked.stderr], [0, ''], 'linked: the commit guard lets the commit run and reads every input');
+  // The guard still judges a linked clone's commit: a staged conflict marker there is refused, for that alone, so the
+  // clean commit above passed the main-checkout check rather than skipping the guard.
+  writeFileSync(path.join(work, 'conflict.txt'), '<<<<<<< ours\n');
+  // process-proof: the conflict check reads the real index, so the line must be staged by git
+  execFileSync('git', ['-C', work, 'add', 'conflict.txt']);
+  // process-proof: the guard judges a linked clone's staged lines when git runs it there
+  const marked = commit(work, as(STARTED[0].session));
+  assert.equal(marked.status, 1, 'linked: a staged conflict marker is refused');
+  assert.match(marked.stderr, /^aidrian pre-commit: conflict\.txt:1 adds a conflict marker/mu);
+  assert.doesNotMatch(marked.stderr, MAIN_CHECKOUT, 'linked: for the marker alone');
+  // process-proof: the marker leaves the index again, so the rows below judge a clean commit
+  execFileSync('git', ['-C', work, 'rm', '-q', '--cached', 'conflict.txt']);
+  rmSync(path.join(work, 'conflict.txt'));
   // process-proof: the same commit in a session with no mark, so the link is unconfirmed, as a confined sandbox reads it
   const unlinkedRun = commit(work, as(STARTED[1].session));
-  assert.equal(ran().length, 4, 'the hook ran for the second commit too');
+  assert.equal(ran().length, 5, 'the hook ran for each commit in the clone');
   assert.equal(unlinkedRun.status, 1, 'unlinked: the commit guard refuses the commit');
   assert.match(unlinkedRun.stderr, /^aidrian pre-commit: this is the main checkout, which sessions share/mu, 'unlinked: the wrong answer, reported for its own issue');
   // The reader behind it, in this process: the same two answers, each from a checkout it read.

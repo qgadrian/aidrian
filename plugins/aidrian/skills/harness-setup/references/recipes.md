@@ -160,12 +160,15 @@ Never report the guards as live: no config file shows a registration took effect
   aggregate gate with a leading `=`, the whole name, such as `=🎭 E2E` beside the shards `🎭 E2E Shard 1/6` … `6/6`:
   as a part it would require each shard too, which no `conditionalChecks` entry can then let skip (docs/config.md
   § Naming a check).
-  With none found, leave the key out, and the report says auto-merge stays off until it names one.
+  With none found, leave the key out, and the report says auto-merge stays off until it names one, or, where the
+  project's CI runs off the forge, such as a pre-push hook, until both branches set `github.checks` `"none"` and
+  `testing.fullSuite` names that CI's command (docs/config.md § No forge checks).
 - `github.conditionalChecks`: put the checks a path filter may turn off in place of the angle-bracket placeholder,
   such as a job that runs only on a change to its own paths. With none, leave the placeholder as it is: no check may
   skip then, since no check name can contain it, and one that skips fails the pull request as an unexpected skip.
   Never replace it with the empty list, which lets any check the required entries do not name skip and still read
-  ready. Leave the key out only where `github.requiredChecks` is left out too, and say so in the report either way.
+  ready. Leave the key out only where `github.requiredChecks` is left out too, as beside `github.checks` `"none"`, and
+  say so in the report either way.
 - `full-autonomy`, `full-autonomy-solo`, and `autopilot`: put the project's web screens in place of the placeholder target in `review.visual.targets`,
   one target per group of screens, each with its files' globs and the routes that show them. Where the file path says the
   route, give `routeFrom` (a `re:` pattern and a route template) in place of listed routes, so a new screen needs no

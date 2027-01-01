@@ -9,7 +9,9 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { processUid } from '../plugins/aidrian/lib/fs.mjs';
-import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { projectAt, projectCheckouts, stateDir } from '../plugins/aidrian/lib/project.mjs';
+import { appendCheckRuns, checkRows } from '../plugins/aidrian/lib/check-runs.mjs';
+import { sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
 import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
@@ -735,13 +737,26 @@ test('for a session no Human attends, the merge guard asks auto-merge`s policy o
   off({}, /this machine has not opted in to auto-merge/u);
 });
 
+// A passing run of `command` at the files `tree`, as the hook files it in a session folder of the project's state: the
+// record the "none" lift reads as a head's proof (pr-auto-merge.mjs headRunProblem).
+function ranSuite(r, { command = 'npm test', output = 'ℹ pass 12\nℹ fail 0\n', exitZero = true, tree = HEAD } = {}) {
+  const rows = checkRows({ command, cwd: r.dir, output, exitZero, tree: () => ({ tree, trackedTree: tree, untrackedCode: [] }) });
+  assert.ok(appendCheckRuns(sessionFolder(stateDir(r.project), 'suite-session', { checkouts: projectCheckouts(r.project) }), rows));
+}
+
 test('for a session no Human attends, the merge guard passes an empty requiredChecks only where both branches declare github.checks "none"', (t) => {
-  // process-proof: the guard reads the machine's switch and the working copy from a real checkout
   const none = JSON.stringify(configOf({ github: { checks: 'none', autoMerge: TEAM } }));
+  // process-proof: the guard reads the machine's switch, the working copy, and the check-run record from a real checkout
   const r = repo(t, JSON.parse(none));
   r.record(forged());
   const at = (over = {}, base = none) => trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: null, config: base } }, base: 'release', ...over });
-  assert.equal(merge(r, MERGE, { trail: at() }), null, 'no check on the forge, declared on both branches');
+  // No run of the suite on the head's files: the forge shows nothing, and nothing on this machine proves the head.
+  assert.match(merge(r, MERGE, { trail: at() }) ?? '', /no passing run of `npm test` or `npm run test` \(testing\.fullSuite on the default branch\) is on this machine's record for the files of head abcdef1/u);
+  // A run on other files, as a head the forge made by bringing the branch up to date has, proves nothing of this head.
+  ranSuite(r, { tree: OLD });
+  assert.match(merge(r, MERGE, { trail: at() }) ?? '', /no passing run of `npm test`/u, 'a run on another tree');
+  ranSuite(r);
+  assert.equal(merge(r, MERGE, { trail: at() }), null, 'no check on the forge, declared on both branches, the suite passed on the head');
   // A check the forge does report is still judged.
   assert.match(merge(r, MERGE, { trail: at({ checks: { head: HEAD, rows: [{ name: 'deploy', state: 'FAILURE' }], complete: true } }) }) ?? '', /are failing/u);
   assert.match(merge(r, MERGE, { trail: at({ checks: { head: HEAD, rows: [{ name: 'deploy', state: 'IN_PROGRESS' }], complete: true } }) }) ?? '', /are pending/u);
@@ -749,6 +764,15 @@ test('for a session no Human attends, the merge guard passes an empty requiredCh
   const expected = JSON.stringify(configOf({ github: { autoMerge: TEAM } }));
   assert.match(merge(r, MERGE, { trail: at({}, expected) }) ?? '', /names no required checks/u);
   assert.match(merge(r, MERGE, { trail: at({ branches: { default: { name: 'main', pointer: null, config: expected, knowledge: null }, base: { name: 'release', pointer: null, config: none } } }) }) ?? '', /names no required checks/u);
+  // Read strictly: a base that pairs "none" with a required check, whose empty default-branch list would otherwise
+  // pass, and one whose pointer does not parse, so the permissive reader falls back to the default folder's "none".
+  const contradicting = JSON.stringify(configOf({ github: { checks: 'none', requiredChecks: ['test'], autoMerge: TEAM } }));
+  assert.match(merge(r, MERGE, { trail: at({}, contradicting) }) ?? '', /names no required checks/u, 'a base that pairs "none" with a required check');
+  const brokenPointer = at({ branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: '{ "dir": ', config: none } } });
+  assert.match(merge(r, MERGE, { trail: brokenPointer }) ?? '', /names no required checks/u, 'a base pointer that does not parse');
+  // A base with no config, or one that does not parse, allows no auto-merge, so the team check refuses first.
+  assert.match(merge(r, MERGE, { trail: at({}, null) }) ?? '', /the team does not allow auto-merge/u, 'a base with no config');
+  assert.match(merge(r, MERGE, { trail: at({}, '{ "version": 1') }) ?? '', /the team does not allow auto-merge/u, 'a base config that does not parse');
 });
 
 test('for a session no Human attends, a committed github.autoMerge.default of "on" is no consent from this machine', (t) => {

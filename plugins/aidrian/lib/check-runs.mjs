@@ -1139,6 +1139,15 @@ const atTree = (run, tree) => tree === null || run.tree === tree || (run.tracked
 const supports = (run, { key, counts }, tree) => run.command === key && run.status === 'passed' && run.pass !== 0
   && atTree(run, tree) && counts.every((count) => count === run.pass);
 
+// The record keys of `testing.fullSuite`, as a row of a run of one holds its command.
+export const suiteKeys = (testing = {}) => [...new Set((testing.fullSuite ?? []).map(keyOfText).filter(Boolean))];
+
+// Whether the row `run` is of one of the full suites `keys` (suiteKeys) that passed, with more than 0 passes when it
+// printed a count, in a folder its command told, with no file changing while it ran, on exactly the files of the tree
+// `tree`, as supports holds a claim to a tree: the merge gate's proof of a head where no check runs on the forge.
+export const suitePassedAt = (run, tree, keys) => typeof tree === 'string' && keys.includes(run.command) && run.status === 'passed'
+  && run.pass !== 0 && !unplaced(run) && run.filesChanged !== true && atTree(run, tree);
+
 // Whether a row is of a run that passed with no pass count the record could read, and what a claim that states one is told.
 const uncounted = (run) => run.status === 'passed' && typeof run.pass !== 'number';
 const COUNT_UNREAD = 'A run of it passed but showed no count the record can read, as when its output goes to a file, so it supports ' +

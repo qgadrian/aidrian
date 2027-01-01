@@ -896,7 +896,7 @@ test('the recipe says what each key actually does, and claims no key that turns 
   // Both of these were wrong against the gate's own code, each in the generous direction, so each is held to the path
   // that decides it rather than to the recipe's intent.
   assert.ok(text.includes('An **empty** list is a refusal, not a free pass'), 'an empty required-checks list reads as requiring nothing again');
-  assert.match(read('plugins/aidrian/lib/pr-auto-merge.mjs'), /if \(!policy\.requiredChecks\.length && !declaresNoChecks\(\{ policy: config, basePolicy: base \}\)\) yield `the default branch names no required checks/u,
+  assert.match(read('plugins/aidrian/lib/pr-auto-merge.mjs'), /if \(!policy\.requiredChecks\.length\) \{\n\s+if \(!declaresNoChecks\(policies\)\) yield `the default branch names no required checks/u,
     'the gate no longer refuses an empty required-checks list, or lifts it on something other than github.checks "none", so re-read the recipe');
   assert.ok(text.includes('The one exception is a default branch and base that both declare `github.checks` `"none"`'),
     'the recipe no longer names the one declaration that lifts the empty-list refusal');

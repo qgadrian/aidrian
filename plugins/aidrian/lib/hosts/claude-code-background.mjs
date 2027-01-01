@@ -348,12 +348,15 @@ function withoutCounts(own, chain) {
 }
 
 // The new session's name: the handing-off session's, without the count a hop gave it, else the slug, then
-// ` · <chain>`, within 100 characters.
+// ` · <chain>`, within 100 characters. The cut falls before a character it would split, such as an emoji: half of one
+// reaches `claude` as U+FFFD, so the name the host lists would never equal the one newSession compares.
 function sessionName(own, slug, chain) {
   const suffix = ` · ${chain}`;
   const bare = typeof own === 'string' && NAME.test(own) ? withoutCounts(own, chain) : '';
   const base = NAME.test(bare) ? bare : slug;
-  return `${base.slice(0, 100 - suffix.length).trimEnd()}${suffix}`;
+  let cut = base.slice(0, 100 - suffix.length);
+  if (/[\ud800-\udbff]$/u.test(cut)) cut = cut.slice(0, -1);
+  return `${cut.trimEnd()}${suffix}`;
 }
 
 // How the Human looks at the session `id`: `claude attach <id>` first, and its name when it is plain text and `unique`.

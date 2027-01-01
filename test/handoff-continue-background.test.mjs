@@ -706,7 +706,7 @@ test('a name a shell would read is passed as one argument and never printed: the
 });
 
 // A start that printed the short id `abcd1234`, after which the listing holds `rows` as new background sessions in the
-// start folder, none with an exact `id`: the session startBackground binds.
+// start folder, each with the `id` and name its case gives, or none: the session startBackground binds.
 function boundBy(t, rows) {
   const setting = setup(t);
   const { run: fakeListing } = fakeRun({ own: setting.dir, lag: Infinity });
@@ -730,6 +730,23 @@ test('a launched session binds by its id prefix only when its name is the launch
 
 test('a listed session whose id starts with the printed id but whose name is not the launch\'s is not bound', (t) => {
   assert.equal(boundBy(t, [{ sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' }]), null);
+});
+
+// A name cut to fit 100 characters is cut at a whole character: a cut through an emoji would leave half of it, which
+// reaches `claude` as U+FFFD, so the name the host lists would never equal the one the launch compares.
+test('a name cut through an emoji is cut before it, and the session the host lists under it is bound', (t) => {
+  const setting = setup(t);
+  const { run: hostListing, calls } = fakeRun({ name: `${'a'.repeat(95)}\u{1F600}b`, own: setting.dir });
+  // The host lists each name as it received it, through UTF-8, as a child process's arguments reach it.
+  const run = (command, args, options) => {
+    const answer = hostListing(command, args, options);
+    if (args[0] !== 'agents') return answer;
+    const rows = JSON.parse(answer.stdout).map((row) => ({ ...row, name: Buffer.from(row.name, 'utf8').toString('utf8') }));
+    return { ...answer, stdout: JSON.stringify(rows) };
+  };
+  const started = startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run, start: judgedFolder(setting, run) });
+  assert.equal(bgCalls(calls)[0].args[2], `${'a'.repeat(95)} · 1`, 'no half of the emoji is passed');
+  assert.equal(started.session, NEW_SESSION);
 });
 
 // A short id is a prefix too: a row that carries the printed id as its own `id` under another name is not bound either.

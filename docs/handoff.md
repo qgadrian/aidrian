@@ -590,7 +590,8 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    Before the host starts anything, the gate files a pending mark that names the sessions the host lists then, so the
    hooks hold the new session from its first call, in any folder, before the host lists its id (Limits, below); with
    no pending mark, nothing starts. The new
-   session takes the handing-off session's name with ` · <continuation>` after it, within 100 characters, and its agent
+   session takes the handing-off session's name with ` · <continuation>` after it, within 100 characters, cut before
+   any character the limit would split, such as an emoji, so the host lists the very name the start passed, and its agent
    and permission mode when the host tells them; with no usable name, the brief's slug. The start asks for a model and
    an effort too, each on its own: the handing-off session's when the host adapter can tell it, else the one
    [`session.handoff.models`](config.md#handoff-models) of the base branch names for this host, else none, so the

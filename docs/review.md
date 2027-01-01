@@ -944,11 +944,13 @@ reads, so it never causes `fix_required` or `round_limit` alone.
   already leaves the outside finding out, is not lowered a second time when the next step flags that finding again.
 - **Security and medium fixes stay blocking.** A finding marked `security`, one of `high` or `critical` severity, one
   from a pass the plan holds to the security reviewer, which marks every finding it reports, and one of `medium`
-  severity the table says to fix (`fix_now`) block wherever their file is. Only a `low` finding, or a `medium` one the
-  table does not say to fix, can be outside the change. A blocking one is fixed or waived by the Human, as everywhere
-  else ([The reviewer's axes](#the-reviewers-axes)). A mark or a `fix_now` that arrives after the step classified a
-  finding, as a security twin's mark or a later round's reading does, makes it block from that write on: its pass
-  counts it open, its index entry opens, and the next step takes the flag off.
+  severity the table says to fix (`fix_now`) or has not rated (`needs_axis`, or no disposition at all, as an exec
+  reviewer's finding the table did not accept) block wherever their file is.
+  Only a `low` finding, or a `medium` one the table rated and does not say to fix, can be outside the change.
+  A blocking one is fixed or waived by the Human, as everywhere else ([The reviewer's axes](#the-reviewers-axes)).
+  A mark or a `fix_now` that arrives after the step classified a finding, as a security twin's mark or a later round's
+  reading does, makes it block from that write on: its pass counts it open, its index entry opens, and the next step
+  takes the flag off.
 - **Reported.** Every step result that runs the stages carries `pre_existing`, a list of `{ pass, id, title, file,
   line, severity }`, empty when there is none. The summary comment lists them per pass under **Outside this change
   (not counted)**. In the finding index the entry is `accepted` with `pre_existing: true`: its row reads

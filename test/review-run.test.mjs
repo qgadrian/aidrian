@@ -1703,9 +1703,11 @@ test('the round cap is the base branch\'s: an uncommitted edit to the working co
 
 // ---- Findings outside the change (docs/review.md#findings-outside-the-change) ----
 
-// A medium finding, one the table would not accept: it blocks wherever the change holds its file.
-const elsewhere = { ...finding, file: 'src/other.js', title: 'other reads a stale cache', severity: 'medium' };
+// A low finding, one the table would not accept: it blocks wherever the change holds its file. A medium one the table
+// has not rated blocks wherever its file is (findings.mjs staysBlocking).
+const elsewhere = { ...finding, file: 'src/other.js', title: 'other reads a stale cache', severity: 'low' };
 // A pull request that changes src/app.js alone, on a base that also holds src/other.js.
+// process-proof: the change is read by git diff against a real merge base, where src/other.js is on the base and untouched.
 const outsideRepo = (t, extra = {}) => repo(t, { baseFiles: { 'src/other.js': 'export const other = 1;\nexport const more = 2;\n' }, change: (write) => write('src/app.js', 'export const app = 2;\n'), ...extra });
 
 test('a finding in a file the base holds and the change does not touch is pre_existing: reported, never counted', async (t) => {
@@ -1713,16 +1715,17 @@ test('a finding in a file the base holds and the change does not touch is pre_ex
   const result = await r.step({ exec: async () => found(elsewhere) });
   const pass = readLocalState(r.project, 7).passes['engine:codex-local'];
   assert.deepEqual([result.status, pass.open, pass.findings, pass.list[0].pre_existing], ['received', 0, 1, true]);
-  assert.deepEqual(result.pre_existing, [{ pass: 'engine:codex-local', id: pass.list[0].id, title: elsewhere.title, file: 'src/other.js', line: 1, severity: 'medium' }]);
+  assert.deepEqual(result.pre_existing, [{ pass: 'engine:codex-local', id: pass.list[0].id, title: elsewhere.title, file: 'src/other.js', line: 1, severity: 'low' }]);
   assert.deepEqual([readLocalState(r.project, 7).index[pass.list[0].id].state, readLocalState(r.project, 7).index[pass.list[0].id].pre_existing], ['accepted', true]);
   const summary = summaryOf(r);
-  assert.match(summary, /\*\*Outside this change \(not counted\):\*\*\n- engine:codex-local on `[0-9a-f]{7}`: 1 outside this change, never counted open: `other reads a stale cache` \(`src\/other\.js`, medium\)/u);
+  assert.match(summary, /\*\*Outside this change \(not counted\):\*\*\n- engine:codex-local on `[0-9a-f]{7}`: 1 outside this change, never counted open: `other reads a stale cache` \(`src\/other\.js`, low\)/u);
 });
 
 test('a finding in the changed file blocks, on a changed line or an untouched one, and a reviewer\'s pre_existing is not read', async (t) => {
   const changedLine = outsideRepo(t);
   const a = await changedLine.step({ exec: async () => found({ ...elsewhere, file: 'src/app.js', pre_existing: true }) });
   assert.deepEqual([a.status, a.open[0].open, a.pre_existing], ['fix_required', 1, []]);
+  // process-proof: a real commit changes line one of src/app.js, so the finding on line three sits in a changed file.
   const untouched = repo(t, { baseFiles: { 'src/app.js': 'one\ntwo\nthree\n' }, change: (write) => write('src/app.js', 'ONE\ntwo\nthree\n') });
   const b = await untouched.step({ exec: async () => found({ ...elsewhere, file: 'src/app.js', line: 3 }) });
   assert.deepEqual([b.status, b.open[0].open], ['fix_required', 1], 'no line-range classification: the file is the change\'s');
@@ -1745,8 +1748,8 @@ test('a file the change deletes and re-adds with other content is the change\'s:
   assert.deepEqual([result.status, result.open[0].open, result.pre_existing], ['fix_required', 1, []]);
 });
 
-test('a high or security-marked finding outside the change still blocks', async (t) => {
-  for (const over of [{ severity: 'high' }, { security: true }]) {
+test('a high, security-marked, or unrated medium finding outside the change still blocks', async (t) => {
+  for (const over of [{ severity: 'high' }, { security: true }, { severity: 'medium' }]) {
     const r = outsideRepo(t);
     const result = await r.step({ exec: async () => found({ ...elsewhere, ...over }) });
     assert.deepEqual([result.status, result.pre_existing], ['fix_required', []], JSON.stringify(over));
@@ -1771,6 +1774,7 @@ test('a round holding a blocking finding and a pre_existing one counts only the 
 
 test('a counts-only attest over a kept list that leaves the outside finding out keeps the inside finding open on the next step', async (t) => {
   const flows = { booking: { files: ['src/booking/**'] } };
+  // process-proof: the next step reads the kept list and the change from real commits after a counts-only attest.
   const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'src/other.js': 'export const other = 1;\n' }, change: (write) => write('src/booking/a.js', '1\n') });
   const first = await r.step({ exec: clean });
   const [pass] = first.dispatch;
@@ -1787,6 +1791,7 @@ test('a counts-only attest over a kept list that leaves the outside finding out 
 
 test('an attested medium finding the table says to fix stays open outside the change; a low one beside it is pre_existing', async (t) => {
   const flows = { booking: { files: ['src/booking/**'] } };
+  // process-proof: the step classifies each attested finding by severity and disposition against a real change.
   const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'src/other.js': 'export const other = 1;\n' }, change: (write) => write('src/booking/a.js', '1\n') });
   const first = await r.step({ exec: clean });
   const [pass] = first.dispatch;
@@ -1809,6 +1814,7 @@ test('ownChange: a read of the change that fails names the read and git\'s reaso
 
 test('an attested finding outside the change blocks nothing; a push that changes its file opens it again and runs the pass', async (t) => {
   const flows = { booking: { files: ['src/booking/**'] } };
+  // process-proof: a later real commit to src/other.js puts the finding's file in the change and reopens it.
   const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'src/other.js': 'export const other = 1;\n' }, change: (write) => write('src/booking/a.js', '1\n') });
   const first = await r.step({ exec: clean });
   assert.equal(first.status, 'dispatch');

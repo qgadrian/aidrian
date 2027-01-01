@@ -299,10 +299,19 @@ export const outsideChange = (finding, changed) => changed instanceof Set && isO
 // A security finding: marked security, or rated critical or high.
 const securityFinding = (finding) => flagged(finding.security) || securitySeverity(finding.severity);
 
-// A finding that stays blocking wherever its file is: a security finding, or one of medium severity or higher that the table says to fix (fix_now). Only a low finding, or a medium one the table
-// does not say to fix, may lie outside the change.
+// The dispositions that keep a medium-or-higher finding blocking outside the change: one the table says to fix, and one
+// not rated yet (needs_axis), since every doubt keeps a finding open.
+const HELD_DISPOSITIONS = new Set(['fix_now', 'needs_axis']);
+
+// Whether a finding's disposition keeps it blocking at medium or higher: held (HELD_DISPOSITIONS), or none at all, as an
+// exec reviewer's finding the table did not accept is stored (execReading), read as not rated.
+const heldDisposition = (disposition) => typeof disposition !== 'string' || HELD_DISPOSITIONS.has(disposition);
+
+// A finding that stays blocking wherever its file is: a security finding, or one of medium severity or higher that the
+// table says to fix or has not rated (heldDisposition). Only a low finding, or a medium one the table rated and does
+// not say to fix, may lie outside the change.
 const staysBlocking = (finding) => securityFinding(finding)
-  || (finding.disposition === 'fix_now' && noHigher('medium', finding.severity));
+  || (heldDisposition(finding.disposition) && noHigher('medium', finding.severity));
 
 // Whether a recorded finding, or an index entry, reads as outside the pull request's own change: flagged `pre_existing`
 // and not one that stays blocking. A mark or a disposition can arrive after the classifier ran, as a security twin's

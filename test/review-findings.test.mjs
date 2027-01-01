@@ -418,7 +418,7 @@ const exec = (over) => ({ file: 'src/a.js', line: 3, title: 'Null check missing'
 
 test('outsideChange: only a finding with a file the change does not hold, read with a Set, and no security one', () => {
   const changed = new Set(['src/a.js']);
-  const outside = exec({ file: 'src/b.js' });
+  const outside = exec({ file: 'src/b.js', severity: 'low' });
   assert.equal(outsideChange(outside, changed), true);
   assert.equal(outsideChange(exec(), changed), false, 'a file the change holds, whatever the line');
   assert.equal(outsideChange(outside, null), false, 'no Set, as when the read failed: inside');
@@ -432,9 +432,15 @@ test('outsideChange: only a finding with a file the change does not hold, read w
   assert.equal(outsideChange({ ...outside, security: false }, changed), true);
   // A medium finding the table says to fix stays open wherever its file is; a low one, or a medium one the table does
   // not say to fix, is outside.
-  assert.equal(outsideChange({ ...outside, disposition: 'fix_now' }, changed), false, 'a medium fix_now finding');
+  assert.equal(outsideChange({ ...outside, severity: 'medium', disposition: 'fix_now' }, changed), false, 'a medium fix_now finding');
   assert.equal(outsideChange({ ...outside, severity: 'low', disposition: 'fix_now' }, changed), true, 'a low fix_now finding');
-  assert.equal(outsideChange({ ...outside, disposition: 'follow_up' }, changed), true, 'a medium follow_up finding');
+  assert.equal(outsideChange({ ...outside, severity: 'medium', disposition: 'follow_up' }, changed), true, 'a medium follow_up finding');
+  // One the table has not rated yet is a doubt, and stays open the same way; a low unrated one is outside.
+  assert.equal(outsideChange({ ...outside, severity: 'medium', disposition: 'needs_axis' }, changed), false, 'a medium needs_axis finding');
+  assert.equal(outsideChange({ ...outside, severity: 'low', disposition: 'needs_axis' }, changed), true, 'a low needs_axis finding');
+  assert.equal(isOutside({ ...outside, severity: 'medium', disposition: 'needs_axis', pre_existing: true }), false, 'a flag on a medium needs_axis finding reads as nothing');
+  assert.equal(outsideChange({ ...outside, severity: 'medium' }, changed), false, 'a medium finding with no disposition, as an exec reviewer\'s the table did not accept, is not rated');
+  assert.equal(outsideChange(outside, changed), true, 'a low one with no disposition is outside');
 });
 
 test('scopeFindings: a medium fix_now finding outside the change stays open and counted; a low one becomes pre_existing', () => {
@@ -449,20 +455,21 @@ test('scopeFindings: a medium fix_now finding outside the change stays open and 
 
 test('blocks: a pre_existing finding never blocks', () => {
   assert.equal(blocks(exec({ state: 'open' })), true);
-  assert.equal(blocks(exec({ state: 'open', pre_existing: true })), false);
+  assert.equal(blocks(exec({ severity: 'low', state: 'open', pre_existing: true })), false);
   assert.equal(blocks(exec({ state: 'open', pre_existing: 'yes' })), true, 'only true is the flag');
   // A mark a later write gives (a security twin, a kept re-record) makes the flag read as nothing at once.
   for (const over of [{ security: true }, { security: 'yes' }, { severity: 'high' }, { severity: 'critical' }]) {
-    assert.equal(blocks(exec({ state: 'open', pre_existing: true, ...over })), true, JSON.stringify(over));
-    assert.equal(isOutside(exec({ pre_existing: true, ...over })), false, JSON.stringify(over));
+    assert.equal(blocks(exec({ severity: 'low', state: 'open', pre_existing: true, ...over })), true, JSON.stringify(over));
+    assert.equal(isOutside(exec({ severity: 'low', pre_existing: true, ...over })), false, JSON.stringify(over));
   }
-  assert.equal(isOutside(exec({ pre_existing: true })), true);
+  assert.equal(isOutside(exec({ severity: 'low', pre_existing: true })), true);
+  assert.equal(blocks(exec({ state: 'open', pre_existing: true })), true, 'a medium one not rated reads the flag as nothing');
 });
 
 test('scopeFindings: a count attested over a kept list that already leaves the outside finding out is not lowered twice', () => {
   // A counts-only attest at the same head reuses the list, drops the flag (a fresh write), and counts the outside
   // finding as accepted: open 1 is the inside finding alone. The next step's sweep flags it again.
-  const result = { head: 'h', open: 1, list: [exec({ state: 'open' }), exec({ title: 'Outside', file: 'src/b.js', state: 'open' })] };
+  const result = { head: 'h', open: 1, list: [exec({ state: 'open' }), exec({ title: 'Outside', file: 'src/b.js', severity: 'low', state: 'open' })] };
   assert.equal(scopeFindings(result, new Set(['src/a.js'])), true);
   assert.deepEqual([result.list[1].pre_existing, blocks(result.list[0]), result.open], [true, true, 1], 'the inside finding still counts');
   assert.equal(scopeFindings(result, new Set(['src/a.js'])), false);
@@ -483,7 +490,7 @@ test('recordFindings: a finding flagged outside the change that a security twin 
 });
 
 test('scopeFindings: sets and clears the flag, moves open by the change in blocking count, and leaves a list-less result alone', () => {
-  const result = { head: 'h', open: 3, list: [exec({ file: 'src/b.js' }), exec(), exec({ file: 'src/b.js', severity: 'high' }), exec({ file: 'src/b.js', state: 'fixed' })] };
+  const result = { head: 'h', open: 3, list: [exec({ file: 'src/b.js', severity: 'low' }), exec(), exec({ file: 'src/b.js', severity: 'high' }), exec({ file: 'src/b.js', state: 'fixed' })] };
   assert.equal(scopeFindings(result, new Set(['src/a.js'])), true);
   assert.deepEqual([result.list.map((each) => each.pre_existing), result.open], [[true, undefined, undefined, undefined], 2]);
   assert.equal(scopeFindings(result, new Set(['src/a.js'])), false, 'the same set changes nothing');
@@ -506,7 +513,7 @@ test('scopeFindings: sets and clears the flag, moves open by the change in block
 
 test('recordFindings: a reviewer\'s pre_existing is dropped, `changed` classifies the recorded list, and the index entry reads accepted', () => {
   const state = recordWith(1);
-  const given = [exec({ pre_existing: true }), exec({ title: 'Outside', file: 'src/b.js', pre_existing: false })];
+  const given = [exec({ pre_existing: true }), exec({ title: 'Outside', file: 'src/b.js', severity: 'low', pre_existing: false })];
   const plain = recordFindings(state, 'p', { head: 'h', list: given, open: 2 }, { mint: true, paths: places() });
   assert.deepEqual([plain.list.map((each) => Object.hasOwn(each, 'pre_existing')), plain.open], [[false, false], 2], 'no reviewer or findings file sets it');
   const scoped = recordFindings(state, 'q', { head: 'h', list: given.map((each) => ({ ...each })), open: 2 }, { mint: true, paths: places(), changed: new Set(['src/a.js']) });

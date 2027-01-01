@@ -337,6 +337,7 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   // The variables are the ones Claude Code itself reads, HTTP_PROXY included and ALL_PROXY not, in the environment or
   // in settings.json's `env` over it, so the read is skipped exactly where Claude Code would use a proxy; one NO_PROXY
   // lifts for this host keeps the free read. A settings.json that cannot be read may set one, so it sends nothing.
+  // Accepted gap: managed (system-wide) settings are not read, so a proxy or NO_PROXY set only by policy is not seen.
   if (login.settingsUnreadable) why = 'settings.json cannot be read, so a proxy it may set is not ruled out, and the saved login is never sent through a proxy';
   else if (proxy) why = `${proxy} is set for api.anthropic.com, and the saved login is never sent through a proxy`;
   else if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;

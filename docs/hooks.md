@@ -35,7 +35,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished, beside the one [aidrian writes for a run of its own](#runs-that-outlast-a-call); on Codex and OpenCode, the dispatch log's [`draft_opened` and `draft_settled`](dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft) rows the [review-loop check](#review-loop-check) reads there | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks) and ledger fixtures | no |
 | Before a file edit | The [main-checkout rule](#main-checkout), when the project turns it on, then the [review-disposition rule](#review-dispositions), then the [terms rule](#terms) | Claude Code, Codex, OpenCode (opt-in); the review-disposition rule judges no `apply_patch` | yes |
 | Before `EnterWorktree` | In a subagent, a block: the tool would move the whole session into the worktree. In the main session, a block of entering an existing worktree (`path`): outside the repository's `.claude/worktrees/`, such as an `aidrian worktree new` worktree, the host asks the Human before that move whatever the permission rules say, and a session works in a linked worktree by absolute path instead | Claude Code | yes |
-| Before `AskUserQuestion` | A block when a question or option says "I", "me", "my", "you", or "your" (or a form of them, such as "I'm" or "yourself") outside code and quotes: [Names](config.md#names); and a block when a question asks whether to do more in the change at hand and an option recommends yes, as the [hand-back check](#hand-back-check) reads one | Claude Code | yes |
+| Before `AskUserQuestion` | A block when a question or option says "I", "me", "my", "you", or "your" (or a form of them, such as "I'm" or "yourself") outside code and quotes: [Names](config.md#names); and a block when a question names the change at hand and an option recommends yes, as the [hand-back check](#hand-back-check) reads one | Claude Code | yes |
 | Before a GitHub MCP comment | The [review gate](config.md#review-gate), when the project turns it on, and the review-round rule | Claude Code, Codex (its [GitHub connector is not live](providers/codex.md#github-through-the-app-connector)), OpenCode (opt-in direct calls only) | yes |
 | Before a GitHub MCP merge | The [merge guard](#merge-guard) | Claude Code, Codex (its [GitHub connector is not live](providers/codex.md#github-through-the-app-connector)), OpenCode (opt-in direct calls only) | yes |
 | Before a GitHub MCP call that marks a draft ready | The [ready hold](#ready-hold), in a project that runs product feedback, then the [ready checks hold](#ready-checks) | Claude Code, Codex ([not live](#where-the-ready-hold-is-verified)), OpenCode (opt-in direct calls, ready hold unverified) | yes |
@@ -3474,14 +3474,14 @@ do it, and how critical it is. It sends a turn back at most once ([Send-backs pe
   a Markdown example the message quotes is not work handed back, and a code block inside an item does not end its list.
 - An item counts as rated when it holds one of blocking, blocker, critical, high, medium, or low, in any case.
 
-With no such item, the same check sends back once a question for the Human about doing more in the change at hand,
+With no such item, the same check sends back once a question for the Human about the scope of the change at hand,
 one whose text up to its `?` names this pull request, the same one, or this branch, in a paragraph with a line that
 opens, past markup, with a recommendation of yes: "Recommended: yes", "**Recommendation:** yes", or "Yes (recommended)".
 A line that opens otherwise, such as "Not recommended: yes" or "No (recommended). Yes would grow the change.", is none. A paragraph is the lines
 between blank lines, as a quoted "Decision needed" block is one; two questions in one paragraph share its recommendation,
 the accepted residual of a send-back made once a turn. The reason quotes the question as data. The AI once asked whether to
 add a missing check to the pull request that fixed the bug class the check guards, and the Human answered that it should
-not have to ask. A gap the work finds in its own scope is a defect to fix there, through its owner; the Human is asked
+not have to ask. A question that recommends its own answer is acted on there, through its owner; the Human is asked
 only a real choice the work opens, such as a product behavior or a cost the scope did not plan. The question tool's hook
 refuses the same question asked there, as the rule `ask-scope`, when an option's own label recommends yes, such as
 "Yes (Recommended)"; a description is not read.

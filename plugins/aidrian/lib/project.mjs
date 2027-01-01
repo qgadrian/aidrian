@@ -345,12 +345,18 @@ export function configFiles(project) {
   return [...new Set(project.checkouts.flatMap((base) => names.map((name) => path.join(base, name))))];
 }
 
+// The git settings that change how every pathspec of a call reads.
+const PATHSPEC_ENV = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
+
 // The mode of the entry `commit` holds at exactly `name`, from the project root: '' when it holds none, and null when
 // there is no such commit here. The name is a literal path, never pathspec magic such as a leading colon, and only an
 // entry at that very path counts. The `:(literal)` magic rather than git's --literal-pathspecs keeps the question one
-// whose answer this process keeps (git-answers.mjs). Throws as committedConfigFile does.
+// whose answer this process keeps (git-answers.mjs). An inherited pathspec setting, such as GIT_LITERAL_PATHSPECS, would
+// read that magic as file name text and list nothing, so the read runs without them. Throws as committedConfigFile does.
 function committedMode(project, commit, name, git) {
-  const listed = runGit(['ls-tree', '-z', commit, '--', `:(literal)${name}`], project.root, git());
+  const options = git() ?? {};
+  const env = Object.fromEntries(Object.entries(options.env ?? process.env).filter(([key]) => !PATHSPEC_ENV.includes(key)));
+  const listed = runGit(['ls-tree', '-z', commit, '--', `:(literal)${name}`], project.root, { ...options, env });
   if (listed.status === 128) return null;
   if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${name} failed`);
   const entry = listed.stdout.split('\0').find((line) => line.includes('\t') && line.slice(line.indexOf('\t') + 1) === name);

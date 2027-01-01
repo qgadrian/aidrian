@@ -978,13 +978,14 @@ export function heldRevision(body) {
 // The revision of the hold a summary comment carries when another machine posted it, else null. A hold names the record
 // file that posted it, so it is this machine's only when `local`, this machine's record ({ writer, revision }), is that
 // file: no local write, however far it raises the revision, makes another machine's hold its own. A hold an earlier
-// release posted names none, and stops a record at a lower revision, as that release read it.
+// release posted names none, and stops a record at a lower revision, as that release read it, or at any revision up to
+// one a final reread on this machine already found held (`heldSeen`, run.mjs mergePosted).
 export function foreignHold(body, local) {
   const revision = heldRevision(body);
   if (revision === null) return null;
   const holder = whole(HOLDER).exec(endLines(body)[2] ?? '')?.[1] ?? null;
   if (holder !== null) return holder === local?.writer ? null : revision;
-  return (local?.revision ?? 0) < revision ? revision : null;
+  return (local?.revision ?? 0) < revision || revision <= (local?.heldSeen ?? -1) ? revision : null;
 }
 
 // Why a held summary comment holds its record: `check` when its held line says a text check could not run, else `size`.

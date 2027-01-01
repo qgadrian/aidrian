@@ -40,7 +40,7 @@ import { lastBotRoundOpen } from '../pr-await-review.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
 import { blocks, isFindingId, isOutside, LATE_ACCEPTED, normalizeFindings, notedPlan, recordingId, TABLE_ACCEPTED } from './findings.mjs';
-import { isPrivate, residualRows } from './publish.mjs';
+import { isPrivate, residualRows, untextedBlocking } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
 import { answerThreads } from './replies.mjs';
@@ -420,7 +420,17 @@ function mergePosted(s) {
   // Another machine's hold, as the opening read refuses one (state.mjs readRecord), is a failed read.
   const held = posted ? null : foreignHold(body, s.readAs);
   if (held !== null) {
+    // Kept on this machine's record, so the retry's write, whatever revision it reaches, never hides a hold that names
+    // no holder from the next opening read (state.mjs foreignHold).
+    s.state.heldSeen = Math.max(s.state.heldSeen ?? 0, held);
     s.rereadError = `the posted review record is held at revision ${held} by another machine: the summary comment was left as it was`;
+    return;
+  }
+  // A copy that is not private and holds an open, blocking finding this step has no text for holds, as the opening
+  // read refuses one (state.mjs readRecord): the step never replaces the summary that would have stopped it.
+  const untexted = posted && !own ? untextedBlocking(posted, s.state, Array.isArray(posted.planNote?.current) ? posted.planNote.current : null) : null;
+  if (untexted) {
+    s.rereadError = `the posted review record holds the open finding ${untexted}, whose text is on the machine that recorded it: the summary comment was left as it was`;
     return;
   }
   if (posted) mergeIndex(s.state, posted, removedPosts(s.deletes), { closed: own, strict: !own });

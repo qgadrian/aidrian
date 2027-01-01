@@ -6,11 +6,12 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { stateDir } from '../plugins/aidrian/lib/project.mjs';
+import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
+import { judgeMerge } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { closingRange, findingsFile, shellQuote } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { listedTo, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
-import { emptyState, heldRevision, readLocalState, recordFile, stateFromComment, summaryBody, summaryHeader, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { CHECK_HELD_LINE, emptyState, HELD_LINE, heldRevision, readLocalState, recordFile, stateFromComment, summaryBody, summaryHeader, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { check as checkSignoff } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
 import { loadTable } from '../plugins/aidrian/lib/finding-disposition.mjs';
@@ -1120,6 +1121,73 @@ test('a round cap whose final reread finds a newer hold saves the retry, never t
   assert.match(held.summary_error, /held at revision/u);
   const state = readLocalState(r.project, 7);
   assert.deepEqual([state.outcome.status, state.outcome.cap], ['incomplete', undefined], 'no cap evidence is saved for a waiver to honor');
+  // The hold names no holder, and the retry's write took this machine's record to its revision: the next step still refuses it.
+  assert.ok(state.revision >= read + 1, 'this machine`s record reached the hold`s revision');
+  const next = await r.step({ exec: () => assert.fail('no reviewer runs under the hold') });
+  assert.deepEqual([next.status, next.held], ['incomplete', read + 1], 'the next step still refuses the hold');
+});
+
+// Another machine's public copy, one revision past this machine's record, with an open, blocking finding R1-7 that this
+// machine holds no text for.
+function postUntexted(r) {
+  const remote = readLocalState(r.project, 7);
+  const [pass] = Object.keys(remote.passes);
+  const entry = { id: 'R1-7', mint: 'abcdef01', severity: 'medium', state: 'open', disposition: 'fix_now', pass };
+  remote.index = { ...remote.index, 'R1-7': entry };
+  remote.passes[pass] = { ...remote.passes[pass], list: [...(remote.passes[pass].list ?? []), { id: 'R1-7', mint: 'abcdef01', severity: 'medium', state: 'open', disposition: 'fix_now' }] };
+  remote.revision += 1;
+  summaryComment(r).body = summaryBody(remote, null, 'x', OPEN);
+  return summaryComment(r).body;
+}
+
+test('a public copy posted while the step ran, with a blocking finding the step has no text for, keeps the posted record and saves the retry: on a finish and on a clean-merge carry', async (t) => {
+  // process-proof: the posted copy replaces the summary a real step wrote on a real head, while the next step runs.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  r.forge.visibility = () => 'PUBLIC';
+  assert.equal((await r.step({ exec: clean })).status, 'received');
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  let posted;
+  const step = await r.step({ exec: async (...args) => ((posted = postUntexted(r)), clean(...args)) });
+  assert.deepEqual([step.status, step.retry_recommended], ['incomplete', true]);
+  assert.match(step.summary_error, /holds the open finding R1-7/u);
+  assert.equal(summaryComment(r).body, posted, 'the posted copy is left as it was');
+  assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete', 'this machine`s merge guard reads no received');
+
+  // process-proof: the carry needs a real reviewed head, a real base to merge, and the summary a real step posted.
+  const merged = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  merged.forge.visibility = () => 'PUBLIC';
+  assert.equal((await merged.step({ exec: clean })).status, 'received');
+  mergeBase(merged);
+  const { pull } = merged.forge;
+  let carriedPost;
+  merged.forge.pull = (...args) => ((carriedPost = postUntexted(merged)), pull(...args));
+  const carried = await merged.step({ exec: () => assert.fail('no reviewer runs on a carried review') });
+  merged.forge.pull = pull;
+  assert.deepEqual([carried.status, carried.retry_recommended, carried.depth], ['incomplete', true, 'none'], 'the carry, saved as the retry');
+  assert.match(carried.summary_error, /holds the open finding R1-7/u);
+  assert.equal(summaryComment(merged).body, carriedPost, 'the posted copy is left as it was');
+  assert.equal(readLocalState(merged.project, 7).outcome.status, 'incomplete');
+});
+
+test('another machine`s size or check hold on a head this machine recorded received is saved as the stop: the merge guard refuses the head', async (t) => {
+  // process-proof: the held comment replaces the summary a real step wrote on a real head.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  const first = await r.step({ exec: clean });
+  assert.equal(first.status, 'received');
+  const guard = () => judgeMerge({ project: projectAt(r.dir), pr: 7, head: first.head, viewPr: () => null, answers: [] });
+  const posted = summaryComment(r).body;
+  const { revision, outcome } = readLocalState(r.project, 7);
+  for (const line of [HELD_LINE, CHECK_HELD_LINE]) {
+    const state = readLocalState(r.project, 7);
+    writeLocalState(r.project, { ...state, outcome }, { repo: 'o/r', preserveRevision: true });
+    assert.equal(guard(), null, 'the received head merges');
+    summaryComment(r).body = holdComment(posted, revision - 1, OTHER).replace(HELD_LINE, line);
+    const held = await r.step({ exec: () => assert.fail('no reviewer runs under the hold') });
+    assert.deepEqual([held.status, held.held], ['incomplete', revision - 1]);
+    assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete', 'the stop is on this machine`s record');
+    assert.match(guard() ?? '', /incomplete/u, 'the merge guard refuses the held head');
+  }
 });
 
 test('a clean-merge carry that takes in a security mark deletes the existing public comment with the finding`s text', async (t) => {

@@ -215,11 +215,13 @@ export async function prepareStep(s) {
   // This machine's record of another repository with this number is left out: the step starts from the pull request's.
   const record = readRecord(project, n, comments, repo, readingOnce, { ignoreOther: true });
   if (record.held !== undefined) {
-    // From this machine's own record alone, and no write. A hold for another machine's finding notes the stop on this
-    // machine's record without raising its revision, so its merge guard keeps refusing the head.
-    s.deletes = sweep(record.own ?? readLocalState(project, n, repo), 'held');
+    // From this machine's own record alone, and no write but the stop, whatever the hold's cause, noted on the record
+    // this machine has without raising its revision, so its merge guard refuses the head whatever it recorded before.
+    // A machine with no record of its own starts none over a size or check hold.
+    const mine = record.own ?? readLocalState(project, n, repo);
+    s.deletes = sweep(mine, 'held');
     const reason = heldMessage(n, record.held, record.why, record.finding);
-    if (record.why === 'findings') noteLocalOutcome(project, n, repo, { status: 'incomplete', head, reason });
+    if (mine) noteLocalOutcome(project, n, repo, { status: 'incomplete', head, reason });
     return { status: 'incomplete', pr: n, repo, head, reason, held: record.held, retry_recommended: false };
   }
   // An inline comment an earlier step could not read back holds its review's id alone: its comment id is filled in from

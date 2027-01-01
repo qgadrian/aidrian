@@ -1167,7 +1167,9 @@ than the pull request's head, one whose head repository GitHub no longer names, 
 a deleted fork's, and one whose remote still names its repository's old name after a rename. The URL git fetches
 from (`git remote get-url <remote>`, after any `insteadOf` rewrite) must name the head repository on the pull request's
 own host: the same owner and name on another host, in a folder on disk, or behind an SSH host alias reviews the head
-GitHub reports too.
+GitHub reports too. So must every URL git pushes to (`git remote get-url --push --all <remote>`), since a push moves
+the tracking ref after pushing there: a `pushurl` or `pushInsteadOf` that sends pushes to another repository reviews
+the head GitHub reports. `aidrian pr await-review` trusts the tracking ref by the same shared check.
 The cap is `github.maxReviewRounds` as the base branch commits it, so an
 edit to the working copy's config cannot raise it. At the cap, [extra rounds](#extra-rounds) may grant one more, and under
 [full autonomy](config.md#the-closing-round) a fix pushed past the cap gets one closing round;
@@ -1401,7 +1403,7 @@ answer for a commit it does not adopt.
 `aidrian pr review`, `aidrian pr checks`, and `aidrian pr ready-wait` read the pull request's state with the head they
 already read, and on `MERGED` or `CLOSED` they exit with an error that names the frozen head, and for the review the
 branch's head too when the checkout is on a branch tracking the pull request's branch on a remote of its head
-repository and that branch's known upstream
+repository, its push URLs included ([Rounds](#rounds)), and that branch's known upstream
 tip descends from the frozen head (run from another branch, or after a rebase and force-push, the review names only the
 frozen head), and says what to do next: for a merged one, carry the later commits in a new pull request from the
 current base; for one closed unmerged, reopen it, or carry every commit its branch has that the base lacks, its own

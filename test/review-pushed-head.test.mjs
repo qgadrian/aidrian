@@ -229,6 +229,20 @@ test('the upstream counts only on a remote that names the head repository on the
     // process-proof: the no-tracking-remote case reads origin back at github.com's o/r, off the folder on disk.
     r.git('config', 'remote.origin.url', ORIGIN);
   });
+  await t.test('a pushurl naming another repository reads the report', () => {
+    // process-proof: git pushes origin to other/r, so origin/feat moves on a push the head repository never received.
+    r.git('config', 'remote.origin.pushurl', 'https://github.com/other/r.git');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the next cases push origin back to its fetch URL, github.com's o/r.
+    r.git('config', '--unset', 'remote.origin.pushurl');
+  });
+  await t.test('a pushInsteadOf rewrite that sends pushes to another repository reads the report', () => {
+    // process-proof: git still fetches origin from github.com's o/r, but pushes to ghe.example.com under this rewrite.
+    r.git('config', 'url.https://ghe.example.com/.pushInsteadOf', 'https://github.com/');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the next cases push origin to github.com's o/r again, with no push rewrite.
+    r.git('config', '--unset', 'url.https://ghe.example.com/.pushInsteadOf');
+  });
   await t.test('a branch with no tracking remote reads the report', () => {
     // process-proof: headToReview reads branch.feat.remote from git config, which this unset removes.
     r.git('config', '--unset', 'branch.feat.remote');

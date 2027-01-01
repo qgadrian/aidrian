@@ -3,8 +3,8 @@
 // this checkout's branch tracks the pull request's branch on a remote of its head repository, two local facts win over
 // a stale report, the same rule `aidrian pr await-review` follows: an upstream commit the reported head is a strict
 // ancestor of is the pull request's real head, and a local commit past that one is work not pushed yet, which the step
-// names instead of reviewing the older head. The URL git fetches from, after any `insteadOf` rewrite, must name the head
-// repository on the pull request's own host: the same owner and name on another host, or in a folder on disk, is
+// names instead of reviewing the older head. The URL git fetches from, after any `insteadOf` rewrite, and every URL it
+// pushes to, after any `pushurl` or `pushInsteadOf`, must name the head repository on the pull request's own host: the same owner and name on another host, or in a folder on disk, is
 // another repository. A checkout on any other
 // branch, such as one stacked on the pull request, or tracking a branch of the same name in another repository, such as
 // a fork's, reads the report. So does one whose pull request names no head repository, as a deleted fork's does, or
@@ -20,14 +20,28 @@ const line = (root, args) => {
   return result.status === 0 ? result.stdout.trim() || null : null;
 };
 
-// Whether checked-out branch `local` tracks `branch` on a remote whose URL names `headRepo` (`host/owner/name`). The
-// URL is the one git fetches from, `git remote get-url <remote>`, which applies `url.<base>.insteadOf` as
-// `aidrian pr await-review`'s pushedHead does, and remoteIdentity reads it: a network remote alone, with its host.
+// Whether `remote` fetches from and pushes to only URLs that `names(url)` accepts, through `run(args)`, one git call
+// returning its trimmed output or null. A push updates the tracking ref after pushing to the push URLs, which
+// `remote.<name>.pushurl` or `url.<base>.pushInsteadOf` can point at another repository, so the tracking ref names the
+// head repository's commit only when every one of them, `git remote get-url --push --all`, names that repository too.
+// Both readers of the pushed head, this step and `aidrian pr await-review`'s pushedHead, ask this one rule.
+export function remoteNamesOnly(run, remote, names) {
+  const fetch = remote ? run(['remote', 'get-url', remote]) : null;
+  const pushes = fetch ? run(['remote', 'get-url', '--push', '--all', remote])?.split('\n') ?? [] : [];
+  return Boolean(fetch) && names(fetch) && pushes.length > 0 && pushes.every((url) => names(url.trim()));
+}
+
+// Whether checked-out branch `local` tracks `branch` on a remote whose URLs name `headRepo` (`host/owner/name`). The
+// URLs are the ones git fetches from and pushes to, after `url.<base>.insteadOf` and `pushInsteadOf`, as
+// `aidrian pr await-review`'s pushedHead reads them, and remoteIdentity reads each: a network remote alone, with its host.
 function tracksHead(root, local, branch, headRepo) {
   if (line(root, ['config', `branch.${local}.merge`]) !== `refs/heads/${branch}`) return false;
   const remote = line(root, ['config', `branch.${local}.remote`]);
-  const identity = remote && remoteIdentity(line(root, ['remote', 'get-url', remote]));
-  return Boolean(identity) && `${identity.host}/${identity.path}` === headRepo.toLowerCase();
+  const names = (url) => {
+    const identity = remoteIdentity(url);
+    return Boolean(identity) && `${identity.host}/${identity.path}` === headRepo.toLowerCase();
+  };
+  return remoteNamesOnly((args) => line(root, args), remote, names);
 }
 
 // { head, unpushed? }: `head` is the commit to review, `unpushed` this checkout's HEAD when it is past that commit.

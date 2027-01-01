@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { replyCacheTtl } from '../aidrian-claude-mod/lib/cache-clock.mjs';
 import { transcriptKey } from './meter.mjs';
 
-// The end of the transcript read first, and the wider end read once when the reply is not in it, as when large tool
-// results were written after it. Both are bounded: a transcript can run to hundreds of megabytes.
+// The end of the transcript read first, and the wider end read once when the reply's written bucket is not in it, as
+// when large tool results were written after it or the request's write row was cut. Both are bounded: a transcript can run to hundreds of megabytes.
 export const TAIL_BYTES = 65_536;
 export const WIDE_TAIL_BYTES = 1_048_576;
 
@@ -90,7 +90,9 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
     try {
       let tail = await readTail(fs, path, tailBytes);
       answer = replyCacheTtl(tail.text, reply);
-      if (!answer.found && !tail.whole && wideTailBytes > tailBytes) {
+      // A partial tail answers for certain only with a written bucket: the target row can be inside it while the row of
+      // the same request that holds the write was cut, so anything less reads the wider end before it is concluded.
+      if (answer.source !== 'written' && !tail.whole && wideTailBytes > tailBytes) {
         tail = await readTail(fs, path, wideTailBytes);
         answer = replyCacheTtl(tail.text, reply);
       }

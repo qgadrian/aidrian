@@ -2085,8 +2085,9 @@ as `"claudeConfigDirs": ["~/.claude-work"]`, for a provider that rotates account
 `CLAUDE_CONFIG_DIR`. The lifetime is the bucket that request wrote tokens to, which is what the server
 did, else the `promptCacheRequested` it asked for, read from the rows of that reply's own request and
 never from the last row. The path is remembered per session and only the last 64 KB is read, once per
-new measured reply and on **Refresh cockpit**, never on the five-second clock; a reply further back
-takes one read of the last megabyte. A subagent's row reads its own session's transcript. OpenCode
+new measured reply and on **Refresh cockpit**, never on the five-second clock. When those 64 KB hold no
+written bucket for the request, because the reply is further back or the row with the write was cut,
+one read of the last megabyte comes before the requested value is taken. A subagent's row reads its own session's transcript. OpenCode
 subagents on Claude are separate SDK conversations and ask for one hour, like the root: the
 five-minute lifetime belongs to Claude Code's own internal subagents.
 

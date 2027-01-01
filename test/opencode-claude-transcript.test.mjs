@@ -101,3 +101,20 @@ test('only the end of the transcript is read, and a wider end once when the repl
   assert.deepEqual(await reader.lifetime('big early'), { key: 'big early', ttl: 3_600_000 });
   assert.deepEqual(counts.reads, [8192, 8192, (await stat(path.join(dir, 'projects', '-work-big', 'big.jsonl'))).size], 'an older reply takes one wider read');
 });
+
+test('a tail that holds the reply but not its request`s write reads wider before it settles for the requested value', async () => {
+  const filler = JSON.stringify({ type: 'user', uuid: 'u', message: { content: 'x'.repeat(4000) } });
+  const usage = (buckets) => ({ id: 'msg-shared', usage: buckets ? { cache_creation: buckets } : {} });
+  // One request, two rows: the first holds the five-minute write, the second, the reply's own row, only asks for 1h.
+  const write = JSON.stringify({ type: 'assistant', uuid: 'w', requestId: 'req-shared', promptCacheRequested: '1h', message: usage({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 50 }) });
+  const target = JSON.stringify({ type: 'assistant', uuid: 't', requestId: 'req-shared', promptCacheRequested: '1h', message: usage() });
+  const dir = configDir({ 'split.jsonl': [write, ...Array(10).fill(filler), target] });
+  const { counts, fs } = countingFs();
+  const reader = claudeTranscripts({ dirs: () => [dir], fs, tailBytes: 8192, wideTailBytes: 262_144 });
+  assert.deepEqual(await reader.lifetime('split t'), { key: 'split t', ttl: 300_000 }, 'the written bucket, not the requested hour');
+  assert.equal(counts.reads.length, 2, 'one tail read, then one wider read');
+
+  // Where the wider read also finds no write, the requested value stands.
+  const asked = configDir({ 'asked.jsonl': [...Array(10).fill(filler), target] });
+  assert.deepEqual(await claudeTranscripts({ dirs: () => [asked], tailBytes: 8192 }).lifetime('asked t'), { key: 'asked t', ttl: 3_600_000 });
+});

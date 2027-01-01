@@ -43,18 +43,18 @@ test('one reply`s cache lifetime is read by its own row, from every row of its r
     row('b', { requested: '1h', buckets: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 40 } }),
     '{"type":"user","uuid":"u"}',
   ].join('\n');
-  assert.deepEqual(replyCacheTtl(tail, 'a'), { found: true, ttl: 3_600_000 }, 'matched by the reply ID, not the last row');
-  assert.deepEqual(replyCacheTtl(tail, 'b'), { found: true, ttl: 300_000 }, 'the bucket that wrote wins over the lifetime asked for');
+  assert.deepEqual(replyCacheTtl(tail, 'a'), { found: true, ttl: 3_600_000, source: 'written' }, 'matched by the reply ID, not the last row');
+  assert.deepEqual(replyCacheTtl(tail, 'b'), { found: true, ttl: 300_000, source: 'written' }, 'the bucket that wrote wins over the lifetime asked for');
 
   // The named row carries no usage of its own; a later row of the same request holds the write.
   const split = [row('c1', { id: 'msg-c' }), row('c2', { id: 'msg-c', buckets: { ephemeral_1h_input_tokens: 7 } })].join('\n');
-  assert.deepEqual(replyCacheTtl(split, 'c1'), { found: true, ttl: 3_600_000 });
+  assert.deepEqual(replyCacheTtl(split, 'c1'), { found: true, ttl: 3_600_000, source: 'written' });
 
   const readOnly = row('d', { requested: '5m', buckets: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 } });
-  assert.deepEqual(replyCacheTtl(readOnly, 'd'), { found: true, ttl: 300_000 }, 'a reply that only read the cache keeps what it asked for');
-  assert.deepEqual(replyCacheTtl(row('e'), 'e'), { found: true, ttl: null }, 'a request that records neither is unknown, never an older value');
-  assert.deepEqual(replyCacheTtl(tail, 'missing'), { found: false, ttl: null });
-  assert.deepEqual(replyCacheTtl(tail, ''), { found: false, ttl: null });
+  assert.deepEqual(replyCacheTtl(readOnly, 'd'), { found: true, ttl: 300_000, source: 'requested' }, 'a reply that only read the cache keeps what it asked for');
+  assert.deepEqual(replyCacheTtl(row('e'), 'e'), { found: true, ttl: null, source: null }, 'a request that records neither is unknown, never an older value');
+  assert.deepEqual(replyCacheTtl(tail, 'missing'), { found: false, ttl: null, source: null });
+  assert.deepEqual(replyCacheTtl(tail, ''), { found: false, ttl: null, source: null });
 });
 
 // A response stream as turn.step's next(e) gives it: its chunks, then its result, on `result` too.

@@ -48,13 +48,17 @@ export function cacheTtlOf(tail) {
 // The prompt cache lifetime of one reply in `tail`, the row whose `uuid` is `replyID`, never the last row. One API
 // request is written as several rows that share `message.id` and `requestId`, and the named row may be any of them, so
 // the lifetime is read from every row of that request: the bucket that wrote tokens first, else `promptCacheRequested`.
-// Returns `{ found: false, ttl: null }` when no row in `tail` has that uuid, and `{ found: true, ttl: null }` when the
-// request records neither, so a caller can name which read failed rather than show an older value.
+// `source` says which: `written` for a bucket, `requested` for the value asked for. A caller that read only part of the
+// transcript can tell the two apart, since the write may sit in an earlier row of the same request that its part cut.
+// Returns `{ found: false, ttl: null, source: null }` when no row in `tail` has that uuid, and
+// `{ found: true, ttl: null, source: null }` when the request records neither, so a caller can name which read failed
+// rather than show an older value.
 export function replyCacheTtl(tail, replyID) {
-  if (typeof replyID !== 'string' || !replyID) return { found: false, ttl: null };
+  const none = (found) => ({ found, ttl: null, source: null });
+  if (typeof replyID !== 'string' || !replyID) return none(false);
   const rows = String(tail).split('\n').filter((line) => line.includes(replyID) || line.includes('"assistant"')).map(parseRow).filter(Boolean);
   const reply = rows.find((row) => row.uuid === replyID);
-  if (!reply) return { found: false, ttl: null };
+  if (!reply) return none(false);
   const messageID = reply.message?.id;
   const requestID = reply.requestId;
   const sameRequest = (row) => row === reply || (row.type === 'assistant' &&
@@ -62,13 +66,13 @@ export function replyCacheTtl(tail, replyID) {
   const request = rows.filter(sameRequest);
   for (const row of request) {
     const ttl = writtenTtl(row.message?.usage);
-    if (ttl !== null) return { found: true, ttl };
+    if (ttl !== null) return { found: true, ttl, source: 'written' };
   }
   for (const row of request) {
     const ttl = requestedTtl(row.promptCacheRequested);
-    if (ttl !== null) return { found: true, ttl };
+    if (ttl !== null) return { found: true, ttl, source: 'requested' };
   }
-  return { found: true, ttl: null };
+  return none(true);
 }
 
 export function cacheWords(left, none, suffix) {

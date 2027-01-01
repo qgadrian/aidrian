@@ -964,20 +964,20 @@ test('a session starts another background session only once the host lists the o
 test('a start known by its printed short id alone says that only the record\'s lapse lifts the refusal, as a done row under that id does not', (t) => {
   const setting = setup(t);
   passCheck(setting);
-  const lagging = fakeRun({ own: setting.dir, lag: Infinity });
-  assert.equal(gate(setting, { run: lagging.run }).out[0], 'continue: background');
+  const { run: lagged, calls } = fakeRun({ own: setting.dir, lag: Infinity });
+  assert.equal(gate(setting, { run: lagged }).out[0], 'continue: background');
   assert.equal(readStarted(setting.store, SESSION).session, null, 'the listing lagged, so the record holds the short id alone');
   const done = { id: 'abcd1234', sessionId: NEW_SESSION, name: 'harness-handoff · 1', kind: 'background', state: 'done', cwd: setting.dir };
   const run = (command, args, options) => (args[0] === 'agents' && args.includes('--all')
     ? { status: 0, stdout: JSON.stringify([done]), stderr: '' }
-    : lagging.run(command, args, options));
+    : lagged(command, args, options));
   rerun(setting, brief(0).replace('Ship it.', 'Ship it now.'));
   const refused = gate(setting, { run });
   assert.equal(refused.out[0], 'continue: none');
   assert.equal(refused.out[1].replace(/: `claude attach abcd1234`.*$/u, ''), `fallback: ${busyLine(false, undefined, true).replace(/: `claude attach abcd1234`.*$/u, '')}`);
   assert.doesNotMatch(refused.out[1], /host lists that session as done/u, 'no release the gate cannot see');
   assert.match(refused.out[1], /A person can resume the brief widget by hand/u);
-  assert.equal(bgCalls(lagging.calls).length, 1, 'one start');
+  assert.equal(bgCalls(calls).length, 1, 'one start');
 });
 
 test('a second start fails closed: a listing that gives no answer, or does not name the started session, refuses it', (t) => {

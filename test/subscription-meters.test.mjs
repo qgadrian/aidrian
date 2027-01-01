@@ -520,6 +520,33 @@ test('publish writes nothing, and keeps the reading on disk, when every window h
   assert.deepEqual(JSON.parse(await readFile(reading)), { at: sentAt, limits: [live] });
 });
 
+// Two publishers of one account, the mod's exchange and the refresh's direct read: one delayed between its decision and
+// its rename must not put its older reading over the newer one the other wrote meanwhile. The reading's own lock, held
+// here as another publisher would hold it, is what orders them, and the comparison is made once the lock is held.
+test('a publisher never writes a reading over a newer one, even one that landed while it waited for the lock', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const reading = file('anthropic', home, KEY_A);
+  const window = (percent) => ({ kind: 'seven_day', percent, resetsAt: Date.now() + 86400000 });
+  const now = Date.now();
+  assert.equal(await publish('anthropic', [window(10)], now - 60000, home, KEY_A), true);
+  assert.equal(await publish('anthropic', [window(20)], now - 120000, home, KEY_A), false, 'an older reading is not written');
+  assert.equal(JSON.parse(await readFile(reading, 'utf8')).limits[0].percent, 10);
+
+  // Another publisher holds the reading's lock: this one, newer than the reading on disk, waits rather than writes.
+  const lock = `${reading}.lock`;
+  await writeFile(lock, JSON.stringify({ pid: process.pid, host: hostname(), token: 'other-publisher', at: Date.now() }), { mode: 0o600 });
+  const waiting = publish('anthropic', [window(30)], now - 30000, home, KEY_A);
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  assert.equal(JSON.parse(await readFile(reading, 'utf8')).limits[0].percent, 10, 'nothing written while the lock is held');
+  // The other publisher lands a reading newer still, and lets go.
+  await writeFile(reading, JSON.stringify({ at: now, limits: [window(40)] }), { mode: 0o600 });
+  await rm(lock);
+  assert.equal(await waiting, false, 'compared with what is there once it holds the lock');
+  assert.equal(JSON.parse(await readFile(reading, 'utf8')).limits[0].percent, 40, 'the newer reading stands');
+  assert.equal((await readdir(join(home, '.cache', 'aidrian'))).some((name) => name.endsWith('.lock')), false, 'the lock is let go');
+});
+
 // A Claude reading is filed per account, under its key, and only a key of the one shape accountKey makes names a file:
 // anything else could lead a write out of the cache folder or onto another account's reading.
 test('the exchange files a Claude reading under its account key, and never returns one account`s for another', async t => {

@@ -26,15 +26,15 @@
 
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, existsSync, lstatSync, openSync, rmSync, writeSync } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { access, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir, hostname, tmpdir, userInfo } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
-import { ownOnlyFolder, pidRuns, readOwnSmall, readSmallJson } from './fs.mjs';
-import { loginOverride, readCredential } from './hosts/claude-code-account.mjs';
-import { usageRequest } from './hosts/claude-code-usage.mjs';
+import { ownOnlyFolder, readOwnSmall, releaseLock, takeLock } from './fs.mjs';
+import { credentialStore, loginOverride, readCredential } from './hosts/claude-code-account.mjs';
+import { proxyNamed, usageRequest } from './hosts/claude-code-usage.mjs';
 import { accountKey, file, publish, usageFile, usageState, windows } from './subscription-cache.mjs';
 import { usageLines } from './usage.mjs';
 
@@ -220,69 +220,6 @@ const print = (value) => {
 // The folder this command keeps its lock, its state and its run folder in, beside the reading it refreshes.
 const cacheDir = (home) => path.join(home, '.cache', 'aidrian');
 
-// Whether the lock at `lock` holds nothing any more. A holder of this host whose process is gone holds nothing, and no
-// lock holds past LOCK_STALE_MS, on any host: a home shared between machines can carry another's. The lock is read
-// without following a link (readSmallJson), and its own `at` counts only when it is a number no later than now; a lock
-// dated in the future, with no usable date, or that cannot be read at all is judged by its own lstat mtime instead, so
-// none of them holds for ever. A lock gone since the create that found it is nothing to take over, and taking it again
-// is what the caller does next.
-function lockStale(lock, now) {
-  let info;
-  try {
-    info = lstatSync(lock);
-  } catch (error) {
-    return error.code === 'ENOENT';
-  }
-  const holder = readSmallJson(lock);
-  if (holder?.host === hostname() && Number.isSafeInteger(holder.pid) && holder.pid > 0 && !pidRuns(holder.pid)) return true;
-  const at = Number.isFinite(holder?.at) && holder.at <= now ? holder.at : info.mtimeMs;
-  return now - at >= LOCK_STALE_MS;
-}
-
-// The lock, made directly rather than through openOwnFile, which answers null for every failure alike: only EEXIST is
-// another holder. { token } once it is this process's, or { status, reason } for the answer when it is not. A stale
-// lock is removed and the create tried once more; two callers taking over the same stale lock at once can both get
-// one, which is the residual this accepts rather than a second mechanism.
-function takeLock(lock, now) {
-  const token = randomUUID();
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    let fd;
-    try {
-      fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
-    } catch (error) {
-      if (error.code !== 'EEXIST') return { status: 'unavailable', reason: `the lock cannot be made: ${error.code ?? error.message}` };
-      if (attempt === 0 && lockStale(lock, now)) {
-        try {
-          rmSync(lock, { force: true });
-        } catch (removal) {
-          return { status: 'unavailable', reason: `a stale lock cannot be removed: ${removal.code ?? removal.message}` };
-        }
-        continue;
-      }
-      return { status: 'busy', reason: 'another refresh on this machine holds the lock' };
-    }
-    try {
-      writeSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), token, at: now }));
-    } catch (error) {
-      closeSync(fd);
-      rmSync(lock, { force: true });
-      return { status: 'unavailable', reason: `the lock cannot be written: ${error.code ?? error.message}` };
-    }
-    closeSync(fd);
-    return { token };
-  }
-  return { status: 'busy', reason: 'another refresh on this machine holds the lock' };
-}
-
-// Removes the lock only while it is still this process's own: one taken over meanwhile is its new holder's.
-function releaseLock(lock, token) {
-  try {
-    if (readSmallJson(lock)?.token === token) rmSync(lock, { force: true });
-  } catch {
-    // Left for the next caller to judge stale.
-  }
-}
-
 // The state the refresh keeps for one account beside its reading, anthropic-usage.<key>.json (subscription-cache.mjs
 // usageState): numbers only, so a backoff, a floor or a quiet holds for every caller on the machine signed in to that
 // account, and for no other account. `patch` is merged over what is there and the whole is written under the lock and
@@ -313,7 +250,7 @@ export const runFolderPath = () => path.join(tmpdir(), `aidrian-limits-run-${pro
 // A reason, with what kept the state after it from being recorded when something did.
 const withQuiet = (reason, { unsaved }) => (unsaved ? `${reason}; ${unsaved}` : reason);
 
-async function run(args, { exec = promisify(execFile), clock = Date.now, send, keychain, publishReading = publish } = {}) {
+async function run(args, { exec = promisify(execFile), clock = Date.now, send, keychain, publishReading = publish, judged } = {}) {
   let values;
   let positionals;
   try {
@@ -353,8 +290,11 @@ async function run(args, { exec = promisify(execFile), clock = Date.now, send, k
   const cache = cacheDir(home);
   if (!ownOnlyFolder(cache)) return print({ status: 'unavailable', spent: false, reason: 'the cache folder is not this user\'s plain folder', ...shown(null, clock()) });
   const lock = path.join(cache, 'anthropic-refresh.lock');
-  const held = takeLock(lock, clock());
-  if (!held.token) return print({ status: held.status, spent: false, reason: held.reason, ...shown(null, clock()) });
+  const held = takeLock(lock, clock(), { staleMs: LOCK_STALE_MS, judged });
+  if (!held.token) {
+    const reason = held.status === 'busy' ? 'another refresh on this machine holds the lock' : held.reason;
+    return print({ status: held.status, spent: false, reason, ...shown(null, clock()) });
+  }
   try {
     return await refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain, publishReading });
   } finally {
@@ -378,6 +318,10 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   // an account the saved one may not be, and bills a run.
   const login = loginOverride(process.env);
   if (login.override) return print({ status: 'unavailable', spent: false, reason: `${login.override}: that login answers no subscription window`, ...shown(before, now) });
+  // The login's store must be the account file's own profile whichever of the two paths then reads the account: a wait
+  // on the direct read is the account's, shared by every profile, so it is no reason to skip the check before a reply.
+  const store = credentialStore(process.env);
+  if (store.problem) return print({ status: 'unavailable', spent: false, reason: store.problem, ...shown(before, now) });
   const state = usageState(key, now, home);
   if (state.until > now) return print({ status: 'backoff', spent: false, reason: `the usage endpoint is not asked again until ${until(state.until)}`, ...shown(before, now) });
   // The stale line itself, for every caller alike, manual runs and schedules too: at most six direct reads an hour.
@@ -386,7 +330,11 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   }
 
   let why;
-  if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;
+  const proxy = proxyNamed(process.env);
+  // The direct read goes to the endpoint itself, never through a proxy, which would see the token; the reply goes the
+  // way Claude Code sends it, so on a network that is reached only through one the reply is what reads the account.
+  if (proxy) why = `${proxy} is set, and the saved login is never sent through a proxy`;
+  else if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;
   else if (state.directUntil > now) why = `the usage endpoint gave no usable answer in the last half hour; it is asked again from ${until(state.directUntil)}`;
   else {
     const direct = await directRead({ home, key, before, now, clock, send, keychain, publishReading });
@@ -439,7 +387,7 @@ async function directRead({ home, key, before, now, clock, send, keychain = syst
     const saved = await recordState(home, key, now, sent);
     // Windows that stand and a publish that wrote nothing: the reading was refused, not absent, so this is no `none`.
     if (usable.length > 0) {
-      return { answer: { status: 'failed', spent: false, reason: withQuiet('the reading was not written: the cache folder is not this user\'s plain folder, or a window reset before the write', saved), ...shown(before, done) } };
+      return { answer: { status: 'failed', spent: false, reason: withQuiet('the reading was not written: a newer one was there, the cache folder is not this user\'s plain folder, or a window reset before the write', saved), ...shown(before, done) } };
     }
     return { answer: { status: 'none', spent: false, reason: withQuiet('the usage endpoint answered no window that stands', saved), ...shown(before, done) } };
   }

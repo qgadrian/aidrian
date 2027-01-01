@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { link, mkdir, mkdtemp, realpath, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import test from 'node:test';
 import { inspect } from 'node:util';
 
@@ -169,6 +169,14 @@ test('the login is read only from the account file`s own profile, and the defaul
   const same = keychain({ [hashed(viaLink)]: login() });
   assert.ok((await readCredential({ HOME: home, CLAUDE_CONFIG_DIR: p, CLAUDE_SECURESTORAGE_CONFIG_DIR: viaLink }, { keychain: same.read })).credential, 'the same folder through a link');
   assert.deepEqual(same.asked, [hashed(viaLink)]);
+
+  // A relative folder names another profile from every folder it is read in, the same one included.
+  const here = relative(process.cwd(), p);
+  for (const [name, env] of [['CLAUDE_CONFIG_DIR', { HOME: home, CLAUDE_CONFIG_DIR: here }], ['CLAUDE_SECURESTORAGE_CONFIG_DIR', { HOME: home, CLAUDE_CONFIG_DIR: p, CLAUDE_SECURESTORAGE_CONFIG_DIR: here }]]) {
+    const store = keychain({ [hashed(here)]: login(), [DEFAULT_SERVICE]: login() });
+    assert.deepEqual(await readCredential(env, { keychain: store.read }), { refused: `${name} is not an absolute path` }, name);
+    assert.deepEqual(store.asked, [], `${name}: no keychain read`);
+  }
 
   const missing = keychain({ [DEFAULT_SERVICE]: login() });
   assert.deepEqual(await readCredential({ HOME: home, CLAUDE_CONFIG_DIR: p }, { keychain: missing.read }), { missing: true });

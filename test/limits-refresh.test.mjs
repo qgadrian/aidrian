@@ -15,6 +15,7 @@ import test from 'node:test';
 
 import { decide, findChecked, findClaude, outcome, parseAge, readingOf, refreshArgs, safePath } from '../plugins/aidrian/lib/limits-refresh.mjs';
 import { file, publish as publishKeyed, usageFile, usageState } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { releaseLock, takeLock } from '../plugins/aidrian/lib/fs.mjs';
 import { keychainPassword } from '../plugins/aidrian/lib/project-token.mjs';
 import { ACCOUNT, OTHER_ACCOUNT, signIn } from './claude-account-fixture.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -26,13 +27,18 @@ import { cliCall } from './cli-call.mjs';
 // The profile is signed in to the fixture account, whose key every reading of the fixture is filed under.
 const only = (home, vars = {}) => {
   signIn(join(home, '.claude'));
-  return { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...vars };
+  return { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...NO_PROXY, ...vars };
 };
+// A proxy in the machine's environment sends the refresh to the reply, so a fixture runs with none.
+const NO_PROXY = Object.fromEntries(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'].map((name) => [name, undefined]));
 // The key of the account a fixture home is signed in to, and the reading filed under it.
 const keyOf = (home) => signIn(join(home, '.claude'));
 const readingFile = (home) => file('anthropic', home, keyOf(home));
 // A reading published for the account the fixture home is signed in to, as the mod files one.
 const publish = (source, values, at, home) => publishKeyed(source, values, at, home, keyOf(home));
+// The reading put back to an hour old over whatever is there, as the file itself: a publisher keeps a newer reading on
+// disk, so a case that ages the reading again after a refresh cannot do it by publishing.
+const rewind = (home) => writeFile(readingFile(home), JSON.stringify({ at: Date.now() - 3600000, limits: [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }] }), { mode: 0o600 });
 
 // A process id no process holds: above the highest one macOS and Linux hand out by default.
 const DEAD_PID = 4194304 + 7;
@@ -405,7 +411,7 @@ test('a lock is taken over when its process is gone or it is older than 180 s, a
   await mkdir(f.cache, { recursive: true });
   const lockAt = (holder) => writeFile(f.lock, JSON.stringify({ token: 'theirs', ...holder }), { mode: 0o600 });
   const stale = async () => {
-    await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, f.home);
+    await rewind(f.home);
   };
 
   await lockAt({ pid: process.pid, host: hostname(), at: Date.now() });
@@ -436,7 +442,7 @@ test('a lock dated in the future, not JSON, or a link is judged by its lstat mti
   const exec = async () => { calls += 1; await f.newer(); return { stdout: '', stderr: '' }; };
   await mkdir(f.cache, { recursive: true });
   const aged = (file, ms) => lutimes(file, new Date(Date.now() - ms), new Date(Date.now() - ms));
-  const stale = () => publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, f.home);
+  const stale = () => rewind(f.home);
 
   await writeFile(f.lock, JSON.stringify({ pid: 1, host: 'another-host', token: 'theirs', at: Date.now() + 3600000 }));
   assert.equal((await f.refresh({ exec })).answer.status, 'busy', 'a future date and a fresh mtime');
@@ -465,7 +471,7 @@ test('a lock dated in the future, not JSON, or a link is judged by its lstat mti
 // is that process's, and removing it would let a third run beside it.
 test('the lock is released after a run that succeeded, failed or timed out, and never when it is another\'s', async (t) => {
   const f = await staleFixture(t);
-  const stale = () => publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, f.home);
+  const stale = () => rewind(f.home);
   const clock = (() => { let offset = 0; const now = () => Date.now() + offset; now.advance = (ms) => { offset += ms; }; return now; })();
 
   assert.equal((await f.refresh({ exec: async () => { await f.newer(); return {}; }, clock })).answer.status, 'refreshed');
@@ -965,6 +971,71 @@ test('row 19: no answer at all fails with no reply, and counts toward the floor'
   assert.equal(answer.spent, false);
   assert.equal(f.replies.count, 0, 'a reply would fail the same way');
   assert.equal(f.state().lastDirectAt, f.start);
+});
+
+// Without a proxy a network that is reached only through one answers the direct read nothing, and Claude Code reaches
+// it through the proxy, which must never see the token: with a proxy set the reply reads the account, nothing is sent,
+// and no floor is bought that would hold the next caller back.
+test('row 19: with a proxy variable set the login is never read or sent, and the reply reads the account', async (t) => {
+  for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'ALL_PROXY']) {
+    const f = await directFixture(t, { [name]: 'http://127.0.0.1:9' });
+    let reads = 0;
+    const send = endpoint(200, usageBody());
+    const { code, answer } = await f.read(send, { keychain: async () => { reads += 1; return { password: savedLogin() }; } });
+    assert.equal(answer.status, 'refreshed', name);
+    assert.equal(answer.source, 'reply', name);
+    assert.equal(code, 0);
+    assert.equal(send.calls.length, 0, `${name}: no request`);
+    assert.equal(reads, 0, `${name}: no login read`);
+    assert.equal(f.replies.count, 1, `${name}: one reply`);
+    assert.match(answer.fallback, new RegExp(`^${name} is set`, 'u'));
+    assert.equal(existsSync(usageFile(f.key, f.home)), false, `${name}: no floor recorded`);
+  }
+});
+
+// The waits on the direct read are the account's, shared by every profile, so the check that the login's store is the
+// account file's own profile is made before a reply as well as before a request. A relative profile folder names
+// another profile in the reply's own folder than in the caller's, so it is refused before either.
+test('a login store of another profile, or a relative profile folder, answers unavailable before any reply', async (t) => {
+  for (const [name, vars, reason] of [
+    ['another store, keychain wait', { CLAUDE_SECURESTORAGE_CONFIG_DIR: 'other' }, 'credential store differs from account file'],
+    ['another store, direct wait', { CLAUDE_SECURESTORAGE_CONFIG_DIR: 'other' }, 'credential store differs from account file'],
+    ['relative config folder', { CLAUDE_CONFIG_DIR: 'relative' }, 'CLAUDE_CONFIG_DIR is not an absolute path'],
+  ]) {
+    const f = await directFixture(t);
+    const profile = join(f.home, '.claude');
+    if (vars.CLAUDE_SECURESTORAGE_CONFIG_DIR) await mkdir(join(f.home, 'other'));
+    Object.assign(f.env, vars.CLAUDE_SECURESTORAGE_CONFIG_DIR ? { CLAUDE_SECURESTORAGE_CONFIG_DIR: join(f.home, 'other') } : {},
+      vars.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: relative(process.cwd(), profile) } : {});
+    const field = name.includes('keychain') ? 'keychainUntil' : 'directUntil';
+    await writeFile(usageFile(f.key, f.home), JSON.stringify({ [field]: f.start + MINUTE }), { mode: 0o600 });
+    const send = endpoint(200, usageBody());
+    const { code, answer } = await f.read(send);
+    assert.equal(answer.status, 'unavailable', name);
+    assert.equal(answer.reason, reason, name);
+    assert.equal(code, 1);
+    assert.equal(f.replies.count + send.calls.length, 0, `${name}: no reply and no request`);
+  }
+});
+
+// Two callers judge one lock stale at once: the first to move it aside takes it over, and the second then moves the
+// first's new lock aside, finds it is no stale one, and puts it back rather than removing it.
+test('of two callers taking over one stale lock, only one holds it, and the other answers busy', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'limits-lock-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const lock = join(dir, 'anthropic-refresh.lock');
+  await writeFile(lock, JSON.stringify({ pid: DEAD_PID, host: hostname(), token: 'dead', at: Date.now() }), { mode: 0o600 });
+  let first;
+  const second = takeLock(lock, Date.now(), { staleMs: 180000, judged: () => { first = takeLock(lock, Date.now(), { staleMs: 180000 }); } });
+  assert.ok(first.token, 'the first takes the stale lock over');
+  assert.equal(second.status, 'busy', 'the second finds the first`s lock');
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, first.token, 'the first`s lock is the one in place');
+  assert.deepEqual(readdirSync(dir), ['anthropic-refresh.lock'], 'nothing left aside');
+  releaseLock(lock, 'a-caller-whose-lock-was-taken-over');
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, first.token, 'a release by another token leaves it');
+  assert.deepEqual(readdirSync(dir), ['anthropic-refresh.lock']);
+  releaseLock(lock, first.token);
+  assert.deepEqual(readdirSync(dir), [], 'its holder`s release removes it');
 });
 
 test('row 20: an account that changed during the read discards the answer and writes nothing', async (t) => {

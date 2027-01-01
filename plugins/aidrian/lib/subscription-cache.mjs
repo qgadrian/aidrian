@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, rename, writeFile, rm } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-import { ownOnlyFolder, readOwnJson, readOwnSmall } from './fs.mjs';
+import { ownOnlyFolder, readOwnJson, readOwnSmall, releaseLock, takeLock } from './fs.mjs';
 
 // The host module that reads the account, loaded on first use: the OpenCode cockpit imports this file when the terminal
 // starts, and OpenCode hashes every file of that graph before it is usable (plugins/aidrian-opencode-mod/load.mjs), while
@@ -103,6 +103,9 @@ export async function legacyRecent(now, home = homedir()) {
 // takes time to reach this point and one of them can reset on the way: a reading with nothing left is not written at
 // all. An empty reading on disk does not read as "no limits" but as "no reading", so writing one over a reading that
 // still stands leaves a reader with none, rather than an older one it can date.
+// Every publisher of one file, the mod's exchange and the refresh's direct read alike, writes under that file's own
+// short lock, and compares with what is there only once it holds it: a reading taken no later than the one on disk is
+// not written, so a publisher delayed between its decision and its rename cannot put an older reading over a newer one.
 export async function publish(source, values, at, home = homedir(), key) {
   const path = file(source, home, key);
   const limits = windows(windows(values, at), Date.now());
@@ -110,14 +113,36 @@ export async function publish(source, values, at, home = homedir(), key) {
   // The folder is this user's own, no link, and owner-only, so the rename below cannot land a reading anywhere else and
   // no other user can put one in its place.
   if (!ownOnlyFolder(dirname(path))) return false;
-  const tmp = `${path}.${randomUUID()}`;
-  await writeFile(tmp, JSON.stringify({ at, limits }), { mode: 0o600, flag: 'wx' });
+  const lock = `${path}.lock`;
+  const held = await publishLock(lock);
+  if (!held.token) return false;
   try {
-    await rename(tmp, path);
+    const [current] = await last(source, Date.now(), home, key);
+    if (current && current.at >= at) return false;
+    const tmp = `${path}.${randomUUID()}`;
+    await writeFile(tmp, JSON.stringify({ at, limits }), { mode: 0o600, flag: 'wx' });
+    try {
+      await rename(tmp, path);
+    } finally {
+      await rm(tmp, { force: true });
+    }
+    return true;
   } finally {
-    await rm(tmp, { force: true });
+    releaseLock(lock, held.token);
   }
-  return true;
+}
+
+// A write takes milliseconds, so a publish lock older than this is a publisher that died holding it, and one held
+// longer than the wait is given up on, which writes nothing.
+const PUBLISH_STALE_MS = 10000;
+const PUBLISH_WAIT_MS = 2000;
+async function publishLock(lock) {
+  const started = Date.now();
+  for (;;) {
+    const held = takeLock(lock, Date.now(), { staleMs: PUBLISH_STALE_MS });
+    if (held.token || held.status !== 'busy' || Date.now() - started >= PUBLISH_WAIT_MS) return held;
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+  }
 }
 
 // The reading on disk whatever its age, carrying the `at` it was taken at, for a reader that shows an
@@ -154,11 +179,9 @@ export async function exchange(input, now = Date.now(), home = homedir()) {
   const profile = input !== null && typeof input === 'object' ? publisherProfile(input) : null;
   const host = profile ? await accountHost() : null;
   const { key } = profile ? host.accountKey(host.profileEnv(profile.folder), { home }) : {};
-  if (key && Number.isSafeInteger(input.at) && input.at <= now && now - input.at < 600000) {
-    const previous = await recent('anthropic', now, home, key);
-    // `publish` judges the windows at the write itself, so one that reset while this ran writes nothing.
-    if (input.at > (previous[0]?.at ?? 0)) await publish('anthropic', input.limits, input.at, home, key);
-  }
+  // `publish` judges the windows at the write itself, so one that reset while this ran writes nothing, and keeps a
+  // newer reading on disk, compared under its lock.
+  if (key && Number.isSafeInteger(input.at) && input.at <= now && now - input.at < 600000) await publish('anthropic', input.limits, input.at, home, key);
   return recent('openai', now, home);
 }
 

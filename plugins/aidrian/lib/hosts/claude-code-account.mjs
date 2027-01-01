@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { inspect } from 'node:util';
 
 import { foreignFile, NO_FOLLOW, processUid, readOwnSmall } from '../fs.mjs';
@@ -160,6 +160,9 @@ const homeOf = (env, home) => home || env.HOME || homedir();
 // read from another profile's store would be sent for this profile's account. The default item is tried after a
 // profile's hashed one only when the account key is read from the default profile's `.claude.json` itself.
 export function credentialStore(env = process.env, { home } = {}) {
+  // A relative folder names a different profile in every folder it is read from, and a reply runs in a folder of its own.
+  const relative = ['CLAUDE_CONFIG_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR'].find((name) => env[name] && !isAbsolute(env[name]));
+  if (relative) return { problem: `${relative} is not an absolute path` };
   const base = homeOf(env, home);
   const secure = env.CLAUDE_SECURESTORAGE_CONFIG_DIR;
   if (secure !== undefined) {

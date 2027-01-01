@@ -72,7 +72,8 @@ test('a 200 maps five_hour and seven_day to the exchange`s windows, and an absen
   const resets = inAnHour();
   const { send } = reply(200, { five_hour: { utilization: 12.5, resets_at: resets }, seven_day: null, seven_day_opus: { utilization: 'x' } });
   assert.deepEqual(await usageRequest(credential(), { send }), { kind: 'ok', status: 200, limits: [{ kind: 'five_hour', percent: 12.5, resetsAt: Date.parse(resets) }] });
-  assert.deepEqual(usageWindows('{}'), { limits: [] }, 'no window at all is a reading of none, not a changed shape');
+  assert.deepEqual(usageWindows('{"five_hour":null}'), { limits: [] }, 'one window named, as null, is a reading of none');
+  assert.deepEqual(usageWindows('{"seven_day":{}}'), { limits: [] }, 'one window named, as {}, is a reading of none');
   // What Claude Code's own usage schema allows for a window with nothing to show: each is that window absent.
   for (const window of [{}, { utilization: null, resets_at: resets }, { utilization: 40, resets_at: null }, { utilization: 40 }]) {
     const { send } = reply(200, { five_hour: window, seven_day: { utilization: 20, resets_at: resets } });
@@ -86,6 +87,15 @@ test('a 200 the read does not know is a changed shape: not JSON, not an object, 
   for (const body of ['not json', '[]', 'null', { five_hour: { utilization: 150, resets_at: resets } }, { five_hour: { utilization: -1, resets_at: resets } },
     { seven_day: { resets_at: resets } }, { seven_day: { utilization: true, resets_at: resets } }, { seven_day: { utilization: '50', resets_at: resets } },
     { seven_day: { utilization: 10, resets_at: 'soon' } }, { seven_day: { utilization: 10, resets_at: 12 } }, { seven_day: 'full' }]) {
+    const { send } = reply(200, body);
+    assert.deepEqual(await usageRequest(credential(), { send }), { kind: 'shape', status: 200 }, JSON.stringify(body));
+  }
+});
+
+// An answer of none keeps the fallback from running, so it is given only by a body that names a window: one naming
+// neither, an empty object included, is an endpoint that changed what it sends.
+test('a 200 that names neither window is a changed shape, not a reading of none', async () => {
+  for (const body of [{}, { extra_usage: { is_enabled: false } }, { limits: [] }, { fiveHour: { utilization: 10 } }]) {
     const { send } = reply(200, body);
     assert.deepEqual(await usageRequest(credential(), { send }), { kind: 'shape', status: 200 }, JSON.stringify(body));
   }

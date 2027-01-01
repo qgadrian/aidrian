@@ -2269,12 +2269,19 @@ or `.credentials.json` in the profile's folder where there is no keychain (`/usr
 The request names itself `User-Agent: aidrian`, never Claude Code, verifies TLS whatever
 `NODE_TLS_REJECT_UNAUTHORIZED` says, follows no redirect and uses no proxy. Any other address — another
 scheme, host or port, or one carrying a user or a password — is refused before the header is made.
+While `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` is set to a nonempty value, in either case, the login is
+neither read nor sent, and the fallback reply, which Claude Code sends through that proxy, reads the account:
+the token never goes to a proxy, and a network reached only through one still gets a reading.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
 another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
 `refresh` by hand, keep aidrian from sending it at all. The login is read only from the store of the profile
 whose `.claude.json` names the account, so `CLAUDE_SECURESTORAGE_CONFIG_DIR`, when set, must be that
-profile's folder, and a profile other than the default never borrows the default login.
+profile's folder, and a profile other than the default never borrows the default login. A relative
+`CLAUDE_CONFIG_DIR` or `CLAUDE_SECURESTORAGE_CONFIG_DIR` is refused, since it names another profile in the
+reply's own folder than in the caller's. Both checks are made before the fallback reply as well as before the
+request: a wait on the direct read is the account's, shared by every profile, so it never lets a reply run
+for a store that is not the account's own.
 If macOS shows a keychain prompt for this read, answer **Deny**, never **Always Allow**: the refresh then
 leaves the keychain alone for a day and takes the reply instead. The read is tested on macOS and Linux;
 on Windows it is unverified.
@@ -2286,7 +2293,13 @@ a few minutes therefore reads or spends only when the reading has actually aged 
 refresh at a time: every caller decides under one lock, `~/.cache/aidrian/anthropic-refresh.lock`, and one
 that finds it held answers `busy` and spends nothing.
 A lock whose process on this host is gone, or that is 180 seconds old on any host sharing this home, is
-taken over. `show` and `refresh` read the reading of the account the caller's environment is signed in
+taken over, by one caller alone: a stale lock is moved aside under a name of the caller's own before it is
+removed, so of two callers that judge it stale at once the second finds the first's new lock and answers
+`busy`, and a release moves the lock aside before it checks whose it is. Every publisher of a reading, a
+session of the mod and the direct read alike, writes under that reading's own short lock,
+`anthropic-limits.<key>.json.lock`, and compares once it holds it: a reading taken no later than the one on
+disk is not written, so a publisher delayed on its way cannot put an older reading over a newer one.
+`show` and `refresh` read the reading of the account the caller's environment is signed in
 to, and keep that account's state beside it in `~/.cache/aidrian/anthropic-usage.<key>.json`: only times.
 `show` says `state: "state unreadable"` when that file holds a value no refresh wrote, which then counts as none.
 `--model` picks the fallback's model, the cheapest that answers by default, since the windows are the
@@ -2303,17 +2316,21 @@ Under the lock the refresh takes the first of these that applies, in this order:
    Only the profile's own `settings.json` is read for these: system-wide managed settings are not. On a managed
    machine whose managed settings set an API key, the fallback reply may bill that key; `claudeLimits: false`
    avoids it.
+   The login's store is then checked, whichever path reads the account: a store that is not the account file's
+   profile, or a relative profile folder (above), answers `unavailable` with no request and no reply.
 3. A backoff holds (below): `backoff`.
 4. The direct read was sent less than ten minutes ago, by any caller: `floor`. That is the stale line the row
    is dated by, shared by the cockpit, manual runs and schedules, so aidrian sends at most six direct reads an
    hour for one account from every source together.
-5. The direct read is sent, unless a wait on it or on the keychain holds, and its answer decides: a `200` with
+5. The direct read is sent, unless a proxy variable is set (above) or a wait on it or on the keychain holds, and its answer decides: a `200` with
    a window publishes the reading (`refreshed`, `source: "usage"`, free), and a `200` with none answers `none`.
+   The body has to name `five_hour` or `seven_day`, as `null` at least, as the endpoint does for a limit the
+   account does not have: one that names neither, `{}` included, is a changed shape (6 below), never `none`.
    A window that is `null` or `{}`, whose `utilization` is `null`, or whose `resets_at` is `null` or missing, as
    Claude Code's own usage schema allows, is a window with nothing to show, not a fault: if no other window
    stands the answer is `none`, with no reply. A reading that cannot be written, such as on a full disk, answers
    `failed` with `reason: "the reading could not be written: <code>"`, and the request still counts. Windows
-   that stand and a write that was refused — the cache folder is not this user's plain folder, or a window
+   that stand and a write that was refused — a newer reading already there, the cache folder is not this user's plain folder, or a window
    reset before the write — answer `failed` with `reason` starting `the reading was not written`, never `none`,
    and the request counts too.
    A `429` waits its `Retry-After` in whole seconds, or 300 when it gives none or zero, plus 15 minutes, at
@@ -2324,8 +2341,8 @@ Under the lock the refresh takes the first of these that applies, in this order:
    as a switcher that writes the keychain first makes it, is never sent for, and one that changed while the
    request was in flight drops the answer: either writes nothing and answers `unavailable` with
    `reason: "account changed"`.
-6. Otherwise — no saved login, an expired login or a setup-token, a keychain failure, another `401` or `403`,
-   a redirect, a `5xx`, or a changed shape (a body that is not a JSON object, a window that is no object, or a
+6. Otherwise — a proxy variable set, no saved login, an expired login or a setup-token, a keychain failure, another `401` or `403`,
+   a redirect, a `5xx`, or a changed shape (a body that is not a JSON object or names neither window, a window that is no object, or a
    `utilization` that is missing, not a number, or outside 0-100, or a `resets_at` that does not parse) — the
    fallback reply is taken, and `fallback` in the answer says why. A keychain failure other than no item, a timeout included, which is how
    an unanswered prompt shows, leaves the keychain alone for a day; an answer the read could not use leaves
@@ -2363,7 +2380,7 @@ was paid for, which only the fallback can do:
 | `refreshed` | no, or yes | 0 | the exchange now holds a newer reading: from the direct read with `source: "usage"` and nothing spent, or from the reply with `source: "reply"` and one reply spent. The file is shared, so after a reply this says a newer reading is there, not who took it |
 | `no-plan` | no | 1 | the endpoint refused the organization's plan; nothing is asked and no reply taken for a day, and the row says `no plan` meanwhile |
 | `unwritten` | yes | 1 | the reply was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
-| `unavailable` | no | 1 | nothing was read or run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), another login is set (rule 2), the login's store is not that account's profile (`credential store differs from account file`), the login changed during the read (`account changed`), `settings.json` cannot be read for the fallback, the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), or no checked `claude` or `node` outside this checkout |
+| `unavailable` | no | 1 | nothing was read or run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), another login is set (rule 2), the login's store is not that account's profile (`credential store differs from account file`), a profile folder is relative (`CLAUDE_CONFIG_DIR is not an absolute path`), the login changed during the read (`account changed`), `settings.json` cannot be read for the fallback, the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), or no checked `claude` or `node` outside this checkout |
 | `unreadable` | no, or yes after a reply | 1 | the file is there and holds no reading this can use — a link, another user's file or one with a second name (which the cockpit shows as no reading either), unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
 | `failed` | no, or yes | 1 | the direct read got no answer, another `4xx`, or windows it could not write (all free); or the reply failed, wrote more output than its buffer holds, or gave no reply inside its timeout (all spent); or it never started, as `reason` names with the spawn error such as `ENOENT`, with nothing spent |
 

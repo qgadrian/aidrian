@@ -38,7 +38,9 @@ function windowOf(value, kind) {
   return { kind, percent: utilization, resetsAt };
 }
 
-// What a 200's body comes to: { limits }, possibly empty, or { shape: true } when it is not the shape this reads.
+// What a 200's body comes to: { limits }, possibly empty, or { shape: true } when it is not the shape this reads. A
+// body naming neither window, `{}` included, is a changed shape rather than an account with none: the endpoint names
+// each, as null for a limit the account does not have, so an answer of none without them would hide the fallback.
 export function usageWindows(text) {
   let body;
   try {
@@ -47,6 +49,7 @@ export function usageWindows(text) {
     return { shape: true };
   }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return { shape: true };
+  if (!Object.keys(KINDS).some((field) => Object.hasOwn(body, field))) return { shape: true };
   const limits = [];
   for (const [field, kind] of Object.entries(KINDS)) {
     const window = windowOf(body[field], kind);
@@ -55,6 +58,11 @@ export function usageWindows(text) {
   }
   return { limits };
 }
+
+// The variables that send Claude Code's own requests through a proxy, in either case: the first one set to a nonempty
+// value, or undefined. The usage read uses no proxy, so where one is set the reply reads the account instead.
+const PROXIES = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'];
+export const proxyNamed = (env = process.env) => PROXIES.find((name) => typeof env[name] === 'string' && env[name] !== '');
 
 // A Retry-After of whole seconds, or null for anything else, an HTTP date and a fraction included.
 export function retryAfter(value) {

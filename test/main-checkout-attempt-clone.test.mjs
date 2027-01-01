@@ -52,6 +52,7 @@ function unlinkedClone(t) {
   writeFileSync(path.join(gitDir, 'config.worktree'), '');
   writeFileSync(path.join(work, '.aidrian/config.json'), JSON.stringify({ version: 1, git: GUARD }));
   writeFileSync(path.join(work, 'README.md'), '# widgets\n');
+  // process-proof: git reaches the unlinked clone's separate git folder only through its pointer file, which no stand-in reads
   const git = (...args) => execFileSync('git', ['-C', work, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
   // process-proof: the edit check asks git whether README.md is tracked, and only a real index answers that
   git('add', '.');
@@ -141,6 +142,7 @@ test('a commit in an attempt clone runs no project git hook, and the commit guar
   mkdirSync(hooks);
   const hook = `#!/bin/sh\nprintf '%s\\n' "$PWD" >> '${marker}'\n`;
   for (const at of [path.join(main, '.git/hooks'), hooks]) writeFileSync(path.join(at, 'pre-commit'), hook, { mode: 0o755 });
+  // process-proof: only a real git commit shows whether git starts a pre-commit hook from the folder it is run in
   const commit = (cwd, env = fx.env) => spawnSync('git', ['-C', cwd, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x'], { encoding: 'utf8', env });
   const ran = () => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean) : []);
   // process-proof: the control: the hook installed in the main checkout runs for a commit there, so its absence below is the clone's

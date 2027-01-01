@@ -108,14 +108,17 @@ const STEP = 25;
 // The pids of `watched` whose process or group still runs once they all ended or `limit` milliseconds by `now` passed.
 // A zombie no parent reaped yet is gone: it writes nothing. The signal-free probe `runs` answers each step; the table,
 // which tells a zombie apart, every tenth step, with only the time left and never once it is up, so a fake that ends
-// by itself costs no ps call. A pid the probe or the table finds ended leaves the watch for good: no new process joins
-// a group none of whose processes runs.
-async function settle(watched, limit, { now = Date.now, runs = (pid) => pidRuns(pid) || pidRuns(-pid), table = groupTable, pause = delay } = {}) {
+// by itself costs no ps call, and once more as soon as less time is left than ten steps take, so a zombie-only group
+// is found ended before the deadline. A pid the probe or the table finds ended leaves the watch for good: no new
+// process joins a group none of whose processes runs.
+async function settle(watched, limit, { now = () => performance.now(), runs = (pid) => pidRuns(pid) || pidRuns(-pid), table = groupTable, pause = delay } = {}) {
   const end = now() + limit;
   let left = watched;
+  let late = false;
   for (let step = 1; ; step += 1) {
     left = left.filter(runs);
-    if (left.length && step % 10 === 0 && end > now()) left = liveIn(left, table(end - now()));
+    const due = step % 10 === 0 || (!late && (late = end - now() < 10 * STEP));
+    if (left.length && due && end > now()) left = liveIn(left, table(end - now()));
     if (!left.length || end <= now()) return left;
     await pause(Math.min(STEP, end - now()));
   }
@@ -125,7 +128,7 @@ async function settle(watched, limit, { now = Date.now, runs = (pid) => pidRuns(
 // read again until it answers or the time is up, and the kill is awaited. Throws, so the fixture's folder is never
 // removed, while a fake or a hook of its group still runs and could write there.
 async function stopGroups(left, isFake, limit, deps = {}) {
-  const { now = Date.now, table = groupTable, pause = delay, kill = (target) => process.kill(target, 'SIGKILL') } = deps;
+  const { now = () => performance.now(), table = groupTable, pause = delay, kill = (target) => process.kill(target, 'SIGKILL') } = deps;
   const end = now() + limit;
   let rows = table(end - now());
   while (!rows && end > now()) {
@@ -406,6 +409,13 @@ test('the fixture cleanup reads the process table only within its deadline, and 
   assert.deepEqual(left, [4242, 4243], 'an unreadable table leaves every pid running');
   assert.ok(clock.at <= 1000, `the wait ended at ${clock.at} ms`);
   assert.ok(clock.reads.length > 0 && clock.reads.every(({ at, timeout }) => at < 1000 && timeout === 1000 - at), JSON.stringify(clock.reads));
+});
+
+test('the fixture cleanup reads the table before its deadline when the kill leaves less than ten steps', async () => {
+  const clock = testClock(10);
+  const left = await settle([4242], 175, { now: clock.now, pause: clock.pause, runs: () => true, table: clock.read(() => [{ pid: 4242, pgid: 4242, zombie: true }]) });
+  assert.deepEqual(left, [], 'a zombie-only group is found ended');
+  assert.deepEqual(clock.reads, [{ at: 0, timeout: 175 }]);
 });
 
 test('the fixture cleanup reads the table again until it answers, kills the fake, and keeps the folder while a writer runs on', async () => {

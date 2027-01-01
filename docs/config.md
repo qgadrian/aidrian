@@ -1636,9 +1636,9 @@ names the host and says that asking again records nothing, and `answer`'s prints
 question answer can be read here, and `own-shell` where it cannot. The text output of both prints one line on `own-shell`.
 On `own-shell`, an attended session still asks the Human each decision first in the host's question dialog, since asking
 is allowed there and only recording is not; with no dialog it asks nothing, as an unattended run. It then hands one filled
-command per item for the Human's own shell, each placeholder with its quotes and the space before it replaced by `=` and
-the value in single quotes, as in `--reason='- revisit after launch'`, so a leading dash stays the option's value: the
-pasted command records the decision, and the answer in the dialog records nothing.
+command per item for the Human's own POSIX shell, such as zsh or bash and not fish, each placeholder with its quotes
+and the space before it replaced by `=` and the value in single quotes, as in `--reason='- revisit after launch'`,
+so a leading dash stays the option's value: the pasted command records the decision, and the answer in the dialog records nothing.
 The Human runs them from a shell in the same checkout, whose remotes the URL is held to and whose state the command reads.
 A post needs an unrestricted record at the current head and a fresh forge read that still
 shows a team change. Run limited posts and Human decisions in an independent shell.

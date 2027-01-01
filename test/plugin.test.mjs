@@ -2520,6 +2520,9 @@ test('pr-product-feedback walks before the product read, posts only through its 
   // option's value, and single-quoted with each `'` written `'\''`.
   assert.match(attended, /Print the picked option's `command` with its placeholder filled with the Human's value, as above, one line per item/u);
   assert.ok(skill.replace(/\s+/gu, ' ').includes("To fill a placeholder, replace it, its quotes, and the space before it with `=` and the value in single quotes, each `'` in it written `'\\''`: so `--reason '<why>'` becomes `--reason='- revisit after launch'`"), 'the skill names the attached, single-quoted form');
+  // That quoting is POSIX: in fish a backslash inside single quotes escapes, so the value could split there.
+  assert.ok(skill.replace(/\s+/gu, ' ').includes('That quoting holds in a POSIX shell such as zsh or bash, not fish: say the filled lines are for one.'), 'the fill rule names the shell it quotes for');
+  assert.ok(readFileSync(path.join(ROOT, 'docs/config.md'), 'utf8').replace(/\s+/gu, ' ').includes("for the Human's own POSIX shell, such as zsh or bash and not fish, each placeholder"), 'docs/config.md names the shell too');
   assert.match(attended, /Tell the Human to run those lines from a shell in this same project checkout: the command checks the URL against that checkout's remotes and reads its state/u);
   assert.match(attended, /for the Human's own shell \(another terminal, where no host session is detected\)/u);
   assert.ok(skill.replace(/\s+/gu, ' ').includes('with its `command` from `items --json` and each value its `decisions` or `outcomes` lists, with what it `needs`.'), 'the reply relays what each placeholder takes');

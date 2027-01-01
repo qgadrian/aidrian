@@ -32,6 +32,7 @@ Run one command for each item, with the URL, the id, and the decision written ou
 as a shell variable or a loop's word. Ask the Human for the value a decision needs too. To fill a placeholder, replace it,
 its quotes, and the space before it with `=` and the value in single quotes, each `'` in it written `'\''`: so
 `--reason '<why>'` becomes `--reason='- revisit after launch'`, whose leading dash stays the option's value.
+That quoting holds in a POSIX shell such as zsh or bash, not fish: say the filled lines are for one.
 Add `--reason` with the Human's words to any other decision.
 
 On `human_answer` `own-shell` with the Human present, ask first all the same: one question at a time, with the item's

@@ -404,7 +404,7 @@ test('the cockpit reads the command`s busy and quiet answers as nothing spent, a
   const vars = { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', PATH: bin, TMPDIR: tmp };
   const saved = Object.fromEntries(Object.keys(vars).map(name => [name, process.env[name]]));
   // No saved login, so the direct read gives way to the reply, and nothing is sent.
-  const noLogin = { managedDir: join(tmpdir(), `aidrian-no-managed-settings-${process.pid}`), keychain: async () => ({ missing: true }), send: async () => { throw new Error('nothing is sent without a login'); } };
+  const noLogin = { managedSources: { dir: join(tmpdir(), `aidrian-no-managed-settings-${process.pid}`), plists: [] }, keychain: async () => ({ missing: true }), send: async () => { throw new Error('nothing is sent without a login'); } };
   const command = async exec => {
     const printed = [];
     const log = console.log;

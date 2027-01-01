@@ -179,9 +179,10 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
 
 // A keychain with no saved login, and a transport that fails the case if it is called: a case about the fallback
 // reply reaches it through the direct read's own rule, as a machine with no saved login does, and sends nothing.
-// `managedDir` is a folder that is not there, so no test reads the machine's own managed settings.
+// `managedSources` are a folder and files that are not there, so no test reads the machine's own managed settings.
+const NO_MANAGED = join(tmpdir(), `aidrian-no-managed-settings-${process.pid}`);
 const NO_LOGIN = {
-  managedDir: join(tmpdir(), `aidrian-no-managed-settings-${process.pid}`),
+  managedSources: { dir: NO_MANAGED, plists: [join(NO_MANAGED, 'com.anthropic.claudecode.plist')] },
   keychain: async () => ({ missing: true }),
   send: async () => { throw new Error('no usage request is sent without a saved login'); },
 };
@@ -1214,84 +1215,84 @@ test('row 19: a NO_PROXY in settings.json\'s env lifts a proxy the environment s
   assert.equal((await g.read(send)).answer.source, 'usage', 'an empty HTTPS_PROXY in settings cancels the shell one');
 });
 
-// Claude Code's managed settings files, `managed-settings.json` and `managed-settings.d/*.json` by name, rank above
-// settings.json, so their `env` is written over both it and the environment (code.claude.com/docs/en/env-vars#precedence).
-async function managedFixture(t, vars, files) {
-  const f = await directFixture(t, vars);
+// Claude Code's managed settings, in a folder and preferences files of the test's own: `managed-settings.json`, the
+// drop-ins of `managed-settings.d/` (a name ending in `/` is an empty folder), and the macOS managed preferences,
+// which are only looked for. A machine with any of them sends no saved login directly.
+async function managedFixture(t, files, plists = []) {
+  const f = await directFixture(t);
   const dir = join(f.home, 'managed');
-  await mkdir(join(dir, 'managed-settings.d'), { recursive: true });
-  for (const [name, body] of Object.entries(files)) await writeFile(join(dir, name), typeof body === 'string' ? body : JSON.stringify(body));
+  await mkdir(dir, { recursive: true });
+  for (const [name, body] of Object.entries(files)) {
+    await mkdir(join(dir, name.endsWith('/') ? name : join(name, '..')), { recursive: true });
+    if (!name.endsWith('/')) await writeFile(join(dir, name), typeof body === 'string' ? body : JSON.stringify(body));
+  }
+  const prefs = plists.map((name) => join(f.home, 'Managed Preferences', name));
+  for (const file of prefs) {
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(join(file), 'plist');
+  }
+  const all = [join(f.home, 'Managed Preferences', 'com.anthropic.claudecode.plist'), join(f.home, 'Managed Preferences', 'user', 'com.anthropic.claudecode.plist')];
   let reads = 0;
   const send = endpoint(200, usageBody(30));
   const keychain = async () => { reads += 1; return { password: savedLogin() }; };
-  const read = async () => ({ ...(await f.read(send, { managedDir: dir, keychain })), reads, sent: send.calls.length });
+  const read = async () => ({ ...(await f.read(send, { managedSources: { dir, plists: all }, keychain })), reads, sent: send.calls.length });
   return { ...f, dir, read };
 }
 
-test('row 19: a proxy set only in the managed settings\' env sends the refresh to the reply, and the login is never read', async (t) => {
-  for (const file of ['managed-settings.json', 'managed-settings.d/10-network.json']) {
-    const f = await managedFixture(t, {}, { [file]: { env: { HTTPS_PROXY: 'http://127.0.0.1:9' } } });
+test('managed settings in use: the saved login is never read or sent, and the reply reads the account', async (t) => {
+  const cases = [
+    [{ 'managed-settings.json': {} }, []],
+    [{ 'managed-settings.d/10-a.json': { env: { DISABLE_AUTO_COMPACT: '1' } } }, []],
+    [{ 'managed-settings.d/': null }, []],
+    // Hidden and non-JSON drop-ins are skipped, as Claude Code skips them; the folder is still there.
+    [{ 'managed-settings.d/.hidden.json': '{ not json', 'managed-settings.d/notes.txt': '{ not json' }, []],
+    [{}, ['com.anthropic.claudecode.plist']],
+    [{}, ['user/com.anthropic.claudecode.plist']],
+  ];
+  for (const [files, plists] of cases) {
+    const label = JSON.stringify([Object.keys(files), plists]);
+    const f = await managedFixture(t, files, plists);
     const { answer, reads, sent } = await f.read();
-    assert.equal(answer.source, 'reply', file);
-    assert.match(answer.fallback, /^HTTPS_PROXY is set/u, file);
-    assert.equal(reads + sent, 0, `${file}: no login read, nothing sent`);
+    assert.equal(answer.source, 'reply', label);
+    assert.equal(answer.fallback, 'Claude Code\'s managed settings are in use, so the saved login is never sent directly', label);
+    assert.equal(reads + sent, 0, `${label}: no login read, nothing sent`);
+    assert.equal(f.replies.count, 1, `${label}: the reply runs`);
   }
 });
 
-test('row 19: the managed settings\' env overrides settings.json\'s and the environment\'s NO_PROXY, and a later drop-in the earlier', async (t) => {
-  // A managed NO_PROXY of nothing takes back the environment's exemption.
-  const cleared = await managedFixture(t, { HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: 'anthropic.com' }, { 'managed-settings.json': { env: { NO_PROXY: '' } } });
-  const a = await cleared.read();
-  assert.equal(a.answer.source, 'reply', 'the managed NO_PROXY clears the environment one');
-  assert.equal(a.reads + a.sent, 0);
-  // A managed HTTPS_PROXY and NO_PROXY stand over the profile's exemption in settings.json, and over its cancelled proxy.
-  for (const profile of [{ NO_PROXY: 'anthropic.com' }, { HTTPS_PROXY: '' }]) {
-    const over = await managedFixture(t, {}, { 'managed-settings.json': { env: { HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: 'example.com' } } });
-    await writeFile(join(over.home, '.claude', 'settings.json'), JSON.stringify({ env: profile }));
-    const b = await over.read();
-    assert.equal(b.answer.source, 'reply', `the managed env wins over settings.json's ${JSON.stringify(profile)}`);
-    assert.equal(b.reads + b.sent, 0);
+test('managed settings that set a login, or cannot be read, stop the reply: unavailable, and nothing is read, sent or run', async (t) => {
+  const cases = [
+    [{ 'managed-settings.json': { env: { ANTHROPIC_API_KEY: 'x' } } }, 'ANTHROPIC_API_KEY is set in managed-settings.json\'s env: that login answers no subscription window'],
+    [{ 'managed-settings.json': { apiKeyHelper: '/bin/echo' } }, 'apiKeyHelper is set in managed-settings.json: that login answers no subscription window'],
+    [{ 'managed-settings.json': {}, 'managed-settings.d/20-b.json': { env: { CLAUDE_CODE_OAUTH_TOKEN: 'x' } } }, 'CLAUDE_CODE_OAUTH_TOKEN is set in managed-settings.d/20-b.json\'s env: that login answers no subscription window'],
+    [{ 'managed-settings.json': '{ not json' }, 'a managed settings file cannot be read, so a login it may set is not ruled out'],
+    [{ 'managed-settings.d/10-a.json': '[]' }, 'a managed settings file cannot be read, so a login it may set is not ruled out'],
+    // A folder where the file should be, and a file where the drop-in folder should be, which cannot be listed.
+    [{ 'managed-settings.json/': null }, 'a managed settings file cannot be read, so a login it may set is not ruled out'],
+    [{ 'managed-settings.d': '{}' }, 'a managed settings file cannot be read, so a login it may set is not ruled out'],
+  ];
+  for (const [files, reason] of cases) {
+    const label = Object.keys(files).join(', ');
+    const f = await managedFixture(t, files);
+    const { answer, reads, sent } = await f.read();
+    assert.equal(answer.status, 'unavailable', label);
+    assert.equal(answer.spent, false, label);
+    assert.equal(answer.reason, reason, label);
+    assert.equal(reads + sent + f.replies.count, 0, `${label}: no login read, nothing sent, no reply`);
   }
-  // A managed NO_PROXY naming the host lifts the environment's proxy, and the free read is kept.
-  const lifted = await managedFixture(t, { HTTPS_PROXY: 'http://127.0.0.1:9' }, { 'managed-settings.json': { env: { NO_PROXY: 'api.anthropic.com' } } });
-  assert.equal((await lifted.read()).answer.source, 'usage', 'a managed NO_PROXY lifts the proxy');
-  // Drop-ins merge by name, the later one over the earlier: 20- sets the proxy back after 10- cleared it.
-  const ordered = await managedFixture(t, {}, { 'managed-settings.d/20-b.json': { env: { HTTPS_PROXY: 'http://127.0.0.1:9' } }, 'managed-settings.d/10-a.json': { env: { HTTPS_PROXY: '' } }, 'managed-settings.d/.30-hidden.json': { env: { HTTPS_PROXY: '' } } });
-  const c = await ordered.read();
-  assert.equal(c.answer.source, 'reply', 'the later drop-in wins, and a hidden one is ignored');
-  assert.equal(c.reads + c.sent, 0);
 });
 
-test('row 19: a managed settings file that cannot be read sends nothing; none at all keeps the free read', async (t) => {
-  for (const [name, body] of [['managed-settings.json', '{ not json'], ['managed-settings.d/10-a.json', '[]']]) {
-    const f = await managedFixture(t, {}, { [name]: body });
-    const { answer, reads, sent } = await f.read();
-    assert.equal(answer.source, 'reply', name);
-    assert.match(answer.fallback, /^a managed settings file cannot be read/u, name);
-    assert.equal(reads + sent, 0, `${name}: no login read, nothing sent`);
-  }
-  // A folder where a file should be is there and cannot be used.
-  const folder = await managedFixture(t, {}, {});
-  await mkdir(join(folder.dir, 'managed-settings.json'));
-  const d = await folder.read();
-  assert.match(d.answer.fallback, /^a managed settings file cannot be read/u);
-  assert.equal(d.reads + d.sent, 0);
-  // A file where the drop-in folder should be is one there that cannot be listed.
-  const listed = await managedFixture(t, {}, {});
-  await rm(join(listed.dir, 'managed-settings.d'), { recursive: true });
-  await writeFile(join(listed.dir, 'managed-settings.d'), '{}');
-  const l = await listed.read();
-  assert.match(l.answer.fallback, /^a managed settings file cannot be read/u);
-  assert.equal(l.reads + l.sent, 0);
-  // No managed settings, files that set no proxy, and hidden or non-JSON drop-ins, which Claude Code ignores, change
-  // nothing: the direct read runs.
-  const none = await managedFixture(t, {}, { 'managed-settings.json': { env: { DISABLE_AUTO_COMPACT: '1' } }, 'managed-settings.d/.hidden.json': '{ not json', 'managed-settings.d/notes.txt': '{ not json' });
-  const e = await none.read();
-  assert.equal(e.answer.source, 'usage');
-  assert.equal(e.sent, 1);
+test('no managed settings: an empty or missing managed folder and no managed preferences keep the free read', async (t) => {
+  const empty = await managedFixture(t, {});
+  const a = await empty.read();
+  assert.equal(a.answer.source, 'usage');
+  assert.equal(a.sent, 1);
+  assert.equal(empty.replies.count, 0);
   const f = await directFixture(t);
   const send = endpoint(200, usageBody(30));
-  assert.equal((await f.read(send, { managedDir: join(f.home, 'no-such-folder') })).answer.source, 'usage', 'a missing managed folder is no managed settings');
+  const missing = { dir: join(f.home, 'no-such-folder'), plists: [join(f.home, 'no-such-folder', 'com.anthropic.claudecode.plist')] };
+  assert.equal((await f.read(send, { managedSources: missing })).answer.source, 'usage', 'a missing managed folder is no managed settings');
+  assert.equal(send.calls.length, 1);
 });
 
 test('the saved login never reaches stdout, stderr, a state file or a reading', async (t) => {

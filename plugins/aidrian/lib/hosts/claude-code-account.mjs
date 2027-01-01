@@ -13,7 +13,7 @@
 // login in its place.
 
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { inspect } from 'node:util';
@@ -137,49 +137,69 @@ export function loginOverride(env = process.env, read = readSettings(env)) {
   if (named) return { override: `${named} is set in the environment` };
   const { settings, unreadable } = read;
   if (unreadable) return { settingsUnreadable: true };
-  if (given(settings?.apiKeyHelper)) return { override: 'apiKeyHelper is set in settings.json' };
-  const inSettings = OVERRIDES.find((name) => given(settings?.env?.[name]));
-  return inSettings ? { override: `${inSettings} is set in settings.json's env` } : {};
+  const inSettings = settingsLogin(settings, 'settings.json');
+  return inSettings ? { override: inSettings } : {};
 }
 
-// The strings of a settings document's `env` block, or none when it has no such block.
-function envStrings(settings) {
-  const block = settings?.env;
-  if (block === null || typeof block !== 'object' || Array.isArray(block)) return {};
-  return Object.fromEntries(Object.entries(block).filter(([, value]) => typeof value === 'string'));
+// The login a settings document puts in place of the saved one, named with `where` it was found, or undefined.
+function settingsLogin(settings, where) {
+  if (given(settings?.apiKeyHelper)) return `apiKeyHelper is set in ${where}`;
+  const named = OVERRIDES.find((name) => given(settings?.env?.[name]));
+  return named ? `${named} is set in ${where}'s env` : undefined;
 }
 
-// The system folder of Claude Code's managed settings files (code.claude.com/docs/en/managed-settings, delivery
-// mechanisms, file-based).
+// Where Claude Code's managed settings are kept on this machine (code.claude.com/docs/en/managed-settings, where each
+// mechanism stores the policy): the system folder of `managed-settings.json` and `managed-settings.d/`, and on macOS
+// the device's and the user's managed preferences of the `com.anthropic.claudecode` domain.
 const MANAGED_DIRS = Object.freeze({ darwin: '/Library/Application Support/ClaudeCode', linux: '/etc/claude-code', win32: 'C:\\Program Files\\ClaudeCode' });
+const PLIST = 'com.anthropic.claudecode.plist';
+export const managedSources = (platform = process.platform, user = process.env.USER || userInfo().username) => ({
+  dir: MANAGED_DIRS[platform],
+  plists: platform === 'darwin' ? [`/Library/Managed Preferences/${PLIST}`, `/Library/Managed Preferences/${user}/${PLIST}`] : [],
+});
 
-// The `env` of Claude Code's managed settings files in `dir`: `managed-settings.json`, then each `*.json` of
-// `managed-settings.d/` that is not hidden, by name, merged key by key with the later file's value over the earlier
-// (managed-settings#split-a-file-based-policy-across-teams). { env }, empty where there are none, or { unreadable: true }
-// when a file or the folder is there and cannot be used, which may set a proxy. Each file is read as settings.json is.
-export function managedEnv(dir = MANAGED_DIRS[process.platform]) {
-  if (!dir) return { env: {} };
+// Whether Claude Code's managed settings are in use: { managed: false } when none of their sources is there, else
+// { managed: true }, with `override` naming a login `managed-settings.json` or a drop-in of `managed-settings.d/` sets,
+// or `unreadable` when one of them, or the folder, is there and cannot be used. Each file is read as settings.json is,
+// and hidden and non-JSON drop-ins are skipped, as Claude Code skips them. A plist is only looked for, never read.
+export function managedLogin({ dir, plists } = managedSources()) {
+  const there = (file) => {
+    try {
+      lstatSync(file);
+      return true;
+    } catch (error) {
+      return !['ENOENT', 'ENOTDIR'].includes(error?.code);
+    }
+  };
+  let managed = plists.some(there);
+  if (!dir) return { managed };
   const files = [join(dir, 'managed-settings.json')];
   const drops = join(dir, 'managed-settings.d');
   try {
     files.push(...readdirSync(drops).filter((name) => !name.startsWith('.') && name.endsWith('.json')).sort().map((name) => join(drops, name)));
+    managed = true;
   } catch (error) {
-    if (error?.code !== 'ENOENT') return { unreadable: true };
+    if (error?.code !== 'ENOENT') return { managed: true, unreadable: true };
   }
-  const env = {};
   for (const file of files) {
     const { settings, unreadable } = readSettingsFile(file);
-    if (unreadable) return { unreadable: true };
-    Object.assign(env, envStrings(settings));
+    if (unreadable) return { managed: true, unreadable: true };
+    if (settings === null) continue;
+    managed = true;
+    const override = settingsLogin(settings, file.slice(dir.length + 1));
+    if (override) return { managed, override };
   }
-  return { env };
+  return { managed };
 }
 
 // The environment Claude Code runs with: the process's, with each string of settings.json's `env` written over it, as
-// Claude Code writes that block into its own environment over the shell's, and the managed settings' `env` over both,
-// since a managed entry overrides the same variable in user settings (code.claude.com/docs/en/env-vars#precedence, and
-// settings-reference#how-env-values-interact-with-your-shell). An empty string there cancels a shell export.
-export const claudeEnv = (env, settings, managed = {}) => ({ ...env, ...envStrings(settings), ...managed });
+// Claude Code writes that block into its own environment over the shell's (code.claude.com/docs/en/env-vars#precedence,
+// and settings-reference#how-env-values-interact-with-your-shell). An empty string there cancels a shell export.
+export function claudeEnv(env, settings) {
+  const block = settings?.env;
+  if (block === null || typeof block !== 'object' || Array.isArray(block)) return env;
+  return { ...env, ...Object.fromEntries(Object.entries(block).filter(([, value]) => typeof value === 'string')) };
+}
 
 export const DEFAULT_SERVICE = 'Claude Code-credentials';
 // Claude Code's keychain item for a profile other than the default: the default name and the first eight hex digits

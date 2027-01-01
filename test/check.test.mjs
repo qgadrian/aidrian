@@ -686,12 +686,6 @@ test('the OpenCode warning names a hooks file it could not read instead of dropp
       'PreToolUse: matcher "Edit, Write" holds a comma or whitespace, which a host may read as a list; separate names with "|"'],
     [shaped('timeout', handler({ type: 'command', command: real, timeout: 0 })),
       `PreToolUse hook ${JSON.stringify(real)}: timeout must be a positive number of seconds, at most 2147483.647`]];
-  // The check reads a manifest exactly when the route build would: each shape is refused by both, for the same reason.
-  const { renderRoutes } = await import('../scripts/build.mjs');
-  for (const [manifest, why] of shapes) {
-    assert.throws(() => renderRoutes(manifest), (error) => error.message.endsWith(`: ${why}`), `the build refuses ${path.basename(manifest)} for the same reason`);
-  }
-  assert.doesNotThrow(() => renderRoutes(shaped('sound', handler({ type: 'command', command: real, timeout: 5 }))), 'a sound manifest builds');
   const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist'], ...shapes];
   for (const [manifest, why] of cases) {
     const [line] = unguardedWarnings({ env: {}, hosts: [host], root: '/', manifest });
@@ -701,6 +695,12 @@ test('the OpenCode warning names a hooks file it could not read instead of dropp
     assert.ok(line.includes('This install asks for none of them.'), 'the clause stays');
     assert.ok(line.endsWith(` ${OFF_ENDING}`), 'the ending stays');
   }
+  // The check reads a manifest exactly when the route build would: each shape is refused by both, for the same reason.
+  const { renderRoutes } = await import('../scripts/build.mjs');
+  for (const [manifest, why] of shapes) {
+    assert.throws(() => renderRoutes(manifest), (error) => error.message.endsWith(`: ${why}`), `the build refuses ${path.basename(manifest)} for the same reason`);
+  }
+  assert.doesNotThrow(() => renderRoutes(shaped('sound', handler({ type: 'command', command: real, timeout: 5 }))), 'a sound manifest builds');
   const [read] = unguardedWarnings({ env: {}, hosts: [host], root: '/' });
   assert.doesNotMatch(read, /could not be read/u, 'the copy`s own hooks file is read');
   assert.ok(namedUnrun(read).length > 0, read);

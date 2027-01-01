@@ -406,26 +406,33 @@ test('a reset on a program leaves the words the outer shell expands read from th
   const refused = ['env -i ln -s "$TMPDIR/source" target', 'env -i cp -s "$TMPDIR/source" target', 'env -i link "$TMPDIR/source" target',
     'env -i printf "%s\\n" .git > "$TMPDIR/notes.txt"', 'sudo -n true > "$TMPDIR/log.txt"'].filter((command) => ask(bash(command)) !== null);
   assert.deepEqual(refused, [], 'each is allowed');
-  assert.match(ask(bash('env -i sh -c \'ln -s "$TMPDIR/source" target\''))?.reason ?? '', /makes a link to `\$TMPDIR\/source`, which cannot be told/u, 'a shell with no TMPDIR');
 });
 
-// A `cd ~` is read with the home folder of the shell that makes it. HOME is an allowed worktree: the line's first shell,
-// and an `sh -c` it starts plainly, go there, whatever a sibling command clears for itself; a shell `env -i` or
-// `env -u HOME` starts, on the shell that changes folder or on one that started it, has no HOME and goes to the
-// account's home folder, where the write is outside the places.
-test('a folder change to the home folder is read in the shell that makes it', (t) => {
+// HOME is an allowed worktree. A line that changes no HOME goes there on `cd ~`; on a line where anything may change HOME
+// first, a folder change to the home folder, a `~`, or a `$HOME` may name the account's home folder instead, so the write
+// is refused as unsure, the round-3 cases included: an unreadable sibling script (R2-4), a direct `~` target (R3-8), and
+// a caller-side `$HOME` in a heredoc fed to a reset shell (R3-6).
+test('a home folder on a line that may change HOME is unsure', (t) => {
   const fx = fixture(t);
   const env = { ...fx.env, HOME: fx.worktree };
+  // The hook process has the session's HOME, which a direct `~` target is read with.
+  const home = process.env.HOME;
+  process.env.HOME = fx.worktree;
+  t.after(() => {
+    process.env.HOME = home;
+  });
   const found = unattendedPlaces({ cwd: fx.worktree, mark: fx.mark, project: fx.project, config: fx.config, env, home: fx.home, temp: [fx.temp], session: SESSION });
   const ask = (command) => unattendedWriteDenial({ session_id: SESSION, cwd: fx.temp, ...bash(command) }, fx.config, { mark: fx.mark, env, places: () => found });
-  for (const command of ['cd ~ && touch report.txt', 'env -i true; cd ~ && touch report.txt', "env -i bash -c 'true'; cd ~ && touch report.txt", "bash -c 'cd ~ && touch report.txt'"]) {
+  for (const command of ['cd ~ && touch report.txt', "bash -c 'cd ~ && touch report.txt'", 'echo x > ~/report.txt', `env -i true; cd ${fx.worktree} && touch report.txt`]) {
     assert.equal(ask(command), null, command);
   }
   const passed = [
     "env -i bash -c 'cd ~ && touch report.txt'", "env -u HOME bash -c 'cd && touch report.txt'", "env -i bash -c 'pushd ~ && touch report.txt'",
-    "env -i bash -c 'env -C ~ touch report.txt'", "env -i sh -c 'bash -c \"cd ~ && touch report.txt\"'", "env -i bash -c 'true; cd ~ && touch report.txt'",
-  ].filter((command) => ask(command) === null);
-  assert.deepEqual(passed, [], 'each is refused');
+    "env -i bash -c 'env -C ~ touch report.txt'", "env -i sh -c 'bash -c \"cd ~ && touch report.txt\"'", 'env -i true; cd ~ && touch report.txt',
+    "env -i bash -c 'cd ~ && touch a'; sh script.sh", "env -i bash -c 'touch ~/a'; sh script.sh", "env -i bash -c 'echo x > ~/report.txt'",
+    'env -i bash <<EOF\necho x > $HOME/report.txt\nEOF', 'env -u "$X" bash -c \'echo x > "$HOME/report.txt"\'',
+  ].filter((command) => ask(command)?.match !== 'unattended write with an unsure home folder');
+  assert.deepEqual(passed, [], 'each is refused as unsure');
 });
 
 test('a program that writes its own config is refused to a session no Human attends', (t) => {
@@ -604,6 +611,8 @@ test('a session no Human attends marks with aidrian plan only a plan it may writ
     `aidrian plan ${set(own)} --note "$NOTE" --project $P`, `(aidrian plan ${set(own)})`, `"$CLAUDE_PLUGIN_ROOT/bin/aidrian" plan ${set(own)}`, `aidrian plan set '${fx.state}/plans/#459-implementation.md' S1 complete`, `aidrian plan record ${own} --by product-manager --text-file ${path.join(fx.temp, 'note.md')}`, `env -C ${path.dirname(own)} aidrian plan set mine-plan.md --plan complete`,
     'aidrian plan', 'aidrian plan --help', 'aidrian plan --help $X', 'aidrian report', 'aidrian', 'aidrian pr review "$N"', 'aidrian report $FLAGS', 'aidrian lesson list --target "$T"', 'for n in 1 2; do aidrian pr checks "$n"; done',
     `grep -n "aidrian plan set" ${other}`, `echo aidrian plan ${set(other)}`, `git log --grep 'plan set ${other}'`,
+    // `marks` reads alone: no plan write, whichever plan it names.
+    `aidrian plan marks ${other}`, `aidrian plan marks ${other} --project ${fx.dir}`,
     // An ordinary script's arguments are its own, whatever words are among them.
     ...['node', 'nodejs', 'bun'].flatMap((runner) => ['set', 'record'].map((action) => `${runner} ./report.mjs "$LABEL" plan ${action}`)), 'node ./report.mjs "$LABEL" "$X"',
   ]) assert.equal(ask(bash(command)), null, command);

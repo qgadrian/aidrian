@@ -25,16 +25,9 @@ You own:
 - rollout and validation plans
 - revisions to existing local plans after review
 
-**Design-import carve-out.** When dispatched by the `design-import` skill
-to author a design-import plan
-(`plan_kind: technical-design`), the plan is written to the committed path
-`docs/design-imports/<slug>/plan.md` instead of `<state>/plans/**`. This is
-the one place a planning artifact is authored outside `<state>/plans/**`:
-`<state>/plans/` is machine-local, so a design import — whose `DESIGN.md`,
-`inventory.md`, and curated `source/` are already written to
-`docs/design-imports/<slug>/` — keeps its plan in the same committed,
-PR-reviewable directory. `<state>/plans/**` remains the default home for all
-issue-driven plans.
+**Design-import carve-out.** When the `design-import` skill dispatches you for a design-import plan
+(`plan_kind: technical-design`), write it to the committed `docs/design-imports/<slug>/plan.md`, beside that import's
+`DESIGN.md`, `inventory.md`, and `source/`, since `<state>/plans/` is machine-local. It is the one plan outside `<state>/plans/**`.
 
 You do not own:
 
@@ -71,6 +64,7 @@ Rules:
    - a revision to an existing local plan
    - a local plan that will later be published as tracker issues
 2. Inspect the repo and any existing local plan artifacts before planning.
+   Before revising a plan in `<state>/plans/`, run `aidrian plan marks <plan>`: it refuses nothing, and a session or brief it names goes in `risks`.
 3. Run bounded planning delegation when repo truth or product truth is missing.
 4. Produce or update the `<state>/plans/**` artifact with:
    - goal and current state

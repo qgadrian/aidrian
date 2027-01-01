@@ -10,6 +10,7 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { capturePair } from './opencode-proof-stage.mjs';
 
 const reminder = 'IDLE_RECHECK';
 const prompt = 'CHILD_PROBE';
@@ -31,9 +32,12 @@ export function sanitizedStop(enabled, calls, events, dir, version) {
   const [first] = calls;
   const reply = enabled ? '<missing_report>' : '<clean_report>';
   assert.match(first.evidence_turn_id, /^msg_[a-zA-Z0-9]+$/u);
+  // The child's cumulative tokens from the verified child session read, which the scripted model reports none of.
+  const tokens = first.child_token_total;
+  assert.ok(Number.isSafeInteger(tokens) && tokens >= 0, 'a child stop carries its token total');
   const expected = { hook_event_name: candidate.event, opencode: { version, background: [] },
     session_id: parentID, cwd: dir, stop_hook_active: false, agent_id: sessionID, agent_type: 'general',
-    evidence_turn_id: first.evidence_turn_id, last_assistant_message: replies[reply] };
+    evidence_turn_id: first.evidence_turn_id, child_token_total: tokens, last_assistant_message: replies[reply] };
   const corrected = { ...expected, stop_hook_active: true, evidence_turn_id: null, last_assistant_message: revised };
   assert.ok(isDeepStrictEqual(calls, enabled ? [expected, corrected] : [expected]), 'Unexpected child stop stdin');
   return { ...first, session_id: 'ses_root', agent_id: 'ses_child', cwd: '<cwd>',
@@ -172,7 +176,7 @@ function configure(dir, port, enabled, shared, bridge) {
   });
 }
 
-async function run(enabled, shared, bridge) {
+async function run(enabled, shared, bridge, captured) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'idle-proof-'));
@@ -215,7 +219,7 @@ async function run(enabled, shared, bridge) {
     if (bridge) {
       verifyBridge(enabled, events, requests, rows, lines('trace'));
       const pre = sanitizedStop(enabled, lines('calls'), events, dir, version);
-      if (process.argv.includes('--capture')) console.log(JSON.stringify(pre, null, 2));
+      captured?.push(pre);
     } else verifyIdle(enabled, events, requests, rows);
     let mode = shared ? 'shared hook and dispatch log' : 'synthetic';
     if (bridge) mode = 'bridge';
@@ -227,7 +231,19 @@ async function run(enabled, shared, bridge) {
   }
 }
 
+// `--bridge --capture` writes the first child stop of each run as the `subagent-stop` pair: the run whose report names
+// a missing file is the refusal, the clean one the control.
 if (process.argv[1] === import.meta.filename) {
   const bridge = process.argv.includes('--bridge');
-  for (const enabled of [true, false]) await run(enabled, bridge || process.argv.includes('--shared'), bridge);
+  const capturing = process.argv.includes('--capture');
+  if (capturing && !bridge) throw new Error('--capture writes the pair of --bridge alone');
+  const captured = capturing ? [] : undefined;
+  for (const enabled of [true, false]) await run(enabled, bridge || process.argv.includes('--shared'), bridge, captured);
+  if (captured) {
+    const outcomes = { refusal: 'The missing file claim caused exit 2, one child correction and a revised result at the parent.',
+      control: 'A clean report caused exit 0 and reached the parent unchanged.' };
+    capturePair(candidate.fixture, candidate.script, captured, 'scripts/opencode-child-idle-proof.mjs --bridge --capture', (verdict) =>
+      'The first general child stop on hook-subagent-stop.mjs stdin, in a standalone loopback session of its own with the ' +
+      `default registry. Replaced cwd, session IDs, turn ID and scripted reply. ${outcomes[verdict]}`);
+  }
 }

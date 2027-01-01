@@ -1,14 +1,16 @@
 // The one shell lexer behind the Bash rules. It reads a command line the way bash splits it, without running anything:
 // quotes, escapes, comments, operators, redirections, heredocs, and command substitutions.
 //
-// A token is { text, dynamic, expands?, closes?, quotedTilde?, operator?, fd?, fdDup? }: `text` without its quotes; `dynamic` when it holds `$`, a
+// A token is { text, dynamic, expands?, closes?, quotedTilde?, operator?, fd?, fdDup?, spelled? }: `text` without its quotes; `dynamic` when it holds `$`, a
 // backtick, or a glob, so a rule never guesses at its value; `quotedTilde` when its leading `~` came from inside quotes
 // or after a backslash (`"~/x"`, `'~'`, `\~/x`), so the shell leaves it a folder named `~`; `expands` when an unquoted `*`, `?`, `[`, or a brace list or
 // range (`{a,b}`, `{1..3}`) in it makes the shell turn it into other words, or several; `closes` when its last character is
 // an unquoted `)` outside any substitution, as a case arm's pattern ends (`*)`, `"$x")`), and a quoted `"$(which gh)"` never
 // does; `operator` for a redirection (`>`, `>>`, `<`); `fd` for the
 // descriptor a redirection names before it, as written (`2` of `2>`, `{x}` of `{x}<`), absent when it names none;
-// `fdDup` for the `&1` of `2>&1`. Everything a rule cannot read is meant to fail open: an unknown shape yields no match, never a deny.
+// `fdDup` for the `&1` of `2>&1`; `spelled` for a redirection written otherwise than its `text`, as `>|` or the `>&` of
+// `>&file`, which write as `>` does. Everything a rule cannot read is meant to fail open: an unknown shape yields no
+// match, never a deny.
 
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -74,11 +76,12 @@ function closingParen(command, open, limit, arithmetic = false) {
 }
 
 // The delimiter word after `<<`: quote-removed text (which may hold spaces), quoting and tab-strip modes,
-// and the raw index after the word. Both body readers keep the same descriptor.
+// and the raw indexes where the word starts and after it ends. Both body readers keep the same descriptor.
 function readDelimiter(command, from, limit) {
   const stripTabs = command[from] === '-';
   let at = stripTabs ? from + 1 : from;
   while (command[at] === ' ' || command[at] === '\t') at += 1;
+  const start = at;
   let delimiter = '';
   let quoted = false;
   for (; at < limit && !/[\s;|&<>()]/u.test(command[at]); at += 1) {
@@ -93,7 +96,7 @@ function readDelimiter(command, from, limit) {
     else delimiter += ch;
     quoted ||= ch === "'" || ch === '"' || ch === '\\';
   }
-  return { delimiter, quoted, stripTabs, end: Math.min(at, limit) };
+  return { delimiter, quoted, stripTabs, start: Math.min(start, limit), end: Math.min(at, limit) };
 }
 
 // Index of the `}` closing the `${` whose `{` is at `open`, or `limit`. Its word holds quotes of its own, as in
@@ -226,8 +229,11 @@ function lexSegments(command) {
   const separators = [];
   const substitutions = [];
   const ends = [];
-  // Each heredoc body as { segment, body, expands, fd? }: the index of the segment whose `<<` opened it, its text,
-  // whether bash expands it (its delimiter is unquoted), and the descriptor it feeds when one is written (`3<<EOF`).
+  // Each heredoc body as { segment, body, expands, fd?, range, word }: the index of the segment whose `<<` opened it, its
+  // text, whether bash expands it (its delimiter is unquoted), the descriptor it feeds when one is written (`3<<EOF`),
+  // and, as [start, end) in `command` as written, the body's bytes from the line after the delimiter's to the
+  // terminator line (`range`, its end the length of `command` when no terminator line came), and the delimiter word
+  // with its quotes (`word`).
   const heredocs = [];
   let tokens = [];
   let current = null;
@@ -299,7 +305,8 @@ function lexSegments(command) {
         const { bodyEnd, end } = readHeredocBody(command, from, descriptor, command.length);
         const view = heredocView(source, from, bodyEnd, stripTabs);
         const body = view.text;
-        heredocs.push({ owner, body, expands: !quoted, ...(fd === undefined ? {} : { fd }) });
+        const ranges = { range: [from, bodyEnd], word: [descriptor.start, descriptor.end] };
+        heredocs.push({ owner, body, expands: !quoted, ...(fd === undefined ? {} : { fd }), ...ranges });
         if (!quoted) collectSubstitutions(body, 0, body.length, body.length, substitutions);
         i = end;
       }
@@ -420,7 +427,8 @@ function lexSegments(command) {
       const named = fd === null ? {} : { fd };
       let operator = ch;
       // `>|` writes as `>` does, past noclobber.
-      if (ch === '>' && command[i + 1] === '|') i += 1;
+      const clobbers = ch === '>' && command[i + 1] === '|';
+      if (clobbers) i += 1;
       else if (command[i + 1] === ch) {
         operator += ch;
         i += 1;
@@ -438,7 +446,9 @@ function lexSegments(command) {
         i = descriptor.end - 1;
         continue;
       }
-      tokens.push({ text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named });
+      const redirect = { text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named };
+      if (clobbers) redirect.spelled = '>|';
+      tokens.push(redirect);
       if (command[i + 1] === '&') {
         // `2>&1` and `>&-` name a descriptor, never a path; `>&file` and `>& file` write the file, as `&>` does.
         let j = i + 2;
@@ -448,7 +458,10 @@ function lexSegments(command) {
         if (operator === '<' || /^(?:\d+-?|-)$/u.test(command.slice(j, end))) {
           tokens.push({ text: `&${command.slice(j, end)}`, dynamic: false, fdDup: true });
           i = end - 1;
-        } else i = j - 1;
+        } else {
+          redirect.spelled = `${operator}&`;
+          i = j - 1;
+        }
       }
       continue;
     }
@@ -478,6 +491,14 @@ export function lexPipeline(command) {
 // returned once, as the outer body.
 export function lexSubstitutions(command) {
   return lexSegments(command).substitutions;
+}
+
+// The segments, the operator that ended each one, the substitutions that would run, and each heredoc as
+// { segment, body, expands, fd?, range, word }, its body's range and its delimiter word's as [start, end) in `command`
+// as written: for a rule that leaves out of `command` exactly the bytes a heredoc feeds as data.
+export function lexHeredocs(command) {
+  const { segments, separators, substitutions, heredocs } = lexSegments(command);
+  return { segments, separators, substitutions, heredocs };
 }
 
 // The segments alone.
@@ -1092,18 +1113,9 @@ export function isLongOption(text, option, shortest) {
 
 const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
 
-// The shell that runs a command and expands its words, as walkCommands and bash-writes.mjs bashWrites read it:
-// { text, parent, start }. `text` is the command line that shell reads, `parent` the shell that started it, null for the
-// line's first shell, and `start` the environment changes of the call that started it (readInvocation `environment`), as
-// `env -i` in `env -i bash -c '…'`. A command substitution, a subshell, and `eval` run in the shell they stand in; an
-// `sh -c` string, or a heredoc or here-string fed to a shell, runs in a shell of its own. expand-known.mjs reads from it
-// which variables that shell has.
-export const lineShell = (text) => ({ text, parent: null, start: [] });
-export const innerShell = (parent, text, start) => ({ text, parent, start: start ?? [] });
-
 // Every command a command line runs, in the order it runs, nested ones included: the body of each command substitution
 // (before the command that owns it), each `sh -c "<string>"` and `eval` string, and each command line a heredoc or
-// here-string feeds a shell. Each is { segment, invocation, folder, shell, line, inputs, heredocs, scope, opens, unread? }: `folder` is the folder it runs in, from `cwd`,
+// here-string feeds a shell. Each is { segment, invocation, folder, shell, line, inputs, heredocs, unread? }: `folder` is the folder it runs in, from `cwd`,
 // or null when it cannot be known, and `shell` the folder of the shell that runs it, where its redirects open, known as
 // `chained` is below, or null; `line` is the command line it was read from; `inputs` the heredoc bodies and
 // here-string words fed to its input; `heredocs` its heredocs alone, as { body, expands, fd? }. A leading `cd <dir> &&` moves the folder; any other directory change (in a subshell, a pipe,
@@ -1119,18 +1131,17 @@ export const innerShell = (parent, text, start) => ({ text, parent, start: start
 // subshell boundary it is null, and the rule falls back on its default; so it is for a `cd` that may not run in this shell:
 // one after `||` or in a pipe, negated, in a subshell, under a wrapper such as `env` or `command`, or marked `uncertain`
 // (readInvocation), which also leaves `folder` unknown, as `command` does.
-// `scope` is the shell that expands its words (lineShell), and `opens` the shells it starts whose command lines were read.
 // `unread` is the text of the commands a shell or `eval` runs that the walk could not read as command lines: what a pipe
 // feeds a shell (`echo 'git push' | bash`) with the shell itself, a shell's script or unreadable options, or a body
 // nested past SUBSTITUTION_DEPTH_LIMIT. A rule that must not miss a command fails closed on it when it names one.
 export function walkCommands(command, cwd, { enters = null, physicalOverrides = false } = {}) {
   const out = [];
-  const walk = (line, start, depth, chainStart, scope) => {
+  const walk = (line, start, depth, chainStart = start) => {
     const { segments, separators, substitutions, ends, heredocs, spans } = lexSegments(line);
-    // Whether the body was walked: past the depth limit it is not. It runs in the shell `within`.
-    const nested = (body, folder, chainFolder, within = scope) => {
+    // Whether the body was walked: past the depth limit it is not.
+    const nested = (body, folder, chainFolder) => {
       if (depth >= SUBSTITUTION_DEPTH_LIMIT) return false;
-      walk(body, folder, depth + 1, chainFolder, within);
+      walk(body, folder, depth + 1, chainFolder);
       return true;
     };
     // Segment `index` with the segments that pipe into it, as written, then the heredoc bodies those segments read:
@@ -1187,26 +1198,19 @@ export function walkCommands(command, cwd, { enters = null, physicalOverrides = 
       // A redirect is opened by the shell, before any wrapper runs: it resolves in `shell`, never in `env -C`'s or git's
       // -C folder, and only where the shell is whenever the command runs at all (`chain`), since a `cd` that failed
       // leaves the shell where it was.
-      const entry = { segment, invocation, folder, shell: chain, chained, line, inputs, heredocs: own, scope, opens: [] };
+      const entry = { segment, invocation, folder, shell: chain, chained, line, inputs, heredocs: own };
       out.push(entry);
       const unread = [];
-      // A shell this command starts, with the environment changes of its call.
-      const opened = (body) => {
-        const inner = innerShell(scope, body, invocation.environment);
-        if (!nested(body, folder, chained, inner)) return false;
-        entry.opens.push(inner);
-        return true;
-      };
       // eval joins its words with spaces and runs the result as a command line; a leading `--` only ends its options.
       const evalWords = invocation.program === 'eval' ? invocation.args.slice(invocation.args[0]?.text === '--' ? 1 : 0) : [];
       const evaluated = evalWords.length > 0 ? evalWords.map((token) => token.text).join(' ') : null;
       const mode = shellExecution(invocation);
       const inner = mode.kind === 'inline' ? mode.operand.text : evaluated;
       if (inner !== null) {
-        if (!(mode.kind === 'inline' ? opened(inner) : nested(inner, folder, chained))) unread.push(inner);
+        if (!nested(inner, folder, chained)) unread.push(inner);
       } else if (mode.kind !== 'none') {
         if (mode.kind === 'stdin' && inputs.length > 0) {
-          for (const body of inputs) if (!opened(body)) unread.push(body);
+          for (const body of inputs) if (!nested(body, folder, chained)) unread.push(body);
         } else if (mode.kind === 'unknown') unread.push(inputs.join('\n') || piped(index) || 'shell execution mode unresolved');
         else unread.push(piped(index));
       }
@@ -1215,7 +1219,7 @@ export function walkCommands(command, cwd, { enters = null, physicalOverrides = 
     });
     for (const body of substitutions.slice(ends.at(-1) ?? 0)) nested(body, here, chain);
   };
-  walk(command, cwd, 0, cwd, lineShell(command));
+  walk(command, cwd, 0);
   return out;
 }
 

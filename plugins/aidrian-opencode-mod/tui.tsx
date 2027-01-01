@@ -8,10 +8,11 @@ import { handoffFollow, routeWatch } from "./handoff-follow.mjs"
 import { localTarget, memberIds, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentEntries, elapsedLabel, familyEntries, familySpends, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
-import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeReader, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { agentModel, cacheClockLabel, cacheReadKey, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeReader, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
-import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
+import { load } from "./load.mjs"
+import { cacheTone } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -29,6 +30,24 @@ export default Plugin.define({
     const [now, setNow] = createSignal(Date.now())
     const clock = setInterval(() => setNow(Date.now()), 5000)
     const providerOptions = () => resolveProviderOptions(context.options, providersEnabled(), account.codex)
+    // One transcript reader for every clock, so the views of one reply share its read and each session's path. It loads
+    // at the first Claude reply a clock measures, and a reader that cannot load names that as the failed read.
+    type Lifetime = { key: string, ttl?: number, failure?: string }
+    // A Claude reply whose live copy names no transcript row, as a text-only one does, is read back from the server
+    // through the client's `session.message.get`, whose stored copy names it.
+    let transcripts: Promise<{ lifetime(key: string, generation: number, session: string): Promise<Lifetime> }> | undefined
+    const storedReply = async (sessionID: string, messageID: string) => {
+      const value = await context.client.session.message.get({ sessionID, messageID })
+      return value?.content ? value : value?.data
+    }
+    const lifetime = (key: string, generation: number, session: string): Promise<Lifetime> => {
+      transcripts ??= load("./claude-transcript.mjs").then(reader =>
+        reader.claudeTranscripts({ dirs: () => reader.claudeConfigDirs(context.options.claudeConfigDirs), storedReply }))
+      return transcripts.then(reader => reader.lifetime(key, generation, session), () => {
+        transcripts = undefined
+        return { key, failure: "transcript reader unavailable" }
+      })
+    }
     function accent(value: RGBA) {
       // Bright feedback colours can disappear against a light sidebar.
       if (context.themeMode !== "light") return value
@@ -41,21 +60,31 @@ export default Plugin.define({
     }
     // The clock shares a row with the reading it belongs to, so `prefix` joins it to that text.
     // On its own it names itself instead.
+    // A Claude reply's lifetime is read from its transcript once the reply is measured, and again only for the next
+    // reply or an explicit refresh: the key names the reply, so the five-second clock never reads a file.
     function CacheClock(props: { id: string, prefix?: string }) {
+      const messages = () => sessions.message.list(props.id)
+      const key = createMemo(() => cacheReadKey(messages(), sessions.get(props.id)))
+      const [reading, setReading] = createSignal<Lifetime>()
+      const reader = contextReader(
+        (value: Lifetime) => setReading(() => value),
+        (sessionID: string, replyKey: string, generation: number) => lifetime(replyKey, generation, sessionID),
+      )
+      createEffect(() => reader.update(props.id, key(), revision()))
+      onCleanup(reader.dispose)
       const cache = createMemo(() => promptCache(
-        sessions.message.list(props.id), sessions.get(props.id), context.options.cacheTtlSeconds, now(),
+        messages(), sessions.get(props.id), context.options.cacheTtlSeconds, now(), reading(),
       ))
       const color = () => {
         const value = cache()
         const theme = context.theme.text
-        if (!value) return theme.muted
+        if (!value?.ttl) return theme.muted
         const tone = cacheTone(value.left, value.ttl)
         if (tone === "cold") return accent(theme.feedback.info.base)
         if (tone === "warm") return accent(context.theme.syntax.keyword)
         return accent(theme.feedback[tone].base)
       }
-      const clock = () => cache() ? `est. ${cacheWords(cache()!.left, "", " left")}` : "TTL unknown"
-      return <text fg={color()}>{`${props.prefix ?? "Cache · "}${clock()}`}</text>
+      return <text fg={color()}>{`${props.prefix ?? "Cache · "}${cacheClockLabel(cache())}`}</text>
     }
     // Utilization owns the colour; provider freshness is stated by the separate age label.
     function Gauge(props: { percent: number, thresholds?: number[] }) {

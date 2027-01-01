@@ -1697,7 +1697,7 @@ See [Limits](#limits).
 
 `node scripts/opencode-install-proof.mjs --blocking-candidate` exercises the option on an unmodified
 Git installation. The agent gate runs alongside the Bash or file guard. With `git.mainCheckout.guard`
-enabled in a temporary Git project, OpenCode 2.6.6
+enabled in a temporary Git project, OpenCode 2.7.0
 returned the tracked-file refusal to the loopback model and left `tracked.txt` unchanged. The ignored
 `control.txt` received the same write and the model received `control-ok`. The probe checks installed
 paths and bytes, shell hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
@@ -1717,12 +1717,12 @@ its earlier test pass received one correction. A child that reran the same test 
 without correction. These cases cover sequential turns without compaction.
 The parent received the final result and root Stop passed in all five cases.
 
-On 2.6.6 `node scripts/opencode-direct-proof.mjs --combined` and
+On 2.7.0 `node scripts/opencode-direct-proof.mjs --combined` and
 `node scripts/opencode-github-proof.mjs --combined` loaded the server entry with the option enabled.
 Only the configured workspace and the two permitted comment controls reached the inert servers.
 Both GitHub namespaces refused the pending merges.
 `node scripts/opencode-guarded-child-proof.mjs` checked `write`, `edit` and `patch` with the local
-package entry on 2.6.6. Direct and resumed children received the refusals, and only the permitted
+package entry on 2.7.0. Direct and resumed children received the refusals, and only the permitted
 changes reached disk.
 
 ## Optional terminal cockpit
@@ -2001,7 +2001,7 @@ Knowledge ━─────────────── 4%
 Work      ━━━━━━━━━━────── 64%
 Chat      ━━━━──────────── 23%
 230.3K / 1M tokens · 769.7K free
-99.7% cached · TTL unknown
+99.7% cached · 42m left
 ```
 
 Each row groups OpenCode's own context buckets, in that fixed order: `System` is the model system
@@ -2071,16 +2071,53 @@ is on, the scrollable cockpit (**Aidrian: Open cockpit**, `/cockpit`) opens with
 then lists every bucket on its own, largest first, with its tokens and share, such as
 `Compaction summary 67.3K · 60%`. A bucket no release of this plugin names is listed by its own id.
 
-OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
-rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. The reading
-shares a row with the cache percentage, as `99.7% cached · TTL unknown`, and with the context
-gauge in a running agent row. If the
-provider's policy is known, set `cacheTtlSeconds` alongside `binary`, with separate `root` and
-`child` maps keyed by OpenCode provider ID. For example, `"cacheTtlSeconds": {"root": {"anthropic":
-3600}, "child": {"anthropic": 300}}` sets estimates for a setup confirmed to use those lifetimes.
-These settings do not change provider caching. Use them only when the policy is consistent for
-that provider and session type. The countdown is estimated from the request start of the latest
-measured cache hit or write; it warns at 25%, turns red at 10% and shows cold at expiry.
+OpenCode reports cache hits and writes without their lifetime: the `claude-agent` provider keeps
+only `tokens.cache: {read, write}` and drops Claude's one-hour and five-minute split. The sidebar and
+running agent rows show the countdown to the end of the latest measured cache hit or write, on the row
+with the cache percentage, as `99.7% cached · 42m left`, and beside the context gauge in a running
+agent row. It warns at 25%, turns red at 10% and shows cold at expiry.
+
+On Claude the lifetime is measured, with no model call. The provider stores each reply's Claude
+session and transcript row on the reply's text, tool and reasoning parts as `native`. The TUI's live
+copy of a reply keeps it on tool and reasoning parts only: in OpenCode 2.7.0 its handler for a finished
+text part returns before it copies `native`, and the reply's own `native` holds only the rate limit.
+So a reply whose live copy names no row, such as a text-only answer, is read back once from the server
+with the plugin client's `session.message.get`, whose stored copy names the row on its text part too.
+Every clock showing that reply, such as the sidebar and the detailed cockpit, shares the one read in
+flight, so they never disagree; a failed read is dropped and tried again at the next ask.
+A failed read says `stored reply unreadable`, and a stored copy that still names none
+`reply names no transcript row`. The cockpit then finds that session's `<session>.jsonl` under
+`projects/` of each Claude config folder:
+`$CLAUDE_CONFIG_DIR`, then `~/.claude`, then any listed in `claudeConfigDirs` alongside `binary`, such
+as `"claudeConfigDirs": ["~/.claude-work"]`, for a provider that rotates accounts through
+`CLAUDE_CONFIG_DIR`. The lifetime is the bucket that request wrote tokens to, which is what the server
+did, else the `promptCacheRequested` it asked for, read from the rows of that reply's own request and
+never from the last row. Each read, once per new measured reply and on **Refresh cockpit** and never on
+the five-second clock, searches every copy of the session's transcript in that folder order, and
+remembers no path between reads; of each copy only the last 64 KB is read. When those 64 KB hold no
+written bucket for the request, because the reply is further back or the row with the write was cut,
+one read of the last megabyte comes before the requested value is taken.
+A subagent's row reads its own session's transcript. OpenCode subagents on Claude are separate SDK
+conversations and ask for one hour, like the root: the five-minute lifetime belongs to Claude Code's
+own internal subagents.
+
+Without a measured lifetime, the cockpit falls back to `cacheTtlSeconds` alongside `binary`, with
+separate `root` and `child` maps keyed by OpenCode provider ID, and marks it `est. 42m left`. For
+example, `"cacheTtlSeconds": {"root": {"anthropic": 3600}, "child": {"anthropic": 3600}}` sets
+estimates for the direct `anthropic` provider, which has no transcript. These settings do not change
+provider caching. With neither, the row says `TTL unknown`, and names the read that failed when one
+did: `TTL unknown · transcript not found`, `· reply not in transcript`, `· transcript unreadable`, or
+`· lifetime not recorded`, or `· transcript reader unavailable` when the reader itself could not load.
+The first copy that holds the server's written bucket for the reply answers. A copy that cannot be listed,
+examined or opened, such as one denied permission, that lacks the row, such as a backup that fell behind,
+or that holds only the requested lifetime or none, hands the search to the next. Once every copy was
+tried, the first requested lifetime is shown, else the most specific failure: `lifetime not recorded`
+when a copy had the row with no lifetime, then `reply not in transcript` when a readable copy lacked the
+row, then `transcript unreadable` when a copy could not be read, then `transcript not found` when every
+config folder answered that it holds no copy.
+A failed read is never shown as a lifetime, and a reply still being read never shows the lifetime of
+the reply before it. The countdown runs from the request start and the server can evict early, so
+`left` is a maximum.
 
 Provider usage counts loaded assistant replies before each session's revert boundary, including
 children in family mode. A provider's row says what the session spent there, as `$0.0060 spent`,
@@ -3194,7 +3231,7 @@ send-back names each brief by child and file ([the dispatch record](../hooks.md#
 boundary reaches the Stop hook, so the hook still cannot tell a first idle from one after a resume; it does not need
 to, since the record names what was issued whether or not the parent compacted.
 
-`node scripts/opencode-brief-retirement-proof.mjs` ran that whole path live on OpenCode 2.6.7, with the plugin
+`node scripts/opencode-brief-retirement-proof.mjs` ran that whole path live on OpenCode 2.6.7 and 2.7.0, with the plugin
 installed from a snapshot of the committed tree into a disposable home and a loopback provider for every call. One root
 dispatched `aidrian-architect` with one handoff file, replaced that brief by resuming the same child with a second
 file, ran `pr-review-loop` and a real `aidrian pr review 7` against a fake forge, and went idle. The Stop hook blocked
@@ -3207,10 +3244,11 @@ launch record fails that run with the replacement brief missing from the send-ba
 The same run answered a question the shared layer could not: OpenCode delivers a dispatched child's result as a
 `synthetic` message, and the bridge's own send-back is synthetic too. The review step is read from the root's latest
 turn, and a turn read as beginning at a `user` message alone left every root that dispatched a child and then ran the
-review loop in the turn its children's results woke with no readable turn at all, so no `review_evidence`, so no
+review loop in the turn a child's result woke with no readable turn at all, so no `review_evidence`, so no
 send-back, so the dispatch record never reached the one session it exists for. The probe records each root idle as the
-route sees it and holds both facts: the children's results are synthetic messages inside that turn, and the review step
-is still read from it. A `user` message between the steps is the Human's own and ends the turn as before.
+route sees it and holds both facts: the child's results are synthetic messages after the Human's prompt, and the latest
+of them opens the turn the review step is still read from. A `user` message between the steps is the Human's own and
+ends the turn as before.
 
 `node scripts/opencode-resume-correlation-proof.mjs` checked two `general` children of one
 parent on OpenCode 2.6.6. After separate launches the parent resumed amber and blue in one
@@ -3260,7 +3298,7 @@ child turn the flag survives repeated idle events and failed ancestry reads unti
 is verified. Session deletion clears either kind of correction.
 
 `node scripts/opencode-stop-proof.mjs` isolates the Stop route in a temporary test bridge. On OpenCode
-2.6.4 the scripted model received the announcement warning in its second request. The next idle carried
+2.7.0 the scripted model received the announcement warning in its second request. The next idle carried
 `stop_hook_active: true` and ended the turn. This probe does not exercise transcript-dependent checks.
 
 The same probe runs a separate disposable session without a history client. At 9,999 context tokens the
@@ -3435,15 +3473,15 @@ the script never runs, the last column names the input OpenCode does not supply,
 
 | Script | Installed route | Runs on OpenCode | Native equivalent | Verified | Outstanding or why none |
 | --- | --- | --- | --- | --- | --- |
-| `hook-bash-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.4 (root check records and delegated runs) | Pull request ledger and worktree links verified by fixtures only. |
+| `hook-bash-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.4 (root check records and delegated runs), 2.7.0 (a pull request ledger row and a worktree link) | `node scripts/opencode-worktree-proof.mjs --ledger` wrote one `created` ledger row and one worktree link from a root on the plugin loaded as installed; `pushed` and `touched` rows, and a child's, are verified by fixtures only. |
 | `hook-session-start.mjs` | `SessionStart` on `context`, `SubagentStart` on `context` | yes | — | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | `UserPromptSubmit` on `prompt` | yes, as the advisory prompt helper | — | live on OpenCode 2.6.6 (the names reminder); the background-handoff line in the test bridge | none — it never refuses, and a prompt is never blocked here; the names reminder and the background-handoff line both reach the next prompt. |
-| `hook-agent-gates.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
+| `hook-agent-gates.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
 | `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Not routed: no guard row names it, and none would run it. Missing input: a call the leaf names `EnterWorktree`. OpenCode moves a session into a registered worktree, with `opencode_session_move` ([coordinated sessions](#coordinated-sessions-and-personal-settings)); the leaf maps that name to no standard one, so the call selects no route and never reaches this rule's subagent and `path` checks. Where the blocking route runs the bridge refuses every session move as `move`, which is this plugin's own refusal and no host behaviour. |
-| `hook-bash.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
-| `hook-write.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
-| `hook-mcp-github.mjs` | `PreToolUse` on `execute.before` (2 matchers) | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
-| `hook-tracker-pre.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
+| `hook-bash.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
+| `hook-write.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 (roots, and direct and resumed children of the package entry), 2.6.4 (the test bridge's children and grandchildren) | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
+| `hook-mcp-github.mjs` | `PreToolUse` on `execute.before` (2 matchers) | opt-in | none | live on OpenCode 2.7.0 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
+| `hook-tracker-pre.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
 | `hook-ask.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 | Routed by the `ask` row of `SESSION_GUARDS`. `node scripts/opencode-proof.mjs --ask` verified a `question` call that says "you" refused, and the same question naming the Human let through, which OpenCode then cancelled, as a run nobody attends does, and the bridge reported as [unanswered](#unattended-questions). The rule also refuses any question that names this pull request, PR or branch, or the same one, while one of its option labels recommends yes, as "Yes (Recommended)" does, whatever the question asks, a scope reduction included (`ask-scope`); a bridge case covers that refusal, and no live run has exercised it. The host's question input has the fields the rule reads under the same names, so the adapter maps the tool's name alone. |
 | `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Not routed: no guard row admits it, because exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook. |
 | `hook-markdown-wrap.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
@@ -3451,13 +3489,13 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-plan-exit.mjs` | `PostToolUse` on `execute.after`, no call matches | no | none | - | Missing input: a call the leaf names `ExitPlanMode`. OpenCode has Plan as a primary agent beside Build, but a session leaves it by switching agents, `session.switchAgent`, which is no tool call and carries an agent id alone, so no call carries an approved plan to record. |
 | `hook-tracker-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
 | `hook-compact.mjs` | `PreCompact` on `compaction` | no | the bridge adds the shared checklist (`lib/summary-context.mjs` summaryContext) to every compaction request ([the compaction callback](#the-compaction-callback) says when that callback registers) | - | none — it never refuses, and a compaction is never blocked here. |
-| `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
-| `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | yes | — | live on OpenCode 2.6.6 (checks), 2.7.0 (delivery) | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. `node scripts/opencode-child-delivery-proof.mjs` verified [the delivery write](#the-delivery-write-at-a-childs-idle). It shares root Stop's callback, so routing it refuses no tool call and adds no registration ([the `setup` trace](#hooks)). |
-| `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.6.7 | `node scripts/opencode-root-delete-proof.mjs` archived a completed root, then deleted it. The archive ran no hook and kept its issue reads, and the session read back with `time.archived`; the delete removed those reads alone, and a second root's records stayed byte-for-byte identical. A root deleted under a live child published its own `session.deleted` before the child's, and left neither the child nor a listing of one. |
+| `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.7.0 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
+| `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | yes | — | live on OpenCode 2.7.0 (checks and delivery) | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. `node scripts/opencode-child-delivery-proof.mjs` verified [the delivery write](#the-delivery-write-at-a-childs-idle). It shares root Stop's callback, so routing it refuses no tool call and adds no registration ([the `setup` trace](#hooks)). |
+| `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.7.0 | `node scripts/opencode-root-delete-proof.mjs` archived a completed root, then deleted it. The archive ran no hook and kept its issue reads, and the session read back with `time.archived`; the delete removed those reads alone, and a second root's records stayed byte-for-byte identical. A root deleted under a live child published its own `session.deleted` before the child's, and left neither the child nor a listing of one. A setup whose deletion stream failed traced it and told the session's model request so, once. |
 
 ### Live Bash probe
 
-Run `node scripts/opencode-proof.mjs` from a trusted checkout with Git and OpenCode 2.6.4 on PATH.
+Run `node scripts/opencode-proof.mjs` from a trusted checkout with Git and OpenCode on PATH.
 This optional check starts a standalone server in a fresh temporary folder, with its own
 home and XDG directories. OpenCode reads ancestor configuration. The probe checks the resolved temporary directory
 and every parent through the filesystem root before launch. Each must belong to the current account or root,
@@ -3468,10 +3506,17 @@ the current account and its executables. A scripted model on loopback supplies t
 Only the test entry enables the Bash hook before a tool call. Neither command changes the checkout or Git's own
 configuration: both target `probe.config` in the temporary folder, removed after the run.
 
-On 2026-12-19 the hook refused the `core.hooksPath` write and the model received its reason. The same root session
-then wrote `probe.control` successfully. The probe checks the trace, both script inputs, both model results and the
-file contents. It compares the inputs with `bash-refusal.json` and `bash-control.json` in `test/fixtures/hosts/opencode/`,
-allowing only the session id and folder to vary. A different OpenCode version therefore needs a fresh review.
+On 2027-01-01, on OpenCode 2.7.0, the hook refused the `core.hooksPath` write and the model received its reason. The
+same root session then wrote `probe.control` successfully. The probe checks the trace, both script inputs, both model
+results and the file contents. It compares the inputs with `bash-refusal.json` and `bash-control.json` in
+`test/fixtures/hosts/opencode/`, allowing only the per-run fields to vary: the session id, the folder, and the root
+session's `started_at`. A different OpenCode version
+therefore needs a fresh capture: `node scripts/opencode-proof.mjs --guards --capture` writes both from the run, once
+the call has the shape the probe sends.
+Because `started_at` differs on every run, the probe reads it apart from the calls,
+from OpenCode's own record of the root through `opencode session export`,
+refusing a child's record (`rootCreated`), and holds both calls to it. A capture writes that run's time, and the child probe,
+`scripts/opencode-github-proof.mjs --child`, holds its shell calls to its dispatch root's the same way.
 The fixture tests replay the inputs against the adapter and Git rule without starting OpenCode.
 `node scripts/opencode-proof.mjs --guards` also creates a temporary main checkout and a pending review request
 in a sibling state folder. A local `./gh` recorder receives only `pr view 7`: the hook refuses the merge because
@@ -3482,13 +3527,14 @@ These Bash probes do not verify children, Code Mode, scheduled shells or the ins
 ### Child guard probes
 
 `node scripts/opencode-github-proof.mjs --child` runs a standalone `build` session with a scripted loopback
-model. On 2026-12-19, OpenCode 2.6.4 dispatched one `general` child. The shared Bash and GitHub hooks each
+model. On 2027-01-01, OpenCode 2.7.0 dispatched one `general` child. The shared Bash and GitHub hooks each
 exited 2 for a merge with a pending review request. The child received the refusal through the shell and
 both direct MCP namespaces, `github` and `plugin_github`. All three controls exited 0: only `pr view 7`
 reached the local `./gh` recorder and only a comment reached each local MCP recorder.
 An independent before-call observer checked the child's `parentID` against the dispatch session. All six
 [hook inputs](../../test/fixtures/hosts/opencode/) carried the root as `session_id` and the
-child as `agent_id`. The probe replaces both IDs and the checkout path before printing the inputs.
+child as `agent_id`. The probe replaces both IDs and the checkout path before printing the inputs, and with
+`--capture` writes them as the `child-bash`, `child-github` and `child-plugin-github` pairs.
 On OpenCode 2.6.4, two more runs of the same script reproduced the six hook inputs and outcomes:
 
 - `--resumed` waited for the initial `general` child to finish, then passed its returned `sessionID` to a second
@@ -3547,8 +3593,8 @@ On OpenCode 2.6.4 the scripted loopback provider uses `probe` for the first thre
 make `patch` available in a separate session. Both model IDs refer to the local recorder.
 The observer wraps native inputs for the shared path readers. No guard runs in this probe.
 
-With `--write-guard`, the probe instead runs the shared write hook through the test bridge. On OpenCode 2.6.4
-the terms rule refused `organisation` and the model received the refusal. The refused file stayed absent.
+With `--write-guard`, the probe instead runs the shared write hook through the test bridge, and with `--capture` it
+writes the root calls as the `write`, `edit` and `patch` pairs. On OpenCode 2.7.0 the terms rule refused `organisation` and the model received the refusal. The refused file stayed absent.
 The control wrote `organization`. A refused edit preserved the original text. A rejected term in the
 second file of a two-file patch prevented both files from being created. The permitted edit and patch
 applied successfully.
@@ -3575,7 +3621,7 @@ says `CURRENT_VERSION is unavailable`. It does so whenever the session text hold
 project text asking for the host version gets it even when the configured trailers omit `version`.
 This is guidance only. The Bash guard requires `sessionGuards`.
 
-The [live Bash probe](#live-bash-probe) checks OpenCode 2.6.4's `app.version` and the `providerID` and `id`
+The [live Bash probe](#live-bash-probe) checks OpenCode 2.7.0's `app.version` and the `providerID` and `id`
 of the assistant message whose `id` matches the shell event's `messageID`. That lookup runs only for a
 before-call Bash route, under the existing session read deadline. It sends only those identifiers under
 `opencode.provider` and `opencode.model`. An unavailable message supplies neither. No message content goes
@@ -3612,7 +3658,7 @@ snapshot's 30-day sweep. Archiving is not deletion, and the host tells the two a
 reads: the event (`session.archived` and `session.unarchived`, never `session.deleted`) and a read of the session,
 which keeps answering for an archived session, with `time.archived` set, and answers a deleted one with a refusal.
 So an archived session is the recoverable one, and its records are kept for exactly that reason; nothing reports it as
-gone. On OpenCode 2.6.7, `node scripts/opencode-root-delete-proof.mjs` archived a root that had run its Stop, waited
+gone. On OpenCode 2.7.0, `node scripts/opencode-root-delete-proof.mjs` archived a root that had run its Stop, waited
 past where its delete's hook appeared, and found no `SessionEnd` row and its recorded issue reads untouched. The probe
 concludes that from a trace that holds the root's own Stop row: a trace with no row at all cannot say whether the hook
 ran, so the probe refuses there instead of reading a missing row as proof. Its unarchive cleared `time.archived`, and
@@ -3628,7 +3674,7 @@ carries no `reason` and no `transcript_path`, so the hook deletes the session's 
 OpenCode publishes a root's delete event before it removes the root's children. On OpenCode 2.6.4, a standalone
 server listed one child by `parentID` before deleting the root and none once the delete returned. The bridge
 therefore keeps descendant IDs even when the parent read fails or its folder is unavailable.
-No child outlives its root: on OpenCode 2.6.7, the root-delete probe listed one live child by `parentID`, deleted the
+No child outlives its root: on OpenCode 2.7.0, the root-delete probe listed one live child by `parentID`, deleted the
 root, and saw the root's own `session.deleted` published first and the child's after it, with the child unreadable and
 its listing empty once both came. A surviving child therefore sees nothing; what the bridge protects is the root's own
 records, which wait for the sweep whenever a child it knows is still live when the root's end arrives. The probe takes
@@ -3660,7 +3706,9 @@ asks `session.list` for one child of the root by `parentID`, under a two-second 
 answer skips cleanup with `children`. An unavailable API, timeout or unreadable answer skips it with `read`.
 Only a complete empty page permits cleanup. The bridge reads the event from OpenCode's event stream: if that stream fails or is absent, no
 `SessionEnd` runs for the rest of that setup. The bridge records one notice for subsequent model and
-compaction requests, even if the stream fails after setup. The [live probe](#limits) covers child
+compaction requests, even if the stream fails after setup. On OpenCode 2.7.0 the root-delete probe ran one root on the
+real bridge with its plugin context's `event.subscribe` failing, the one part of the setup it replaced: the trace named
+`session.deleted` as `unregistered`, and the session's model request carried the notice once, as system text. The [live probe](#limits) covers child
 cancellation. A simulated child-first deletion tests retention before a guarded call settles.
 
 ### Session hooks and what reaches the model
@@ -3883,12 +3931,13 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   command in a Claude Code or Codex shell started gives that host's variables to every OpenCode session it serves, so
   their shell commands read the outer host's session too; restarting the service from a plain terminal clears them.
   The snapshot command above still names the OpenCode session, since it passes `OPENCODE_SESSION_ID` itself.
-- `node scripts/opencode-agent-gates-proof.mjs` verified the shared agent gate on OpenCode 2.6.4 in a disposable
+- `node scripts/opencode-agent-gates-proof.mjs` verified the shared agent gate on OpenCode 2.7.0 in a disposable
   standalone project with a scripted loopback model. Only the test bridge enabled the gate. With `agents.reviewer.deny`
   set to `["Write"]`, the `build` root created `allowed.md` and dispatched `general`. The child received the rule's
   refusal and `refused.md` stayed absent. The hook received the root session id on both writes and the child's id as
   `agent_id` only on the second. With no `agent_type`, that child meets every agent gate. The proof checks the host's
-  parent link, hook inputs and exits, model results and disk. The sanitized fixtures replay both paths under both identities.
+  parent link, hook inputs and exits, model results and disk. The sanitized fixtures replay both paths under both identities;
+  `--capture` writes them from the run.
 - `node scripts/opencode-identity-proof.mjs` verified a direct `general` child of `build` on OpenCode 2.6.4.
   The child's `parentID` matched the root, and each shell's `OPENCODE_SESSION_ID` matched its own session.
   The [child guard probes](#child-guard-probes) also checked a resumed child and a grandchild.
@@ -4779,9 +4828,20 @@ older release says nothing about the host installed today.
 | `scripts/opencode-assignment-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-brief-compaction-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-locale-owner-proof.mjs` | 2.7.0 | passed |
-| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | failed |
+| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-implementation-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-product-feedback-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-github-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-direct-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-file-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-install-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-child-idle-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-root-delete-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-worktree-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-agent-gates-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-stop-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-guarded-child-proof.mjs` | 2.7.0 | passed |
 
 `node scripts/opencode-proof-readings.mjs` compares every row with the host on this machine, so an agent about to quote
 one of these probes learns first whether anyone has run it here. It exits non-zero for a row taken on another release
@@ -4801,11 +4861,43 @@ node scripts/opencode-implementation-proof.mjs --concurrent
 
 The row reads `passed` only when both passed on that host, so move it only after running both.
 
+The guard and lifecycle rows cover these runs, and each reads `passed` only when every run named for it passed on that
+host. A `--capture` run writes the guard pairs it verified under `test/fixtures/hosts/opencode/`, each pair's
+provenance naming the release its calls carried, the day and the command
+(`capturePair` in `scripts/opencode-proof-stage.mjs`). `test/opencode-fixtures.test.mjs` fails for a pair whose
+command is not the one capture that writes it, and for a pair whose release is not the one its probe's `passed` row
+records, so a row moved to a new host as `passed` without a fresh capture fails there. A `failed` row on a newer host
+may stand beside the pairs of the last passing run, since a failed run verifies nothing a capture could write.
+
+- `scripts/opencode-proof.mjs`: `--guards --capture`, the `bash` pair with the merge and main checkout refusals, and
+  `--ask --capture`, the `ask` pair.
+- `scripts/opencode-github-proof.mjs`: `--capture`, the `github` and `plugin-github` pairs; `--child --capture`, the
+  `child-bash`, `child-github` and `child-plugin-github` pairs; and `--combined`.
+- `scripts/opencode-direct-proof.mjs`: `--capture`, the `tracker` pair, and `--combined`.
+- `scripts/opencode-file-proof.mjs`: `--write-guard --capture`, the `write`, `edit` and `patch` pairs.
+- `scripts/opencode-install-proof.mjs`: `--blocking-candidate` alone.
+- `scripts/opencode-child-idle-proof.mjs`: `--bridge --capture`, the `subagent-stop` pair.
+- `scripts/opencode-root-delete-proof.mjs`: its one run, which archives and then deletes a root, deletes a root under a
+  live child, and sets up a root whose deletion stream fails.
+- `scripts/opencode-worktree-proof.mjs`: its default run and `--ledger`.
+- `scripts/opencode-agent-gates-proof.mjs`: `--capture`, the `agent-gates` pair, and `--patch`.
+- `scripts/opencode-stop-proof.mjs`: `--capture`, the `stop` pair, and `--handback`, the
+  [merge hand-back](../hooks.md#merge-hand-back-no-transcript) mode; the row reads `passed` only when both passed.
+- `scripts/opencode-guarded-child-proof.mjs`: its one run, which writes no pair: its children send the inputs of the
+  committed `write`, `edit` and `patch` pairs.
+
+To refresh them, run each command above on the host, then move the row.
+
 `scripts/opencode-brief-retirement-proof.mjs` is the row that shows what the table is for. Its claim was read on
-OpenCode 2.6.7 and the page recorded that version; on 2.7.0, read 2026-12-30, the run fails at `verifyIdle` with
-`a background task was still listed at the idle the route read`, the root's own `background` holding the completed
-`aidrian-architect` subagent where 2.6.7 left it empty. What the rest of its criterion does on this host is therefore
-unread, and the send-back claims below it stand on the 2.6.7 run alone until someone settles that listing.
+OpenCode 2.6.7, and the page recorded that version. On 2.7.0, read 2026-12-30, the run failed at `verifyIdle` with
+`a background task was still listed at the idle the route read`. A reading of every root idle on 2027-01-01 found the
+cause in the probe, not the host or the bridge. 2.7.0 also idles the root after the launch and after the resume, while
+the `aidrian-architect` child still runs. At those idles only, it lists the child as
+`{ kind, sessionID, childSessionID, agent, description }`, with no status field, and each result lands after its idle.
+The idle the Stop route acts on, after `aidrian pr review 7`, lists nothing, as on 2.6.7. The probe had read the
+first root idle as that one. It now checks that every root idle lists the child exactly while a call of it awaits its
+result, and reads the last idle before the send-back. So a completed child is never listed here, and the adapter's
+`running` for every listed entry stays right. The run passes on 2.7.0.
 
 ## Limits
 
@@ -6093,11 +6185,14 @@ On OpenCode 2.6.7 the skill description run printed
   `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved
   that exact plan. An existing branch requires explicit reuse approval before adding `--reuse-existing`.
-  On macOS with OpenCode 2.6.4, `node scripts/opencode-worktree-proof.mjs` checks discovery and delivery of
+  On macOS with OpenCode 2.7.0, `node scripts/opencode-worktree-proof.mjs` checks discovery and delivery of
   those instructions. A scripted loopback model requests only `aidrian worktree new test/plan-probe --plan`
   through the shell in a disposable Git repository with no remote or bootstrap. The probe checks the returned
   path, new branch mode and local base commit, unchanged refs and worktree list, and absence of `.worktrees/`.
-  It shares the health probe's sandbox. It stops before approval or creation.
+  It shares the health probe's sandbox. It stops before approval or creation. With `--ledger` it instead creates
+  `test/ledger-probe` and opens a draft from it through a local `gh` recorder, with origin a GitHub URL that
+  `insteadOf` points at a local bare repository; on 2.7.0 the Bash post-tool hook of the plugin loaded as installed
+  wrote one `created` ledger row for that pull request and one worktree link for that worktree to the session folder.
 - `worktree-cleanup` uses the shared cleanup plan. Each `confirm` row requires a separate decision.
   On OpenCode 2.6.4, `node scripts/opencode-worktree-proof.mjs --cleanup` verified that the model received
   the approval rules and the real plan skipped the main checkout. No removal or teardown ran.
@@ -6139,7 +6234,9 @@ On OpenCode 2.6.7 the skill description run printed
 - A `tool-output` folder in OpenCode's data folder was seen on one machine that ran 2.6.7. The unattended write rule lets `cat`,
   a whole read, or a [slice with whole-number bounds](../hooks.md#agent-gates) of a file there pass, and refuses a write.
   With `sessionGuards`, the local service rule still refuses an unattended session every shell command that names the data
-  folder, those reads included, so there only the file read tool reads such a file. Unknown, with no live check: whether
+  folder, those reads included, but for the body of a quoted heredoc that `cat` or `tee` writes to a file
+  ([Agent gates](../hooks.md#agent-gates)), so there only the file read tool reads such a file.
+  Unknown, with no live check: whether
   OpenCode always saves long output there, whether its files can be told apart by session, and whether a session gets a scratch folder.
   So the adapter declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields): an unattended session's scratch work
   goes in the temporary folder or its state folder's `tmp/`, which a refusal names.
@@ -6283,8 +6380,9 @@ On OpenCode 2.6.7 the skill description run printed
   answered no initiative, so initiative relationships were neither written nor read. Linear's own tool list is
   gated on the workspace's plan and settings, so that is a missing capability of the connection, not of the plugin.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
-  On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
-  and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to
+  On OpenCode 2.7.0 the model called the tool directly. The shared tracker hook refused a wrong workspace
+  and allowed the configured workspace. Only the allowed call reached the server. `--capture` writes the two calls as
+  the `tracker` pair. Run with `--child` to
   repeat both calls in a `general` child of `build`. The child received the refusal and the control result.
   A separate session read at each call confirmed that both hook inputs carried the dispatch root as
   `session_id` and the child as `agent_id`. These test bridge runs leave production tool guards off. Run with `--resumed` to repeat both calls after the first child turn finishes,
@@ -6332,7 +6430,7 @@ On OpenCode 2.6.7 the skill description run printed
     edit preserved the decomposed filename and mixed CRLF and LF endings. The probe did not establish
     fallback behavior on a filesystem that distinguishes the spellings or test multiline replacement.
   - `patch` reads as `Edit`. The shared agent gate also checks a `Write` denial when a patch adds a file.
-    On OpenCode 2.6.4, `node scripts/opencode-agent-gates-proof.mjs --patch` verified that a disposable
+    On OpenCode 2.7.0, `node scripts/opencode-agent-gates-proof.mjs --patch` verified that a disposable
     bridge refused a combined update and addition, then allowed the update alone. The installed bridge
     runs the agent gate only with `sessionGuards`.
   - In a machine's local settings file of mixed line endings, a `replaceAll` is replayed as written, while `edit` matches
@@ -6496,8 +6594,23 @@ On OpenCode 2.6.7 the skill description run printed
   A Claude Code or Codex session no Human attends, confined or not, such as a background handoff session, may not run
   a shell command that names one of OpenCode's credential stores, by its path, `~`, `$HOME`, `$XDG_STATE_HOME`, or any
   variable the hook's environment gives, with `/./` and `//` normalized, or the service's port after a host, as
-  `127.0.0.1:49374`, `localhost:49374`, or `[::1]:49374` (the adapter's `localService`,
-  [Agent gates](../hooks.md#agent-gates)). What stays open: a path or port the command builds at run time or reads
+  `127.0.0.1:49374`, `localhost:49374`, `[::1]:49374`, or `/dev/tcp/<host>/49374` and `/dev/udp/<host>/49374`, with or
+  without leading zeros (the adapter's `localService`, [Agent gates](../hooks.md#agent-gates)). The whole command's
+  text counts: a heredoc body, a commit message, `echo` and `printf` arguments, and a `jq` filter, so a session
+  writing data that names a store uses a file tool, a quoted heredoc to `cat` or `tee`, or returns the JSON as its
+  final message, which the refusal names. That heredoc is the one exemption, under the conditions
+  [Agent gates](../hooks.md#agent-gates) lists: one lexed segment, the literal `cat` or `tee`, quoted delimiters,
+  bodies on standard input, and plain file targets outside `/dev` and `/proc`, none with a leading `~`, `=`, or `!`
+  (zsh's `>!` and `>>!` force-write operators). A file written through the exemption,
+  or by a file tool, can be run by a later call; the text guard cannot see that.
+  The exemption trusts that the literal cat or tee is the copy utility. A replacement the session installed earlier,
+  through a shell startup file, a function, an alias or an executable on PATH, receives the body unread; installing
+  one is code a later call runs, which the text guard already cannot see.
+  A process the session started in an earlier call that reads the target, a FIFO or a regular file it follows, or a
+  link the target resolves through, receives the body as written; the guard checks the spelling of the target, not
+  what reads it later.
+  Only Claude Code's sandbox denies the store read.
+  What stays open: a path or port the command builds at run time or reads
   from a file, a relative path from a folder above the store, a glob, a host and port given to a program as separate
   values, as `nc localhost 49374` or a Python `('127.0.0.1', 49374)` tuple, a host or port `service set` moved, a read
   of a store by the file tools, as Read, Grep, or Glob, in a session no sandbox confines, and a program that reads the

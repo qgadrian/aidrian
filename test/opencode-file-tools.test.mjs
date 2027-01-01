@@ -9,6 +9,10 @@ import { fileEditOf, fileReadOf, normalizeHookInput } from '../plugins/aidrian/l
 import { handle as writeHook } from '../plugins/aidrian/scripts/hook-write.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { setupTermsProject, verifyChildren, verifyWrite } from '../scripts/opencode-file-proof.mjs';
+import { observedSetupRows } from './opencode-setup-rows.mjs';
+
+// The setup rows a real bridge setup writes for the probe's routes, the write guard and no start (test/opencode-setup-rows.mjs).
+const writeSetup = await observedSetupRows(2, 'start');
 
 for (const tool of ['write', 'edit', 'patch']) {
   test(`the real write hook reproduces the recorded ${tool} refusal and control`, async (t) => {
@@ -87,12 +91,11 @@ test('the recorded write pair preserves the spelling change', () => {
 test('each guarded tool requires both hook exits, model results and disk outcomes', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'opencode-outcomes-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const setup = { step: 'setup', status: 2 };
   const pair = [
     { step: 'run', script: 'hook-write.mjs', status: 2 },
     { step: 'refuse', status: 'hook' }, { step: 'run', script: 'hook-write.mjs', status: 0 },
   ];
-  const trace = [setup, ...pair, ...pair, setup, ...pair];
+  const trace = [...writeSetup, ...pair, ...pair, ...writeSetup, ...pair];
   const refused = (file) => JSON.stringify({ error: {
     message: `Blocked: this write adds 1 banned term(s)\n  ${file}:1: "organisation" -> use "organization"`,
   } });

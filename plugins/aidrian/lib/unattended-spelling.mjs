@@ -5,10 +5,10 @@
 import path from 'node:path';
 
 import { checkDeadline } from './deadline.mjs';
-import { homesIn, scopeState } from './expand-known.mjs';
+import { expandKnown, mayChangeHome } from './expand-known.mjs';
 import { foldCase, globParts, systemPath } from './fs.mjs';
 import { GLOB_WORD } from './glob-links.mjs';
-import { lineShell, shellPlain, walkCommands } from './shell-lex.mjs';
+import { shellPlain } from './shell-lex.mjs';
 
 // A folder every shell reads as one word, quoted or not, wherever it stands in a command. Any other is never written out.
 const PLAIN_FOLDER = /^\/[\p{L}\p{N}_./@+-]*$/u;
@@ -37,38 +37,30 @@ const PATH_CAP = 4096;
 // A `cd` with no word, which goes to the home folder.
 const BARE_CD = /(?<![\w$./=-])cd(?=[ \t]*(?:[\n;&|<>]|$))/gu;
 
-// `command` with the home folder of each folder change written out, as { command, folders, unsure }, since the lexer
-// follows a `cd` to a plain path alone: a relative write after `cd ~/.ssh` was judged in the folder before it. The home
-// folder is the one the shell that makes the change uses (expand-known.mjs homesIn): the line's first shell, and an
-// `sh -c` it starts plainly, use the session's HOME, so `env -i true; cd ~` goes there; one `env -i` or `env -u HOME`
-// starts has none and uses the account's home folder. It stays as spelled where HOME is assigned. The text is written out
-// with one folder, so a line whose shells that change folder use different ones is `unsure`, and left as spelled, for the
-// caller to refuse: `env -i bash -c 'cd ~ && touch a'` writes in the account's home folder, not the session's.
-// So is a line where a shell that changes folder may have no HOME by an `unset` in its text, which may not run first,
-// and one where a shell with no HOME runs a bare `cd`: bash and sh refuse it and stay, dash stays, and zsh goes home.
-// `folders` are those a change names, as spelled, that lie past no link, so a `..` from one lands where its text says.
+// `command` with the home folder of each folder change written out, as { command, folders }, since the lexer follows a
+// `cd` to a plain path alone: a relative write after `cd ~/.ssh` was judged in the folder before it. The home folder is
+// the one `env` names, and stays as spelled in a command that sets HOME (expand-known.mjs expandKnown). `folders` are those a
+// change names, as spelled, that lie past no link, so a `..` from one lands where its text says.
 export function spellHome(command, env) {
-  const changes = (text) => text.search(HOME_CHANGE) >= 0 || text.search(BARE_CD) >= 0;
-  if (!changes(command)) return { command, folders: [], unsure: false };
-  // The line's first shell, and each shell it starts, whose text holds a folder change to the home folder.
-  const shells = [lineShell(command), ...walkCommands(command, null).flatMap((entry) => entry.opens)].filter((shell) => changes(shell.text));
-  const unknown = (shell) => {
-    const state = scopeState(shell, 'HOME');
-    return state === 'unsure' || (state === 'cleared' && shell.text.search(BARE_CD) >= 0);
-  };
-  if (shells.some(unknown)) return { command, folders: [], unsure: true };
-  const homes = new Set(shells.map((shell) => homesIn(shell, env)[0] ?? null));
-  if (homes.size > 1) return { command, folders: [], unsure: true };
-  const [home] = homes;
-  if (!home || !PLAIN_FOLDER.test(home)) return { command, folders: [], unsure: false };
+  const home = expandKnown('~', env, command);
+  if (!PLAIN_FOLDER.test(home)) return { command, folders: [] };
   const folders = [];
   const spelled = command.replace(BARE_CD, () => `cd ${home}`).replace(HOME_CHANGE, (_, before, rest = '') => {
     const folder = `${home}${rest}`.replace(/(?<=.)\/+$/u, '');
     if (folder.length <= PATH_CAP && foldCase(systemPath(folder) ?? '') === foldCase(path.normalize(folder))) folders.push(folder);
     return `${before}${home}`;
   });
-  return { command: spelled, folders, unsure: false };
+  return { command: spelled, folders };
 }
+
+// A `~` that starts a word and the shell reads as the home folder: before `/`, a space, an operator, or the end.
+const HOME_TILDE = /(?<=^|[\s;&|()<>'"`])~(?=[/\s;&|()<>'"`]|$)/u;
+
+// Whether the line `command` uses the home folder where something on it may change HOME first (expand-known.mjs
+// mayChangeHome): a folder change to it, a bare `cd`, `$HOME`, or a leading `~`. The guard cannot tell which home folder
+// such a word names, so the caller refuses it as unsure.
+export const homeUnsure = (command) => mayChangeHome(command)
+  && (command.search(HOME_CHANGE) >= 0 || command.search(BARE_CD) >= 0 || /\$\{?HOME\b/u.test(command) || HOME_TILDE.test(command));
 
 // The most words one target's braces are expanded to, and a brace with no brace in it: a list, or, as zsh takes it, a
 // range between two characters, which holds a dot and a slash when either end is punctuation.

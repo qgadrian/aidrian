@@ -31,8 +31,9 @@ test('production admits the live Stop pair; project configuration drives the act
     const { pre } = read(`fixtures/hosts/opencode/stop-${verdict}.json`);
     const tokens = verdict === 'control' ? 9999 : 10000;
     assert.deepEqual(pre, {
-      hook_event_name: 'Stop', opencode: { version: '2.6.4', background: [] }, session_id: 'ses_probe',
-      cwd: '<cwd>', stop_hook_active: false, last_assistant_message: '<reply>', context_sample: { tokens, boundary: null },
+      hook_event_name: 'Stop', opencode: { version: pre.opencode.version, background: [] }, session_id: 'ses_probe',
+      cwd: '<cwd>', stop_hook_active: false, last_assistant_message: '<reply>',
+      context_sample: { tokens, boundary: null, model: 'localprobe/probe' },
     });
     return callHook(handle, { ...pre, cwd, last_assistant_message: 'done' }, { cwd, env });
   };
@@ -89,13 +90,14 @@ test('threshold proof requires suppression, no history and a new completed bound
   const trace = [0, 2, 0, 0, 0, 2, 0].map(status => ({ step: 'run', status }));
   const calls = [9999, 10000, null, 10000, null, 10000, null].map((tokens, i) => ({
     session_id: 'ses_probe', stop_hook_active: i === 2 || i === 6,
-    context_sample: tokens ? { tokens, boundary: i === 5 ? 'summary' : null } : undefined,
+    context_sample: tokens ? { tokens, boundary: i === 5 ? 'summary' : null, model: 'localprobe/probe' } : undefined,
   }));
   const observed = ['primary', 'primary', 'reminder', 'primary', 'compaction', 'primary', 'reminder'];
   verifyThreshold(trace, calls, observed);
   assert.throws(() => verifyThreshold(trace.with(3, { step: 'run', status: 2 }), calls, observed));
   assert.throws(() => verifyThreshold(trace, calls, observed.with(6, 'primary')));
-  for (const change of [{ session_id: 'other' }, { usage_lines: 'history' }, { context_sample: { tokens: 10000, boundary: null } }]) {
+  for (const change of [{ session_id: 'other' }, { usage_lines: 'history' }, { context_sample: { tokens: 10000, boundary: null, model: 'localprobe/probe' } },
+    { context_sample: { tokens: 10000, boundary: 'summary' } }]) {
     assert.throws(() => verifyThreshold(trace, calls.with(5, { ...calls[5], ...change }), observed));
   }
 });

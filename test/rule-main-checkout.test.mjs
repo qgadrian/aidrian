@@ -268,30 +268,64 @@ test('a name built from a quoted tilde destination or folder stays in the shell 
   assert.match(at('ruby -C ~ -i -pe x app.js') ?? '', /writes 'src\/app\.js', a tracked file/u, 'an unquoted ~ folder is the home folder');
 });
 
-// `~` in a shell with no HOME, as after `unset HOME`, is the account's home folder from its passwd entry, which
-// os.homedir() does not give while HOME is set. The account's home is the fixture's base and HOME points beside it.
-test('a removal through ~ is judged by the account home folder, with HOME set elsewhere or unset', (t) => {
-  const { base, repo } = fixture(t);
-  const home = process.env.HOME;
+// The account's home folder, from its passwd entry, becomes `base` for the test: os.homedir() does not give it while
+// HOME is set.
+function accountHomeAt(t, folder) {
   const original = os.userInfo;
-  os.userInfo = (...args) => ({ ...original(...args), homedir: base });
+  os.userInfo = (...args) => ({ ...original(...args), homedir: folder });
   syncBuiltinESMExports();
   t.after(() => {
     os.userInfo = original;
     syncBuiltinESMExports();
+  });
+}
+
+// On a line where anything may change HOME before `~` expands, `~` is also read at the account's home folder, whatever
+// shell on the line expands it. The account's home is the fixture's base and HOME points beside it.
+test('a removal through ~ is judged by the account home folder on a line that may change HOME', (t) => {
+  const { base, repo } = fixture(t);
+  const home = process.env.HOME;
+  accountHomeAt(t, base);
+  t.after(() => {
     process.env.HOME = home;
   });
   process.env.HOME = path.join(base, 'beside');
   const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: path.join(base, 'beside') } });
-  for (const command of ['rm -rf ~/repo', 'unset HOME; rm -rf ~/repo', "env -i sh -c 'rm -rf ~/repo'"]) assert.match(at(command) ?? '', /which holds the main checkout/u, command);
-  assert.equal(at('rm -rf ~/repo/wt/task/build'), null, 'a worktree path through the account home');
-  // An assignment reaches only the shell it stands in and what that shell starts plainly: `HOME=/tmp true` sets HOME for
-  // `true`, and `env -i` starts bash with no HOME at all, so that bash's `~` is the account's home folder.
-  for (const command of ["HOME=/tmp true; env -i bash -c 'rm -rf ~/repo'", "HOME=/tmp; env -i bash -c 'rm -rf ~/repo'", "HOME=/tmp env -u HOME bash -c 'rm -rf ~/repo'"]) {
+  assert.equal(at('rm -rf ~/repo'), null, 'a line that changes no HOME reads the hook HOME alone');
+  for (const command of ['unset HOME; rm -rf ~/repo', "env -i sh -c 'rm -rf ~/repo'", "HOME=/tmp true; env -i bash -c 'rm -rf ~/repo'", "HOME=/tmp; env -i bash -c 'rm -rf ~/repo'",
+    "HOME=/tmp env -u HOME bash -c 'rm -rf ~/repo'", "env -i HOME=/tmp bash -c 'rm -rf ~/repo'", "env -i bash -c 'HOME=/tmp; rm -rf ~/repo'", 'eval true; rm -rf ~/repo', '. ./env.sh; rm -rf ~/repo']) {
     assert.match(at(command) ?? '', /which holds the main checkout/u, command);
   }
-  // A HOME the starting call sets, or the inner text assigns, stays unread, and from a linked worktree an unread target passes.
-  for (const command of ["env -i HOME=/tmp bash -c 'rm -rf ~/repo'", "env -i bash -c 'HOME=/tmp; rm -rf ~/repo'"]) assert.equal(at(command), null, command);
+  assert.equal(at('env -i true; rm -rf ~/repo/wt/task/build'), null, 'a worktree path through every reading');
+});
+
+// Round 3: each is a write to a tracked file in the main checkout from a linked worktree, through a home reading the
+// per-shell model dropped. HOME is the main checkout unless the test says otherwise.
+test('a home word on a line that may change HOME is judged at every reading', (t) => {
+  const { base, repo } = fixture(t);
+  const worktree = path.join(repo, 'wt/task');
+  const at = (command, env = { HOME: repo }) => check(command, { cwd: worktree, env });
+  const tracked = /a tracked file in the main checkout/u;
+  // The caller expands a double-quoted `$HOME` before `env -i` runs.
+  assert.match(at('env -i bash -c "echo x > $HOME/src/app.js"') ?? '', tracked, 'caller-side expansion');
+  // A computed `env -u` name may leave HOME in place.
+  assert.match(at('env -u "$X" bash -c \'echo x > ~/src/app.js\'') ?? '', tracked, 'a computed env -u');
+  // `HOME=/x true` does not reach the write, so the reset shell's `~` is the account's home folder.
+  accountHomeAt(t, repo);
+  assert.match(at("env -i bash -c 'HOME=/x true; echo x > ~/src/app.js'", { HOME: base }) ?? '', tracked, 'an assignment on another command');
+});
+
+// From the main checkout, the unread reading of such a word refuses: which home folder it names the text does not say.
+test('a home word on a line that may change HOME is refused as unread from the main checkout', (t) => {
+  const { base, repo } = fixture(t);
+  const at = (command, env = { HOME: base }) => check(command, { cwd: repo, env });
+  const unread = /^Blocked: this command writes '[^']+', a path built from a variable this rule cannot read/u;
+  for (const command of ['env -i true; echo x > ~/log', "env -i sh -c 'echo x > ~/a'", "env -u HOME sh -c 'echo x > ~/a'", "sudo sh -c 'echo x > ~/a'", 'HOME=/x; echo x > ~/a', 'export HOME=/x; echo x > ~/a']) {
+    assert.match(at(command) ?? '', unread, command);
+  }
+  assert.equal(at('echo x > ~/a'), null, 'a line that changes no HOME');
+  assert.equal(at('echo x > ~/a', {}), null, 'no HOME in the hook environment');
+  assert.equal(at(`env -i true; echo x > ${base}/a`), null, 'the path named literally');
 });
 
 // An `unset HOME` the text holds may not run before the word: in a child shell's string, a subshell, or an argument, the
@@ -300,12 +334,8 @@ test('a removal through ~ is judged by the account home folder, with HOME set el
 test('an unset HOME the text holds leaves both home folders read', (t) => {
   const { base, repo } = fixture(t);
   const home = process.env.HOME;
-  const original = os.userInfo;
-  os.userInfo = (...args) => ({ ...original(...args), homedir: path.join(base, 'beside') });
-  syncBuiltinESMExports();
+  accountHomeAt(t, path.join(base, 'beside'));
   t.after(() => {
-    os.userInfo = original;
-    syncBuiltinESMExports();
     process.env.HOME = home;
   });
   process.env.HOME = base;
@@ -331,20 +361,6 @@ test('a file ruby or perl joins to its folder takes the folder tilde mark', (t) 
   const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: path.join(repo, 'src') } });
   for (const command of ['ruby -C ~ -i -pe x "~/a"', "ruby -C ~ -i -pe x '~/a'", 'ruby -C ~ -i -pe x \\~/a']) {
     assert.match(at(command) ?? '', /writes 'src\/~\/a', a tracked file/u, command);
-  }
-});
-
-// Clearing HOME, by `env -i`, `env -u HOME`, or a sudo reset, leaves `~` a home folder: the outer shell expands it with
-// its own HOME, and a shell with none with the account's. Only a line that sets HOME leaves `~/x` unread.
-test('a line that only clears HOME still reads ~ as a home folder', (t) => {
-  const { base, repo } = fixture(t);
-  const at = (command, env = { HOME: base }) => check(command, { cwd: repo, env });
-  for (const command of ['env -i true; echo x > ~/log', "env -i sh -c 'echo x > ~/a'", "env -u HOME sh -c 'echo x > ~/a'", "sudo sh -c 'echo x > ~/a'"]) {
-    assert.equal(at(command), null, command);
-  }
-  assert.equal(at('echo x > ~/a', {}), null, 'no HOME in the hook environment is the account home folder');
-  for (const command of ['HOME=/x; echo x > ~/a', 'export HOME=/x; echo x > ~/a']) {
-    assert.match(at(command) ?? '', /^Blocked: this command writes '~\/a', a path built from a variable this rule cannot read/u, command);
   }
 });
 
@@ -1331,8 +1347,9 @@ test('a variable the line clears is not read from the hook environment', (t) => 
     const command = `${wrapper} sh -c 'echo x > "\${HOME}src/app.js"'`;
     assert.match(at(command) ?? '', unread, command);
   }
-  // A name sudo keeps through its reset is still read, and so is a variable no command on the line changes.
-  assert.equal(at(`sudo --preserve-env=HOME sh -c 'echo x > "$HOME/a"'`), null, 'a kept name is not cleared');
+  // A sudo reset may change HOME whatever it keeps, so from the main checkout its `$HOME` is also read as unread; a
+  // variable no command on the line changes is read from the hook.
+  assert.match(at(`sudo --preserve-env=HOME sh -c 'echo x > "$HOME/a"'`) ?? '', unread, 'a sudo reset');
   assert.equal(at('echo x > "$TMPDIR/a"', { TMPDIR: tmpdir() }), null, 'no change on the line');
 });
 

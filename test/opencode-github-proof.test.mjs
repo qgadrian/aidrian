@@ -16,9 +16,10 @@ const script = 'hook-mcp-github.mjs';
 const namespaces = ['github', 'plugin_github'];
 // Every trace this probe reads opens with the rows the bridge writes at setup, so these fixtures take them from a real
 // setup of plugins/aidrian/opencode/bridge.mjs instead of repeating the probe's expectation back to it: a row the
-// bridge adds, drops or reorders there fails the probe's own comparison here. Each of these setups routes the GitHub
-// guard on the blocking tool hook, which is what it publishes a guard receipt for (test/opencode-setup-rows.mjs).
-const setup = await observedSetupRows(2, 'registered');
+// bridge adds, drops or reorders there fails the probe's own comparison here. The root and child setups route the
+// PreToolUse guards on the blocking tool hook and no session start, so they publish no receipt and write `start`; the
+// combined one installs the plugin with session guards, start included, and publishes it (test/opencode-setup-rows.mjs).
+const setup = await observedSetupRows(2, 'start');
 const combinedSetup = await observedSetupRows(6, 'registered');
 const refusals = namespaces.flatMap(() => [
   { step: 'run', script, status: 2 }, { step: 'refuse', status: 'hook' }, { step: 'run', script, status: 0 },
@@ -136,9 +137,17 @@ for (const kind of ['--child', '--resumed', '--nested']) {
       ...sent.map(({ tool_name }) => ({ sessionID: 'ses_b', id: 'ses_b', parentID, agent: 'general', tool: tool_name }))];
     const steps = [...setup, ...refusals.slice(0, 3).map(row => row.script ? { ...row, script: 'hook-bash.mjs' } : row), ...refusals];
     const seen = [results[0][0], '(exit code 0)', ...results[0]];
-    const run = (rows = events, calls = sent, log = steps, replies = seen, mcp = received, shell = 'pr view 7\n') =>
-      verifyChild(rows, log, calls, [replies], mcp, shell, sent[0].cwd, kind);
+    // The root's creation time, as the probe reads it from OpenCode's record of the dispatch root, apart from the calls.
+    const created = sent[0].opencode.started_at;
+    const run = (rows = events, calls = sent, log = steps, replies = seen, mcp = received, shell = 'pr view 7\n', at = created) =>
+      verifyChild(rows, log, calls, [replies], mcp, shell, sent[0].cwd, at, kind);
     assert.deepEqual(run(), recorded);
+    // Shell calls naming another session's start, such as the child's own, against the root's recorded time fail, and
+    // so does a run given no recorded time.
+    const childStarted = sent.map((row) => row.opencode.started_at ? { ...row, opencode: { ...row.opencode, started_at: created + 1 } } : row);
+    assert.throws(() => run(events, childStarted), /root session started/u);
+    assert.deepEqual(run(events, childStarted, steps, seen, received, 'pr view 7\n', created + 1).length, recorded.length);
+    assert.throws(() => run(events, sent, steps, seen, received, 'pr view 7\n', null), assert.AssertionError);
     const current = sent.map(row => ({ ...row, opencode: { ...row.opencode, version: '2.6.6' } }));
     run(events, current);
     assert.throws(() => run(events, current.with(-1, sent.at(-1))));

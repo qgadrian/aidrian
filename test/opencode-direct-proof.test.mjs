@@ -10,6 +10,12 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { findProject, stateDir, stateRoot } from '../plugins/aidrian/lib/project.mjs';
 import { directProject, verifyAmbiguous, verifyCalls, verifyDirect } from '../scripts/opencode-direct-proof.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
+import { observedSetupRows } from './opencode-setup-rows.mjs';
+
+// The setup rows a real bridge setup writes: the probe's own routes, PreToolUse guards and no start, publish no receipt;
+// the combined run's plugin install, with session guards and the start, publishes it (test/opencode-setup-rows.mjs).
+const rootSetup = await observedSetupRows(2, 'start');
+const guardedSetup = await observedSetupRows(6, 'registered');
 
 test('live direct MCP fixtures reproduce both tracker decisions without using ancestor policy or state', () => {
   const routes = JSON.parse(readFileSync(new URL('../plugins/aidrian/opencode/routes.generated.json', import.meta.url)));
@@ -94,7 +100,7 @@ test('direct MCP proof requires native identity, a policy refusal at the model a
       tool: 'linear_save_issue', name: 'save_issue', namespace: 'linear', codemode: false, workspace,
     })),
     received: ['probe'],
-    trace: [{ step: 'setup', status: 2 }, { step: 'run', script, status: 2 },
+    trace: [...rootSetup, { step: 'run', script, status: 2 },
       { step: 'refuse', status: 'hook' }, { step: 'run', script, status: 0 }],
     results: [{ tool_call_id: 'call_0', content: JSON.stringify({ error: { message } }) },
       { tool_call_id: 'call_1', content: 'inert-probe-complete' }],
@@ -102,13 +108,13 @@ test('direct MCP proof requires native identity, a policy refusal at the model a
   verifyDirect(proof);
   const gate = { step: 'run', script: 'hook-agent-gates.mjs', status: 0 };
   const combined = { ...proof, trace: [
-    { step: 'setup', status: 6 }, { step: 'run', script: 'hook-session-start.mjs', status: 0 },
+    ...guardedSetup, { step: 'run', script: 'hook-session-start.mjs', status: 0 },
     { step: 'run', script: 'names-reminder.mjs', status: 0 },
-    gate, proof.trace[1], proof.trace[2], gate, proof.trace[3],
+    gate, proof.trace[2], proof.trace[3], gate, proof.trace[4],
     { step: 'run', script: 'hook-tracker-post.mjs', status: 0 }, { step: 'run', script: 'hook-stop.mjs', status: 0 },
   ] };
   verifyDirect(combined, true);
-  for (const index of [3, 6]) {
+  for (const index of [4, 7]) {
     const swap = i => combined.trace.with(i, combined.trace[i + 1]).with(i + 1, combined.trace[i]);
     verifyDirect({ ...combined, trace: swap(index) }, true);
     assert.throws(() => verifyDirect({ ...combined, trace: swap(index + 1) }, true), /^AssertionError.*Session tracker guard trace failed/u);

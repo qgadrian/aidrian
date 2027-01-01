@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { knowledgeDocs, knowledgePaths } from '../plugins/aidrian-opencode-mod/knowledge.mjs';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeIndex, knowledgeReader, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, cacheClockLabel, cacheReadKey, knowledgeIndex, knowledgeReader, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -417,6 +417,19 @@ test('a late reading cannot restore the breakdown the view stopped wanting', asy
   assert.equal(reads.length, started, 'and no read was started without a reading to call');
 });
 
+test('a read is handed the key it answers for and the refresh it was asked at', async () => {
+  const asked = [];
+  const view = contextReader(() => {}, (...args) => {
+    asked.push(args);
+    return Promise.resolve();
+  });
+  view.update('ses', 'claude-session row-1', 0);
+  view.update('ses', 'claude-session row-1', 0);
+  view.update('ses', 'claude-session row-1', 3);
+  await setImmediate();
+  assert.deepEqual(asked, [['ses', 'claude-session row-1', 0], ['ses', 'claude-session row-1', 3]]);
+});
+
 test('a view that moved shows the destination knowledge index only once its own answer lands', async () => {
   // The sidebar and the cockpit both draw what this reader shows: the Knowledge row or bucket from
   // the index, and the unread notice from its `unavailable`. The view hands the reader its signal's
@@ -527,12 +540,70 @@ test('prompt cache countdown needs a measured reply and an explicit lifetime for
   const lifetimes = { root: { provider: 3600 }, child: { provider: 300 } };
   const child = { parentID: 'root' };
   const now = 241000;
-  assert.deepEqual(promptCache([measured], {}, lifetimes, now), { ttl: 3600000, left: 3360000 });
+  assert.deepEqual(promptCache([measured], {}, lifetimes, now), { ttl: 3600000, left: 3360000, measured: false });
   assert.equal(promptCache([measured], child, { root: lifetimes.root }, now), undefined);
-  assert.deepEqual(promptCache([measured, { type: 'assistant', model }], child, lifetimes, now), { ttl: 300000, left: 60000 });
+  assert.deepEqual(promptCache([measured, { type: 'assistant', model }], child, lifetimes, now), { ttl: 300000, left: 60000, measured: false });
   assert.equal(promptCache([measured, { type: 'assistant', model: { ...model, id: 'other' } }], child, lifetimes, now), undefined);
   assert.equal(promptCache([measured, { type: 'compaction', status: 'completed' }], child, lifetimes, now), undefined);
   const { left, ttl } = promptCache([measured], child, lifetimes, now);
   assert.equal(cacheWords(left, 'unknown', ' left'), '1m left');
   assert.deepEqual([ttl, ttl / 4, ttl / 10, 0].map(value => cacheTone(value, ttl)), ['warm', 'warning', 'error', 'cold']);
+});
+
+// The live store's shape in OpenCode 2.7.0: a text part has no `native` (its `session.text.ended` handler returns before
+// it copies it), reasoning and tool parts do, and the reply's own `native` is the provider's rate limit alone.
+const claudeModel = { ...model, providerID: 'claude-agent' };
+const liveClaude = (id, content) => ({
+  ...reply, id, model: claudeModel, time: { created: 1000 }, native: { rateLimit: { status: 'allowed' } }, content,
+});
+
+test('a lifetime measured for this very reply wins over the estimate, and a failed read is named, never a value', () => {
+  const native = { sessionID: 'claude-session', messageID: 'row-2' };
+  const claude = liveClaude('msg_one', [
+    { type: 'reasoning', text: 'r', native: { ...native, messageID: 'row-1' } }, { type: 'text', text: 'a' }, { type: 'tool', native },
+  ]);
+  const lifetimes = { root: { 'claude-agent': 300 } };
+  const now = 241000;
+  const key = cacheReadKey([claude], {});
+  assert.equal(key, 'claude-session row-2', 'the key is the last part that names a transcript row');
+
+  const measured = promptCache([claude], {}, lifetimes, now, { key, ttl: 3_600_000 });
+  assert.deepEqual(measured, { ttl: 3_600_000, left: 3_360_000, measured: true });
+  assert.equal(cacheClockLabel(measured), '56m left', 'a measured lifetime carries no estimate mark');
+
+  const estimate = promptCache([claude], {}, lifetimes, now, { key, failure: 'transcript not found' });
+  assert.deepEqual(estimate, { ttl: 300_000, left: 60_000, measured: false }, 'a failed read falls back to the configured estimate');
+  assert.equal(cacheClockLabel(estimate), 'est. 1m left');
+
+  for (const [failure, label] of [['transcript not found', 'TTL unknown · transcript not found'], ['reply not in transcript', 'TTL unknown · reply not in transcript']]) {
+    const unknown = promptCache([claude], {}, undefined, now, { key, failure });
+    assert.deepEqual(unknown, { failure });
+    assert.equal(cacheClockLabel(unknown), label);
+  }
+
+  // An answer owed to the reply before this one is never shown for it: the clock waits for its own read.
+  const newer = liveClaude('msg_two', [{ type: 'tool', native: { ...native, messageID: 'row-3' } }]);
+  assert.equal(promptCache([claude, newer], {}, undefined, now, { key, ttl: 3_600_000 }), undefined);
+  assert.equal(cacheClockLabel(promptCache([claude, newer], {}, undefined, now, { key, ttl: 3_600_000 })), 'TTL unknown');
+  assert.deepEqual(promptCache([claude, newer], {}, lifetimes, now, { key, ttl: 3_600_000 }), { ttl: 300_000, left: 60_000, measured: false });
+
+  // A reply with no transcript row, as from another provider, reads nothing and keeps the estimate alone.
+  assert.equal(cacheReadKey([reply], {}), null);
+  assert.equal(cacheReadKey([{ ...reply, content: [{ type: 'text', native: { sessionID: '../etc', messageID: 'x' } }] }], {}), null, 'a session ID that could leave projects/ is refused');
+});
+
+test('a live text-only Claude reply is read through its stored copy, and its lifetime is never another reply`s', () => {
+  const textOnly = liveClaude('msg_text', [{ type: 'text', text: 'done' }]);
+  const key = cacheReadKey([textOnly], {});
+  assert.equal(key, 'stored msg_text', 'the reply names no row live, so the key names the stored reply');
+  assert.deepEqual(promptCache([textOnly], {}, undefined, 241000, { key, ttl: 3_600_000 }), { ttl: 3_600_000, left: 3_360_000, measured: true });
+  assert.deepEqual(promptCache([textOnly], {}, undefined, 241000, { key, failure: 'reply names no transcript row' }), { failure: 'reply names no transcript row' });
+
+  // The anchored reply before it must not lend it its lifetime.
+  const anchored = liveClaude('msg_tool', [{ type: 'tool', native: { sessionID: 'claude-session', messageID: 'row-1' } }]);
+  assert.equal(promptCache([anchored, textOnly], {}, undefined, 241000, { key: 'claude-session row-1', ttl: 3_600_000 }), undefined);
+
+  // Another provider's text-only reply reads nothing, and an ID that is not plain is never a key.
+  assert.equal(cacheReadKey([{ ...textOnly, model }], {}), null);
+  assert.equal(cacheReadKey([{ ...textOnly, id: '../msg' }], {}), null);
 });

@@ -1,10 +1,11 @@
 // What the Claude mod's band and pane read, as plain values (plugins/aidrian-claude-mod/lib/pane-data.mjs): the Linear
-// answer, the cache lifetime in the transcript's tail, git's answers, the effort, the model's name, and durations.
+// answer, the cache lifetime in the transcript's tail (lib/cache-clock.mjs), git's answers, the effort, the model's name, and durations.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, modelVersion, passResponse, repoOf, untilText } from '../plugins/aidrian-claude-mod/lib/pane-data.mjs';
+import { agentRowParts, cleanModel, dateMs, effortOf, formatDuration, issueOf, modelVersion, passResponse, repoOf, untilText } from '../plugins/aidrian-claude-mod/lib/pane-data.mjs';
+import { cacheTtlOf, replyCacheTtl } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const text = (value) => [{ type: 'text', text: JSON.stringify(value) }];
 
@@ -28,6 +29,32 @@ test('the cache lifetime is the bucket the last main-chain reply wrote to', () =
   assert.equal(cacheTtlOf(tail), 300_000, 'a subagent line and a cut line are skipped');
   assert.equal(cacheTtlOf(reply({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 })), null, 'a reply that wrote nothing keeps the lifetime');
   assert.equal(cacheTtlOf(''), null);
+});
+
+const row = (uuid, { id = `msg-${uuid}`, requested, buckets } = {}) => JSON.stringify({
+  type: 'assistant', uuid, requestId: `req-${id}`, isSidechain: false, entrypoint: 'opencode', promptCacheRequested: requested,
+  message: { id, usage: { input_tokens: 3, ...(buckets ? { cache_creation: buckets } : {}) } },
+});
+
+test('one reply`s cache lifetime is read by its own row, from every row of its request', () => {
+  const tail = [
+    'cut {"uuid":"a"',
+    row('a', { requested: '1h', buckets: { ephemeral_1h_input_tokens: 900, ephemeral_5m_input_tokens: 0 } }),
+    row('b', { requested: '1h', buckets: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 40 } }),
+    '{"type":"user","uuid":"u"}',
+  ].join('\n');
+  assert.deepEqual(replyCacheTtl(tail, 'a'), { found: true, ttl: 3_600_000, source: 'written' }, 'matched by the reply ID, not the last row');
+  assert.deepEqual(replyCacheTtl(tail, 'b'), { found: true, ttl: 300_000, source: 'written' }, 'the bucket that wrote wins over the lifetime asked for');
+
+  // The named row carries no usage of its own; a later row of the same request holds the write.
+  const split = [row('c1', { id: 'msg-c' }), row('c2', { id: 'msg-c', buckets: { ephemeral_1h_input_tokens: 7 } })].join('\n');
+  assert.deepEqual(replyCacheTtl(split, 'c1'), { found: true, ttl: 3_600_000, source: 'written' });
+
+  const readOnly = row('d', { requested: '5m', buckets: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 } });
+  assert.deepEqual(replyCacheTtl(readOnly, 'd'), { found: true, ttl: 300_000, source: 'requested' }, 'a reply that only read the cache keeps what it asked for');
+  assert.deepEqual(replyCacheTtl(row('e'), 'e'), { found: true, ttl: null, source: null }, 'a request that records neither is unknown, never an older value');
+  assert.deepEqual(replyCacheTtl(tail, 'missing'), { found: false, ttl: null, source: null });
+  assert.deepEqual(replyCacheTtl(tail, ''), { found: false, ttl: null, source: null });
 });
 
 // A response stream as turn.step's next(e) gives it: its chunks, then its result, on `result` too.

@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { childChoice, choice, reads, recordReads, verifyFeedback, verifyRecord, verifyRepeat } from '../scripts/opencode-feedback-proof.mjs';
+import { childChoice, choice, reads, recordReads, verifyFeedback, verifyRecord, verifyRepeat, verifySkillText } from '../scripts/opencode-feedback-proof.mjs';
 
 const head = 'a'.repeat(40);
 const draft = JSON.stringify({ number: 7, isDraft: true, headRefOid: head });
@@ -90,4 +91,34 @@ test('one product gap keeps one item and one comment, however often a session pu
     { items: [{ ...item, title: 'another gap' }] }]) {
     assert.throws(() => verifyRepeat(run, { ...record, ...change }), assert.AssertionError);
   }
+});
+
+test('the skill text the model receives must keep its draft rule for owed product feedback', () => {
+  const skill = readFileSync(new URL('../plugins/aidrian/skills/pr-review-loop/SKILL.md', import.meta.url), 'utf8');
+  const rule = 'Pending, failing, or owed: leave it a draft';
+  assert.ok(skill.includes(rule));
+  verifySkillText(skill);
+  for (const text of [skill.replace(rule, ''), skill.replace(rule, 'Pending or failing: leave it a draft'),
+    skill.replaceAll('aidrian pr product-feedback status <n>', '')]) {
+    assert.throws(() => verifySkillText(text), assert.AssertionError);
+  }
+  // The current wording survives only outside the ready decision: in a later section, later in the same step, under a
+  // `###` heading right after the decision, with the Summary step gone, twice, in a fenced copy after a Summary that
+  // lost it, or with the whole decision fenced in place. Each must fail, or the ready instructions could lose the rule unseen.
+  const stripped = skill.replace(rule, 'Pending or failing: leave it a draft');
+  const example = `Run \`aidrian pr product-feedback status <n>\`. ${rule} and say why.`;
+  const end = `${rule} and say why.`;
+  const decision = skill.slice(skill.indexOf('## 7. Summary'), skill.indexOf(end) + end.length);
+  for (const text of [`${stripped}\n## 8. Notes\n\n${example}\n`,
+    stripped.replace('At PR completion', `\n${rule} and say why.\n\nAt PR completion`),
+    stripped.replace('leave it a draft and say why.', `leave it a draft and say why.\n### Example\n${example}`),
+    skill.replace(/^## \d+\. Summary$/mu, '## 7. Wrap-up'), `${skill}\n${decision}\n`,
+    `${stripped}\n\`\`\`markdown\n${decision}\n\`\`\`\n`,
+    skill.replace(decision, `~~~markdown\n${decision}\n~~~`), skill.replace(decision, ` \`\`\`markdown\n${decision}\n \`\`\``),
+    `${stripped}\n\`\`\`\`markdown\n\`\`\`\n${decision}\n\`\`\`\`\n`]) {
+    assert.ok(text.includes(rule));
+    assert.throws(() => verifySkillText(text), assert.AssertionError);
+  }
+  // A real Summary after a four-backtick example that holds a literal three-backtick line still counts.
+  verifySkillText(skill.replace(decision, `\`\`\`\`markdown\n\`\`\`\n## 7. Summary\n\`\`\`\`\n\n${decision}`));
 });

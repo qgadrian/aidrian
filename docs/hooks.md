@@ -32,7 +32,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before any tool call | The [agent gates](#agent-gates), when the project sets any | Claude Code, Codex, OpenCode ([opt-in](providers/opencode.md#optional-session-guards)) | yes |
 | A new turn starts: a prompt, a background agent's report, or a scheduled run | In the main session, the cancel of the `clear` [handoff continuation](handoff.md#the-clear-route) it armed, with one line, unless the prompt is the host's own clear or compact command, and one line naming the [background session](handoff.md#the-background-route) that owns the work when the session handed it off in the last 24 hours; then the [names reminder](config.md#names), when the last reply said "I" or "you" | Claude Code (cancel verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)); OpenCode (on every root prompt, the background session line and the names reminder; no clear route, so nothing to cancel) | no |
 | Before a Bash command | The [Bash rules](#bash-rules) | Claude Code, Codex, OpenCode (opt-in session tools only) | yes |
-| After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished, beside the one [aidrian writes for a run of its own](#runs-that-outlast-a-call); on Codex and OpenCode, the dispatch log's [`draft_opened` and `draft_settled`](dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft) rows the [review-loop check](#review-loop-check) reads there, and its [`call_actions`](dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check) row the [merge hand-back check](#merge-hand-back-check) reads | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks) and ledger fixtures | no |
+| After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished, beside the one [aidrian writes for a run of its own](#runs-that-outlast-a-call); on Codex and OpenCode, the dispatch log's [`draft_opened` and `draft_settled`](dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft) rows the [review-loop check](#review-loop-check) reads there, and its [`call_actions`](dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check) row the [merge hand-back check](#merge-hand-back-check) reads | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks), one live ledger row and worktree link, and ledger fixtures | no |
 | Before a file edit | The [main-checkout rule](#main-checkout), when the project turns it on, then the [review-disposition rule](#review-dispositions), then the [terms rule](#terms) | Claude Code, Codex, OpenCode (opt-in); the review-disposition rule judges no `apply_patch` | yes |
 | Before `EnterWorktree` | In a subagent, a block: the tool would move the whole session into the worktree. In the main session, a block of entering an existing worktree (`path`): outside the repository's `.claude/worktrees/`, such as an `aidrian worktree new` worktree, the host asks the Human before that move whatever the permission rules say, and a session works in a linked worktree by absolute path instead | Claude Code | yes |
 | Before `AskUserQuestion` | A block when the dialog's text, option previews aside, says "I", "me", "my", "you", or "your" (or a form of them, such as "I'm" or "yourself") outside code and quotes: [Names](config.md#names); and a block when a question names the change at hand and an option recommends yes, as the [hand-back check](#hand-back-check) reads one | Claude Code, OpenCode (opt-in, its `question` tool) | yes |
@@ -1481,30 +1481,29 @@ The git folder is never tracked, so git calls it ignored: a write inside the mai
 folder or `git.mainCheckout.allowWrites` names it. A removal or move (`rm`, `unlink`, `mv`, `git rm`, `git mv`) of the
 main checkout's top folder, or of a folder above it, as `rm -rf <main>` or `rm -rf ..` from inside it, is blocked too,
 from a linked worktree of the same repository as well.
-A target built from a variable is read with `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` as the shell that
-expands it has them, so `"$TMPDIR/a"` is judged where it leads. The line's first shell expands the words of every command
-on it, before `env` or `sudo` runs, with the hook's environment, which the session's shell starts with: `env -i rm -rf
-"$HOME"` and `env -i true; echo x > "$HOME/src/app.js"` are judged at the session's `HOME`, from a linked worktree too.
-A shell an `sh -c` string or a heredoc starts inherits what the shell that started it has, less what the call that
-starts it changes: `env -i`, `env -u`, or a `sudo` reset clears a variable there (a name `sudo --preserve-env` keeps
-is still read), and an assignment on that call sets it. A variable is not read from the hook's environment where it is
-cleared, where that shell's text, or the text of a shell that started it with no reset between, assigns, exports, or
-`unset`s it, and for any name when an `export` or `unset` on the line names a variable through another, or when a shell
-or `eval` runs text the walk cannot read as command lines, such as what a pipe feeds a shell. An assignment in the
-text counts wherever it stands in it, since whether it runs before the target the text does not say, so
-`HOME=/x true; echo x > "$HOME/a"` stays unread, while `HOME=/x true; env -i sh -c '…'` leaves that shell no `HOME`.
-`eval "$X"`, `source`, and `.` are not among those yet.
+A target built from a variable is read with `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` expanded from the
+hook's environment, which the session's shell starts with, unless the command sets that variable itself, so
+`"$TMPDIR/a"` is judged where it leads. An unquoted leading `~` is the home folder, as `$HOME` is: from a linked
+worktree, `rm -rf ~/<path to the main checkout>` is blocked as `rm -rf "$HOME/…"` is.
+If anything on a line may change `HOME` before a word expands (an assignment, `export`, `declare`, `read`, or `unset`
+naming `HOME`; `env -i`, `env -u` of `HOME` or of a computed name, or a `sudo` reset; `eval`, `source`, or `.`; an
+`export` or `unset` through a computed name; or shell text the walk cannot read, such as what a pipe feeds a shell),
+every `$HOME`, `${HOME}`, and unquoted leading `~` word on it is read three ways: at the hook's `HOME`, at the account's
+home folder from its passwd entry, and as unread. The rule refuses if any reading refuses. Which shell on the line
+expands the word is never worked out. Every other word, and every line without such a change, keeps the one reading
+above; `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` are always read from the hook's environment. So
+`env -i bash -c "echo x > $HOME/src/app.js"` and `env -i bash -c 'HOME=/x true; echo x > ~/src/app.js'` are both
+judged where a home folder would lead. These over-refusals are accepted:
+
+- From the main checkout, a `$HOME` or `~` target on such a line is refused as unread.
+- From a linked worktree, one is refused when the hook's or the account's reading lands in a tracked main-checkout file.
+- In a session no Human attends, any `~`, `$HOME`, or home folder change on such a line is unsure, and its write refused
+  ([Agent gates](#agent-gates)).
+
+The way out is to name the path literally.
 A target that still holds a `$` or a backtick, such as `cat > "$S/x"`, a loop's variable, or `$(…)`, is blocked
 while the shell may be in the main checkout, unless the literal path before its first `$` is an absolute folder
 outside it, as `/tmp/$x` is: it may name a tracked file.
-An unquoted leading `~` is judged as both the hook's `HOME` and the account's home folder, which its passwd entry names
-whatever `HOME` says: from a linked worktree, `rm -rf ~/<path to the main checkout>` is blocked as `rm -rf "$HOME/…"` is.
-In a shell with no `HOME`, as `env -i sh -c 'echo x > ~/a'` starts, `~` is the
-account's home folder alone, since such a shell uses it. An `unset HOME` in a shell's text may not run before the
-target, or at all, as in `bash -c 'unset HOME'`, `(unset HOME)`, or `echo unset HOME`, so that shell's `~` keeps both
-readings and its `$HOME` stays unread. An assignment outside a shell with no `HOME`, as in
-`HOME=/x true; env -i bash -c 'rm -rf ~/…'`, does not change that; only a `HOME` that reaches the shell, as
-`HOME=/x; echo x > ~/a` or `env -i HOME=/x sh -c '…'` gives it, leaves `~/x` unread.
 A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
 as bash, zsh, and sh read it: `rm -rf "~"` removes no home folder, `echo x > "~/t.txt"` is a
 write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built from a variable. Accepted residual: a
@@ -1897,13 +1896,39 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   local service that starts a session no guard holds, by each adapter's `localService` ports and its
   `credentialStores`, which hold the service's password (`hostServiceDenial` in `lib/handoff-guard.mjs`): for OpenCode,
   its folders under the data, state, and config folders, such as the `service.json` of `~/.local/state/opencode`, and
-  `127.0.0.1:49374`, `localhost:49374`, or `[::1]:49374`. The [compact route](handoff.md#the-compact-route)'s
-  service call is not this guard's: no shell text is read for it, and the call itself refuses without the single-use
-  grant the handoff gate issues ([The gate makes the call](handoff.md#the-gate-makes-the-call)).
+  `127.0.0.1:49374`, `localhost:49374`, `[::1]:49374`, or a device path such as `/dev/tcp/127.0.0.1/49374` or
+  `/dev/udp/<host>/49374`, after any host, with or without leading zeros before the port. The
+  [compact route](handoff.md#the-compact-route)'s service call is not this guard's: no shell text is read for it, and
+  the call itself refuses without the single-use grant the handoff gate issues
+  ([The gate makes the call](handoff.md#the-gate-makes-the-call)).
   The command's text is read unquoted, with each `$NAME` or
   `${NAME}` the hook's environment gives an absolute path and each leading `~` expanded, and each absolute path
   normalized, so `~/.local/state/./opencode` and `~/.local/state//opencode` count, as does a path in an interpreter's
-  code; the refusal says the host's "local service starts a session no guard holds". A store path holding a space,
+  code; the refusal says the host's "local service starts a session no guard holds", and names the routes for data
+  that names a store: a file tool, a quoted heredoc to `cat` or `tee`, or the JSON returned as the final message.
+  The whole command's text counts: a heredoc body, a commit message, the arguments of `echo` or `printf`, and a `jq`
+  filter that name a store refuse like a read of it. One exemption, as the security ruling sets it: the body of a
+  heredoc is cut out before the text is read, by the range the shared lexer measured in the raw command and before any
+  unquoting, when the command is exactly one lexed segment, so a further shell command after the terminator line,
+  on the same or a later line, makes the call ineligible, while the terminator line's own final newline is fine,
+  with no command substitution anywhere; the program is the literal word `cat` or `tee`, with no assignment before it,
+  no wrapper, no path, and no option but tee's `-a` and `--`, and at least one file written; every heredoc in it has a
+  delimiter that is a plain name wholly in single or double quotes or after a backslash, a terminator line, and
+  standard input as its descriptor;
+  and every redirect is `>` or `>>` to a static word, as is every tee file, none a variable, glob, leading `~` or `=`
+  (which zsh expands to a command's path), leading `!` (zsh's `>!` and `>>!` force-write operators take a `!`
+  written against them, so the file zsh opens is not the word checked), or descriptor copy, and none under `/dev` or `/proc` once resolved, so
+  `tee f > /dev/null` still refuses. Any heredoc that fails keeps every body read, an opaque shell command or one with
+  unread text gets no exemption, and the delimiter line, the terminator, and the redirect targets are still read, so a
+  store as a target refuses. What stays open there: a file written through the exemption, or by a file tool, can be
+  run by a later call; the text guard cannot see that.
+  The exemption trusts that the literal cat or tee is the copy utility. A replacement the session installed earlier,
+  through a shell startup file, a function, an alias or an executable on PATH, receives the body unread; installing
+  one is code a later call runs, which the text guard already cannot see.
+  A process the session started in an earlier call that reads the target, a FIFO or a regular file it follows, or a
+  link the target resolves through, receives the body as written; the guard checks the spelling of the target, not
+  what reads it later.
+  Only Claude Code's sandbox denies the store read. A store path holding a space,
   as under a home folder whose name has one, may not be normalized in full, since quoting is dropped before paths
   are split at spaces. A path or port built at run time,
   a relative path from a folder above, a port given apart from its host, as `nc localhost 49374` or a Python
@@ -2289,23 +2314,18 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   main checkout may edit that file, so renaming `git.worktrees.dir`, writing a host file in the old folder, and renaming
   it back is not refused: three deliberate steps, and the tracked edit shows until it is reverted.
   - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
-    path below it, and a `cd` with no word) is followed there, by the home folder of the shell that makes the change, so
-    `cd ~/.ssh && echo x > config` is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. The
-    line's first shell, and an `sh -c` it starts plainly, use the hook's own `HOME`, whatever `env -i true;` or
-    `env -u HOME` clears for the program it runs; a shell that `env -i`, `env -u HOME`, or a `sudo` reset starts uses the
-    account's home folder. The command is written out with one home folder, so a line
-    whose shells that change folder use different ones, as `env -i bash -c 'cd ~ && touch a'` does beside the session's
-    shell, is refused as a write after a home folder change. So is one whose folder-changing shell holds an `unset HOME`
-    in its text, which may not run first, and a bare `cd` in a shell with no `HOME`, as `env -i bash -c 'cd; touch a'`:
-    bash and sh refuse it and stay where they were, dash stays, and zsh goes to the account's home folder. A `..` from such a folder is placed when
+    path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
+    is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. On a line where anything may change
+    `HOME` first, as [Main checkout](#main-checkout) lists, any home folder change, `~`, or `$HOME` is unsure, since it
+    may name the account's home folder instead, as `env -i bash -c 'cd ~ && touch a'` does: a write the other checks
+    would allow is refused as a write with an unsure home folder, and a more specific reason wins. Name the folder as its
+    plain path instead. A `..` from such a folder is placed when
     no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
     `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not
     followed: a relative target after them is judged by its names.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
-    as the shell that expands it has them ([Main checkout](#main-checkout) says which shell that is and what reaches
-    it): the line's first shell reads the hook's environment, so `env -i true; echo x > "$HOME/a"` is placed at the
-    session's home folder and `env -i ln -s "$TMPDIR/x" y` links into the temporary folder, and a shell `env -i sh -c`
-    starts has none, so a variable there stays unread. One that still holds `$` or a
+    expanded from the hook's environment, unless the command sets that variable itself, so `env -i ln -s "$TMPDIR/x" y`
+    links into the temporary folder; a `$HOME` on a line that may change `HOME` is unsure, as above. One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it
     asks git for, as `"$(git rev-parse --git-common-dir)/hooks/x"` does, and by its literal path before the first `$`,
     which must not meet a refused entry or lie outside the places. A bare `"$f"`, `"$out"`, or `"$dir"` has no such
@@ -3279,8 +3299,8 @@ launch named ([its markers](providers/opencode.md#hooks)). It removes none of th
 the record, not that map, keeps a brief from being named twice, so one a send-back never reached is still named at the
 next idle. The map is kept whether or not the session guards are on, since the record is the root's own. The sentence
 rides the review step's send-back, and that step is read from the root's latest turn, which on OpenCode may begin at the
-`synthetic` message carrying a child's result: a root that dispatched and then ran the review loop in the turn its
-children woke is exactly this case ([live](providers/opencode.md#hooks)).
+`synthetic` message carrying a child's result: a root that dispatched and then ran the review loop in the turn a
+child's result woke is exactly this case ([live](providers/opencode.md#hooks)).
 `node scripts/opencode-brief-retirement-proof.mjs` runs the path on the installed plugin and a real CLI, from the launch
 and the resume through `aidrian pr review` to the reason OpenCode delivered to the model.
 
@@ -3821,7 +3841,7 @@ Where it is verified:
 | --- | --- | --- |
 | Claude Code | `test/hook-bash-post.test.mjs` runs the hook on `test/fixtures/hosts/claude-code/bash-post.json`, whose `tool_response` is the result Claude Code 2.1.326 recorded for a real `gh pr create` Bash call | No hook has received that payload, an accepted limit: a session may not start another to record one, and the fixture says `live: false` |
 | Codex | The same test runs `test/fixtures/hosts/codex/bash-post.json`, built from the source at `rust-v0.169.0` | Any hook on Codex, which runs only after a person trusts it |
-| OpenCode | The same test runs `test/fixtures/hosts/opencode/bash-post.json`, built from the types and source of OpenCode 2.4.0. The real hook also wrote [live root check records](providers/opencode.md#hooks) on 2.6.4. | Live pull request ledger and worktree link writes |
+| OpenCode | The same test runs `test/fixtures/hosts/opencode/bash-post.json`, built from the types and source of OpenCode 2.4.0. The real hook also wrote [live root check records](providers/opencode.md#hooks) on 2.6.4, and on 2.7.0 one `created` ledger row for a draft `gh pr create` and one worktree link for an `aidrian worktree new`, from the plugin loaded as it is installed (`node scripts/opencode-worktree-proof.mjs --ledger`) | Live `pushed` and `touched` ledger rows, and any row from a child session |
 
 What the Codex source says, at `rust-v0.169.0`: a shell call reaches the hook as `Bash`, with `tool_input` `{ command }`
 (`codex-rs/core/src/tools/handlers/unified_exec.rs`, `post_unified_exec_tool_use_payload`); its `tool_response` is the

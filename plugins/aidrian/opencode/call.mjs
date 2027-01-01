@@ -315,8 +315,8 @@ export async function idleContext(context, sessionID, ms = READ_MS) {
 
 // The message types that begin a turn for the Stop route's review step: OpenCode delivers a dispatched child's
 // background result as a `synthetic` message, which wakes the root and begins its next turn exactly as a prompt does,
-// and the bridge's own send-back is synthetic too. A root that dispatched a child and then ran the review loop
-// therefore has its receipts inside that turn, so reading `user` alone left every such root with no readable turn,
+// and the bridge's own send-back is synthetic too. A root that ran the review loop after its child's latest result
+// therefore has its turn opened by that result, so reading `user` alone left every such root with no readable turn,
 // and so with no review evidence and no dispatch record — the one case the record exists for (#587 criterion 9,
 // live: docs/providers/opencode.md). A `user` message is still the Human's own, so one between the review loop's
 // steps ends that turn as before. Child evidence keeps the stricter rule: a reply is attributed to a prompt alone.

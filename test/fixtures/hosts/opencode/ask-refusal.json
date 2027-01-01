@@ -2,7 +2,7 @@
   "live": true,
   "script": "hook-ask.mjs",
   "verdict": "refusal",
-  "provenance": "OpenCode 2.7.0, 2027-01-01, standalone root question with a scripted loopback model. Captured on hook stdin, cwd and session id replaced. Exit 2; the model received the question guard's refusal and OpenCode asked nothing.",
+  "provenance": "OpenCode 2.7.0, 2027-01-01, `node scripts/opencode-proof.mjs --ask --capture`. Standalone root question with a scripted loopback model. Captured on hook stdin, cwd and session id replaced. Exit 2; the model received the question guard's refusal and OpenCode asked nothing.",
   "pre": {
     "hook_event_name": "PreToolUse",
     "opencode": {

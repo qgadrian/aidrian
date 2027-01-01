@@ -19,7 +19,7 @@
 
 import path from 'node:path';
 
-import { expandKnown, homesIn } from '../expand-known.mjs';
+import { homeReadings } from '../expand-known.mjs';
 import { joinSpelled } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { fileEditOf, isFileEditTool } from '../hosts/index.mjs';
@@ -43,19 +43,17 @@ export function check(command, { cwd = process.cwd(), env = process.env } = {}) 
 }
 
 // A write whose target is built from a variable, from a shell that may be in a guarded main checkout: the deny reason,
-// or null. Only `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` are read, as the shell that expands the target
-// has them (expand-known.mjs): the line's first shell has the hook's values, which the session's shell starts with, so
-// `"$TMPDIR/a"` and `env -i rm -rf "$HOME"` are judged where the session's value leads; a shell an `sh -c` string
-// starts under `env -i`, `env -u`, or a `sudo` reset has none, so a variable there stays unread.
-// A target that still holds a `$` or a backtick, as `"$S/x"`, a loop's variable, or `$(…)`, is blocked, unless the literal path before its first `$` is an absolute folder outside every guarded main
-// checkout, as `/tmp/$x` is: it may name a tracked file. A variable the shell's text, or one that started it, assigns is
-// not read, since whether the assignment runs before the target the command text does not say.
-// An unquoted leading `~` is the home folder, as `$HOME` is: `~/x` is judged as `${HOME}/x`, so from a linked worktree a
-// removal through `~/…` is blocked where `"$HOME/…"` is. A quoted or escaped one (shell-lex.mjs quotedTilde) is a folder
-// named `~` in the shell's folder, so `"~/$x"` is a relative path built from a variable. A `~` is judged at each home
-// folder its shell may use (expand-known.mjs homesIn): the hook's HOME and the account's home folder from its passwd
-// entry, both where an `unset HOME` in the text may not have run, the account's alone in a shell with no HOME, as under
-// `env -i sh -c`, and none, so unread, where HOME is assigned.
+// or null. Only `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` are read, from the hook's environment, which the
+// session's shell starts with, unless the command sets that variable itself (expand-known.mjs expandKnown), so
+// `"$TMPDIR/a"` is judged where it leads. A target that still holds a `$` or a backtick, as `"$S/x"`, a loop's variable,
+// or `$(…)`, is blocked, unless the literal path before its first `$` is an absolute folder outside every guarded main
+// checkout, as `/tmp/$x` is: it may name a tracked file. A variable the line assigns is not read, since whether the
+// assignment runs, and in which shell, the command text does not say.
+// An unquoted leading `~` is the home folder, as `$HOME` is, so from a linked worktree a removal through `~/…` is blocked
+// where `"$HOME/…"` is. A quoted or escaped one (shell-lex.mjs quotedTilde) is a folder named `~` in the shell's folder,
+// so `"~/$x"` is a relative path built from a variable. On a line where anything may change HOME first, as `env -i` or
+// `unset HOME` may, the home folder is judged at each reading expand-known.mjs homeReadings gives, and the first that
+// refuses wins.
 function expansionDenial(command, cwd, env) {
   for (const found of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true })) {
     if (!found.expansion && (found.tilde === undefined || found.glob)) continue;
@@ -69,22 +67,13 @@ function expansionDenial(command, cwd, env) {
     const through = (dir) => write.via.reduce((at, token) => path.resolve(at, token.text), dir);
     let dirs = write.dirs?.length ? write.dirs : [cwd];
     if (walk) dirs = write.via.some((token) => token.dynamic) ? walk.at : walk.at.map(through);
-    const home = !write.quotedTilde;
-    for (const spelled of tildeReadings(found, env)) {
-      const denial = expandedDenial(write, expandKnown(spelled, env, found.scope, { home }), dirs, cwd);
+    // A `~` no reading replaced, with no absolute HOME to read, is left to bashTargets, which reads it as homedir().
+    for (const text of homeReadings(write.text, env, command, { home: !write.quotedTilde })) {
+      const denial = found.tilde !== undefined && text.startsWith('~') ? null : expandedDenial(write, text, dirs, cwd);
       if (denial) return denial;
     }
   }
   return null;
-}
-
-// The spellings of `found` to judge: the word itself, or for a home `~` word (bash-writes.mjs tilde) the word with `~`
-// replaced by each home folder its shell may use (expand-known.mjs homesIn), or left as `${HOME}` when it has none.
-function tildeReadings(found, env) {
-  if (found.tilde === undefined) return [found.text];
-  const rest = found.tilde.slice(1);
-  const homes = homesIn(found.scope, env);
-  return homes.length ? homes.map((value) => `${value}${rest}`) : [`\${HOME}${rest}`];
 }
 
 // One reading `text` of a variable target `write`, from the shell's folders `dirs`: the deny reason, or null.

@@ -214,8 +214,9 @@ Some Linear connections name their tools in PascalCase instead (`CreateIssue`, `
 as an object, move labels by delta, and list no statuses. The guard refuses a project run each of them, with that gap
 named ([Tracker](config.md#tracker)). The preflight cannot read the tracker itself, so for a tracker whose
 adapter lists such names it prints `ask tracker:`, which the driver answers from the tools its own connection
-offers: a connection that offers only the PascalCase tools is a blocker. Connect the tracker's server that offers the
-run's tools, or run the issues without a project run. Supporting project runs on that connection is not planned yet.
+offers. A connection missing either write tool the line names, `save_issue` or `save_comment` for Linear, is a
+blocker, and so is one that offers only the PascalCase tools. Connect the tracker's server that offers both of the
+run's write tools, or run the issues without a project run. Supporting project runs on that connection is not planned yet.
 
 ## The decision label
 

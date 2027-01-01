@@ -91,8 +91,9 @@ export function localBindingNote(cap, platform) {
 
 // The `ask tracker` line for a tracker `adapter` whose connections may name their tools another way (`run.otherNames`),
 // or null for one that lists none. The preflight reads no tracker, so the driver answers it with the tools its own
-// connection offers: a connection with only the other names cannot run a project (lib/tracker-guard.mjs
-// nameStyleRefusal refuses each of them), so it is a blocker, said here before the run starts rather than at its first write.
+// connection offers. Both the run's write tools, for issues and for comments, must be there, so a connection missing
+// either is a blocker; and one with only the other names cannot run a project (lib/tracker-guard.mjs nameStyleRefusal
+// refuses each of them), so it is a blocker too, said here before the run starts rather than at its first write.
 export function connectionAsk(adapter) {
   const run = adapter?.run;
   const other = (run?.otherNames ?? []).map((each) => each.name);

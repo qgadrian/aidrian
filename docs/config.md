@@ -3067,8 +3067,9 @@ What such a connection's own input schemas settle, read from the tool list of a 
 session, ahead of the workspace rule and whatever `tracker.enabled` says. `MergeIssueLabels` and its kind merge labels, not
 code, so the merge rule passes them, and they are judged writes: whole names in the write patterns, judged for the
 workspace, team, and project like any other write, and leaving no `tracker-unlisted` lesson.
-A project run cannot be driven through a connection that offers only the PascalCase tools, so `aidrian project preflight`
-prints an `ask tracker` line for it ([The tracker connection](project-run-setup.md#the-tracker-connection)).
+A project run needs both `save_issue` and `save_comment`, and cannot be driven through a connection that offers only the
+PascalCase tools, so `aidrian project preflight` prints an `ask tracker` line that makes either a blocker
+([The tracker connection](project-run-setup.md#the-tracker-connection)).
 The guard judges the tool calls of a session: what Linear's own agents and automations do is outside it.
 
 `mcp__<server>__<tool>` is the [standard format](working-agreement.md#rules-for-every-change) for naming an MCP tool in permissions and config.

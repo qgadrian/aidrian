@@ -678,8 +678,9 @@ test('preflight names every blocker at once, and starts nothing', (t) => {
   assert.deepEqual(ok.out.filter((line) => !/^(ask|note) /u.test(line)), ['ok repository', 'ok state', 'ok run', 'ok instructions', 'ok commit', 'ok policy', 'ok machine', 'ok host', 'ok trust', 'ok access', 'ok token-reads', 'ok usage-limit', 'ok tracker', 'ok auto-merge', 'ok handoff', 'ok reviewer', 'ok reviewer-seen', 'ok ci', 'ok runners', 'ok branch-protection', 'ok release-tags', 'ok workflow-secrets'], ok.out.join('\n'));
   assert.equal(ok.exitCode, 0);
   assert.deepEqual(ok.out.filter((line) => line.startsWith('ask ')).map((line) => line.split(':')[0]), ['ask tracker', 'ask labels']);
-  // With a Linear tracker, the driver confirms its connection offers the run's issue tool; one with only the PascalCase
-  // tools, which the guard refuses a run, is a blocker, said before `ask labels` names a label read that connection lacks.
+  // With a Linear tracker, the driver confirms its connection offers the run's issue and comment tools, either missing a
+  // blocker; one with only the PascalCase tools, which the guard refuses a run, is a blocker too, said before
+  // `ask labels` names a label read that connection lacks.
   const connection = ok.out.find((line) => line.startsWith('ask tracker:'));
   // Both write tools: a connection with the issue tool and not the comment tool could start a run it cannot report.
   assert.ok(connection.includes(`offers ${linear.run.issue.tool} and ${linear.run.comment.tool}, `), connection);

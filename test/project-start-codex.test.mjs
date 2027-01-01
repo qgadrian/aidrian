@@ -111,7 +111,7 @@ const STEP = 25;
 // by itself costs no ps call, and once more as soon as less time is left than ten steps take, so a zombie-only group
 // is found ended before the deadline. A pid the probe or the table finds ended leaves the watch for good: no new
 // process joins a group none of whose processes runs.
-async function settle(watched, limit, { now = () => performance.now(), runs = (pid) => pidRuns(pid) || pidRuns(-pid), table = groupTable, pause = delay } = {}) {
+async function settle(watched, limit, { now = () => Math.floor(performance.now()), runs = (pid) => pidRuns(pid) || pidRuns(-pid), table = groupTable, pause = delay } = {}) {
   const end = now() + limit;
   let left = watched;
   let late = false;
@@ -128,7 +128,7 @@ async function settle(watched, limit, { now = () => performance.now(), runs = (p
 // read again until it answers or the time is up, and the kill is awaited. Throws, so the fixture's folder is never
 // removed, while a fake or a hook of its group still runs and could write there.
 async function stopGroups(left, isFake, limit, deps = {}) {
-  const { now = () => performance.now(), table = groupTable, pause = delay, kill = (target) => process.kill(target, 'SIGKILL') } = deps;
+  const { now = () => Math.floor(performance.now()), table = groupTable, pause = delay, kill = (target) => process.kill(target, 'SIGKILL') } = deps;
   const end = now() + limit;
   let rows = table(end - now());
   while (!rows && end > now()) {

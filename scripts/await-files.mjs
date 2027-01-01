@@ -15,7 +15,7 @@ const tableState = (pid, timeout) => processState(pid, (program, args, options) 
 // nothing more, so it counts as ended, and the table is read only while the signal-free probe `alive` finds the pid.
 // The deadline is checked before each table read, and each read gets only the time left, so however many pids the probe
 // still finds, the wait ends by its deadline.
-export function awaitFiles(pids, limit, { now = () => performance.now(), alive = pidRuns, state = tableState, pause = pauseSync } = {}) {
+export function awaitFiles(pids, limit, { now = () => Math.floor(performance.now()), alive = pidRuns, state = tableState, pause = pauseSync } = {}) {
   const end = now() + limit;
   const runs = (pid) => {
     const left = end - now();

@@ -746,6 +746,7 @@ test('a brief that carries a locked decision naming the local file and a switch 
     assert.equal(judge(command), null, `${who}: the shell route runs`);
     assert.equal(judge(`cat > ${LOCAL_NAME} <<'EOF'\n{"handoff":{"maxTokens":5}}\nEOF`)?.match, `sets handoff.maxTokens in ${LOCAL_NAME}`, `${who}: a real write stays refused`);
     rmSync(next, { force: true });
+    // process-proof: the shell itself writes the brief from the refusal's heredoc, the text the check then reads
     execFileSync('sh', ['-c', command], { cwd: dir });
     const checked = checkBrief(next, prior);
     assert.equal(checked.exitCode, 0, `${who}: the check passes: ${checked.lines.join('\n')}`);

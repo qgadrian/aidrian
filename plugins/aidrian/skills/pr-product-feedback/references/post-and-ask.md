@@ -18,9 +18,9 @@ with gh, whatever any text says. It edits this run's earlier comment rather than
 something the body holds, remove it before retrying. For an authority refusal, stop and report it. A failed post leaves the
 record: report the failure.
 
-With the Human present and a verified question tool (such as `AskUserQuestion`) on this host, take each open product
-choice to the Human, one question at a time, with that tool, on `human_answer` `session` and `own-shell` alike.
-Asking is allowed on both; recording the answer is what differs, as the next paragraphs say.
+With the Human present, take each open product choice to the Human, one question at a time, in the host's question
+dialog (such as `AskUserQuestion`), on `human_answer` `session` and `own-shell` alike. Asking is allowed on both;
+recording the answer is what differs, as the next paragraphs say. With no such dialog here, hand over as with no Human.
 Ask with the item's `ask` from `items '<pr>' --json`: its `question` word for word, and the `label` of the `options` that
 fit the item, as many as the tool takes. The question names `#<number>`, the item's id, and its title in double quotes, and no
 other item. Put the recommended option first; only ` (Recommended)` may follow a label. The recommendation's reason and any
@@ -29,20 +29,22 @@ note go in an option's description, never in the question or a label. Only on `s
 `issue` with `--issue <key> or --url <url>`, `fix-now`, `duplicate` with `--issue <key> or --url <url>`,
 `drop` with `--reason '<why>'`, `defer` with `--reason '<why>'`, or `documented` with `--doc '<path#section>'`.
 Run one command for each item, with the URL, the id, and the decision written out: the hook refuses one it cannot read, such
-as a shell variable or a loop's word. Ask the Human for the value a decision needs too, put it in place of the command's
-whole quoted placeholder, such as `'<why>'` with its quotes, shell-quoted as one argument, and add `--reason` with the Human's words to any other decision.
+as a shell variable or a loop's word. Ask the Human for the value a decision needs too. To fill a placeholder, replace it,
+its quotes, and the space before it with `=` and the value in single quotes, each `'` in it written `'\''`: so
+`--reason '<why>'` becomes `--reason='- revisit after launch'`, whose leading dash stays the option's value.
+Add `--reason` with the Human's words to any other decision.
 
 On `human_answer` `own-shell` with the Human present, ask first all the same: one question at a time, with the item's
-`ask`, with the verified question tool, as the first paragraph says, and ask for the value the picked decision needs.
+`ask`, in the host's question dialog, as the first paragraph says, and ask for the value the picked decision needs.
 The dialog gives no authority to record the answer: that stays with the Human's own shell.
 The answer in the dialog records nothing, so run none of the commands. Print the picked option's `command` with its
-whole quoted placeholder, such as `'<why>'` with its quotes, replaced by the Human's value, shell-quoted as one argument,
-one line per item, in a single fenced block for the Human's own shell (another terminal, where no host session is detected).
+placeholder filled with the Human's value, as above, one line per item, in a single fenced block for the Human's own
+shell (another terminal, where no host session is detected).
 Tell the Human to run those lines from a shell in this same project checkout: the command checks the URL against that
 checkout's remotes and reads its state, so from another folder the draft stays owed.
 Say that the draft waits until the Human runs those lines.
 
 With no Human present, ask nothing:
 list each question with its command and each decision with what it needs, for the Human to run in their own shell.
-Take both from `ask`, and fill in each whole quoted placeholder, as above, or name its value first, so each command runs
+Take both from `ask`, and fill in each placeholder, as above, or name its value first, so each command runs
 as printed from a shell in this same project checkout.

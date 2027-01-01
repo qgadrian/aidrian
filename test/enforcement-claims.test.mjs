@@ -158,7 +158,16 @@ test('the verified-question path runs through human_answer, which a session can 
   // filled command per item, and the Human's acceptance of a reopened fix goes the same way.
   assert.doesNotMatch(flow, /the command the refusal prints/u);
   // Review of #1511: asking is allowed on own-shell, recording is not, and the Human runs the commands in this checkout.
-  assert.match(flow, /With the Human present, ask each decision first all the same, with the verified question tool: asking is allowed here, and only recording is the Human's own shell's\. Then hand one filled command per item for their own shell, run from this same project checkout, whose remotes and state the command reads, as the skill's `references\/post-and-ask\.md` says/u);
+  // Review of #1511: asking takes the host's dialog; whether the hook can verify the answer governs recording alone, so no
+  // copy makes a "verified question tool" a condition of asking, which an attended own-shell session would read as none.
+  const personas = flat('docs/personas.md');
+  const config = flat('docs/config.md');
+  const recheck = flat('plugins/aidrian/skills/pr-product-feedback/references/recheck-run.md');
+  for (const [name, text] of [['in-a-flow.md', flow], ['SKILL.md', skill], ['post-and-ask.md', post], ['recheck-run.md', recheck], ['docs/config.md', config]]) {
+    assert.doesNotMatch(text, /verified question tool/iu, `${name} asks in the host's dialog, verified or not`);
+  }
+  assert.doesNotMatch(personas, /on a host whose answers no hook reads, it lists each question/u, 'an attended own-shell run still asks');
+  assert.match(flow, /With the Human present, ask each decision first all the same, in the host's question dialog: asking is allowed here, and only recording is the Human's own shell's\. Then hand one filled command per item for their own shell, run from this same project checkout, whose remotes and state the command reads, as the skill's `references\/post-and-ask\.md` says/u);
   assert.match(flow, /then hand the `accepted` command filled with their reason, for their own shell in this same project checkout\./u);
   assert.match(flow, /Leave limited posting there too, even in an attended run\./u);
   assert.match(flow, /On `human_answer` `own-shell` with the Human present, ask for that acceptance first, then hand the `accepted` command filled with their reason/u);

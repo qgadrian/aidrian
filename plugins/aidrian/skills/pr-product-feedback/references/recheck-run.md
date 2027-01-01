@@ -29,9 +29,10 @@ nothing else. `<pr>`, `<number>`, and `<state>` are what the skill names them; s
 4. A finding recorded `reopened` is owed a re-check again, so re-checking it is the way on only while the fix is still
    coming. When the finding is real and the work is deliberately not being done in this pull request, after the
    `reopened` is recorded, whoever decides the item accepts it unfixed with the item's `accepted` command from
-   `items --json`, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, with the whole `'<why>'` replaced by the reason, shell-quoted as one argument,
+   `items --json`, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`,
+   its placeholder filled with the reason as [post-and-ask.md](post-and-ask.md) says,
    in the Human's own words or the ruling's. Never `confirmed`: the finding still shows, and `confirmed` would say a fix
-   holds that nobody made. Where the acceptance is the Human's, ask them with the host's verified question tool (such as
+   holds that nobody made. Where the acceptance is the Human's, ask them in the host's question dialog (such as
    `AskUserQuestion`), under the skill's step 5 authority check, and follow
    [in-a-flow.md](in-a-flow.md) § Before `gh pr ready` for a host whose answers that rule cannot read.
    The reason reaches the comment, as [comment-format.md](comment-format.md) words it.

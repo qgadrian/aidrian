@@ -1634,11 +1634,12 @@ answer the [answer rule](hooks.md#bash-rules) can read, so no session can prove 
 names the host and says that asking again records nothing, and `answer`'s prints the command for the Human's own shell.
 `status --json` and `items --json` say the same before anything is asked, as `human_answer`: `session` where a verified
 question answer can be read here, and `own-shell` where it cannot. The text output of both prints one line on `own-shell`.
-On `own-shell`, an attended session still asks the Human each decision first with a verified question tool, since asking
-is allowed there and only recording is not, then hands one filled command per item for the Human's own shell, each whole
-quoted placeholder such as `'<why>'` replaced by one shell-quoted value: the pasted command records the decision, and the
-answer in the dialog records nothing. The Human runs them from a shell in the same checkout, whose remotes the URL is
-held to and whose state the command reads.
+On `own-shell`, an attended session still asks the Human each decision first in the host's question dialog, since asking
+is allowed there and only recording is not; with no dialog it asks nothing, as an unattended run. It then hands one filled
+command per item for the Human's own shell, each placeholder with its quotes and the space before it replaced by `=` and
+the value in single quotes, as in `--reason='- revisit after launch'`, so a leading dash stays the option's value: the
+pasted command records the decision, and the answer in the dialog records nothing.
+The Human runs them from a shell in the same checkout, whose remotes the URL is held to and whose state the command reads.
 A post needs an unrestricted record at the current head and a fresh forge read that still
 shows a team change. Run limited posts and Human decisions in an independent shell.
 After a fix is pushed, `recheck` updates the item's `rechecked.head` and leaves `recorded_head` at the
@@ -1662,7 +1663,8 @@ A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, 
 Each of the two is null on every other item.
 A fix waiting for its re-check also gives `accepted`, the one answer that ends it without a fix:
 `answer <PR URL> <item> defer --by <human or product-manager> --reason '<why>'`, null on every other item. It names the
-pull request by its URL, as `ask`'s commands do, and its `<why>` is a placeholder `answer` refuses until the reason, shell-quoted as one argument, takes the place of the whole `'<why>'`.
+pull request by its URL, as `ask`'s commands do, and its `<why>` is a placeholder `answer` refuses until the reason takes its
+place, attached with `=` as above.
 It names `--by human` where the team lets the Human alone decide, and wherever the fix-now it would replace is the Human's
 own, which only the Human changes; `--by product-manager` only where the team delegates and the fix-now is not the Human's.
 It records the Human's or a dispatched product manager's ruling, never a blocked session's own, and its words say so.

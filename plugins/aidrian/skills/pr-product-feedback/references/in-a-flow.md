@@ -50,8 +50,8 @@ Record each verdict with the item's command and `--by product-manager`, never `-
    title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
    A fix re-checked `reopened` is owed a re-check again, so another re-check is the way on only while the fix is still
    coming: a finding that is real and deliberately not being fixed in this pull request is accepted unfixed instead,
-   with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, the whole `'<why>'` replaced by the
-   reason, shell-quoted as one argument.
+   with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`,
+   its placeholder filled with the reason as [post-and-ask.md](post-and-ask.md) says, such as `--reason='- revisit after launch'`.
    That reason is the record of it, and the comment prints it. Never `confirmed`, which would say a fix holds that
    nobody made. Where the acceptance is the Human's, report it as a decision for them, with that command, and leave
    the draft: no session records it for them. On `human_answer` `own-shell` with the Human present, ask for that
@@ -65,14 +65,14 @@ Record each verdict with the item's command and `--by product-manager`, never `-
 A product choice is the Human's, unless `decided_by` is `product-manager`, as § After the draft opens says.
 `status --json` says where that decision can be recorded from, as `human_answer`, so no session has to guess:
 
-- `session`: the answer rule can read a verified question answer here. With the Human present, ask with the verified
-  question tool (such as `AskUserQuestion`), as the `pr-product-feedback` skill's step 5 says.
+- `session`: the answer rule can read a verified question answer here. With the Human present, ask in the host's
+  question dialog (such as `AskUserQuestion`), as the `pr-product-feedback` skill's step 5 says.
 - `own-shell`: this host writes no answer that rule can read, and the CLI refuses `--by human` from every session here,
   whatever question was asked and whatever the Human picked. Asking it again records nothing either. With the Human
-  present, ask each decision first all the same, with the verified question tool: asking is allowed here, and only
+  present, ask each decision first all the same, in the host's question dialog: asking is allowed here, and only
   recording is the Human's own shell's. Then hand one filled command per item for their own shell, run from this same
   project checkout, whose remotes and state the command reads, as the skill's `references/post-and-ask.md` says, and
-  leave the draft until they run them; unattended, as below. Leave limited posting there too, even in an attended run.
+  leave the draft until they run them; with no dialog or no Human, as below. Leave limited posting there too, even in an attended run.
 
 In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command and
 each decision with the value it `needs`, as a decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.

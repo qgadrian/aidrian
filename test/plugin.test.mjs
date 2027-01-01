@@ -2504,21 +2504,22 @@ test('pr-product-feedback walks before the product read, posts only through its 
   // Issue #1455: on own-shell an attended session asks first, as the session case does, then hands one filled command
   // per item; it never skips the questions, and never runs what it hands over, since the dialog answer records nothing.
   assert.doesNotMatch(main, /Skip those questions and commands even in an attended session/u);
-  assert.match(main, /with the Human present, ask with the verified question tool, then hand one filled command per item, as post-and-ask says/u);
+  assert.match(main, /with the Human present, ask in the host's question dialog, then hand one filled command per item, as post-and-ask says/u);
   // Review of #1511: asking is allowed on both routes; only recording the answer is `session`'s.
   assert.doesNotMatch(skill, /Only on `human_answer` `session`, take each open product choice/u);
-  assert.match(skill, /take each open product choice to the Human, one question at a time, with that tool, on `human_answer` `session` and `own-shell` alike\. Asking is allowed on both; recording the answer is what differs/u);
+  assert.match(skill.replace(/\s+/gu, ' '), /take each open product choice to the Human, one question at a time, in the host's question dialog \(such as `AskUserQuestion`\), on `human_answer` `session` and `own-shell` alike\. Asking is allowed on both; recording the answer is what differs, as the next paragraphs say\. With no such dialog here, hand over as with no Human\./u);
   assert.match(skill, /Only on `session`, record the answer with the picked option's `command`/u);
   const start = skill.indexOf('On `human_answer` `own-shell` with the Human present, ask first all the same');
   const end = skill.indexOf('With no Human present, ask nothing:');
   assert.ok(start >= 0 && start < end, 'the attended own-shell paragraph comes before the no-Human one');
   const attended = skill.slice(start, end);
-  assert.match(attended, /one question at a time, with the item's `ask`, with the verified question tool, as the first paragraph says/u);
+  assert.match(attended, /one question at a time, with the item's `ask`, in the host's question dialog, as the first paragraph says/u);
   assert.match(attended, /The dialog gives no authority to record the answer: that stays with the Human's own shell\./u);
   assert.match(attended, /The answer in the dialog records nothing, so run none of the commands\./u);
-  // The placeholder arrives with its quotes, so the whole quoted token is what the value replaces.
-  assert.match(attended, /Print the picked option's `command` with its whole quoted placeholder, such as `'<why>'` with its quotes, replaced by the Human's value, shell-quoted as one argument, one line per item/u);
-  assert.match(skill, /put it in place of the command's whole quoted placeholder, such as `'<why>'` with its quotes, shell-quoted as one argument/u);
+  // The placeholder arrives with its quotes after a space; the value is attached with `=`, so a leading dash stays the
+  // option's value, and single-quoted with each `'` written `'\''`.
+  assert.match(attended, /Print the picked option's `command` with its placeholder filled with the Human's value, as above, one line per item/u);
+  assert.ok(skill.replace(/\s+/gu, ' ').includes("To fill a placeholder, replace it, its quotes, and the space before it with `=` and the value in single quotes, each `'` in it written `'\\''`: so `--reason '<why>'` becomes `--reason='- revisit after launch'`"), 'the skill names the attached, single-quoted form');
   assert.match(attended, /Tell the Human to run those lines from a shell in this same project checkout: the command checks the URL against that checkout's remotes and reads its state/u);
   assert.match(attended, /for the Human's own shell \(another terminal, where no host session is detected\)/u);
   assert.ok(skill.replace(/\s+/gu, ' ').includes('with its `command` from `items --json` and each value its `decisions` or `outcomes` lists, with what it `needs`.'), 'the reply relays what each placeholder takes');

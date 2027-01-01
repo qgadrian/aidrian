@@ -99,8 +99,8 @@ test it by running a command to see whether it is refused.
 - `own-shell`: never run `--by human` or post a limited comment. This host writes no answer the answer rule can read, so
   a question tool, a chat reply or silence gives no authority, and asking again records nothing. For a limited comment,
   leave it in `tmp`, show it and give the Human the `post` command for their own shell. For each Human decision, with the
-  Human present, ask with the verified question tool, then hand one filled command per item, as post-and-ask says; else list its `ask`.
-- `session`: ask with the verified question tool (such as `AskUserQuestion`).
+  Human present, ask in the host's question dialog, then hand one filled command per item, as post-and-ask says; else list its `ask`.
+- `session`: ask in the host's question dialog (such as `AskUserQuestion`).
   For outside contributions, only an explicit verified `Post` permits a limited post. A refusal ends posting.
 
 Read and follow [references/post-and-ask.md](references/post-and-ask.md) before posting or answering.

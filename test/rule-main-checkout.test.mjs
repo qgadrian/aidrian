@@ -315,6 +315,20 @@ test('a home word on a line that may change HOME is judged at every reading', (t
   assert.match(at("env -i bash -c 'HOME=/x true; echo x > ~/src/app.js'", { HOME: base }) ?? '', tracked, 'an assignment on another command');
 });
 
+// Round 4: a `~` word that is also a glob gets the same readings on such a line, and fails closed where its folder lies
+// in the main checkout. HOME is beside the fixture; the reset shell's `~` is the account's home, the fixture's base.
+test('a glob home word on a line that may change HOME is judged at every reading', (t) => {
+  const { base, repo } = fixture(t);
+  accountHomeAt(t, base);
+  const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: path.join(base, 'beside') } });
+  for (const command of ["env -i bash -c 'rm ~/repo/src/*.js'", 'unset HOME; rm ~/repo/s?c/app.js', "env -i sh -c 'touch ~/repo/src/*'"]) {
+    assert.match(at(command) ?? '', /a glob that may match a tracked file in the main checkout/u, command);
+  }
+  assert.equal(at('rm ~/repo/src/*.js'), null, 'a line that changes no HOME keeps its one reading');
+  assert.equal(at("env -i bash -c 'rm ~/repo/wt/task/*.js'"), null, 'a worktree glob through every reading');
+  assert.equal(at("env -i bash -c 'rm ~/beside/*.js'"), null, 'a glob outside the repository');
+});
+
 // From the main checkout, the unread reading of such a word refuses: which home folder it names the text does not say.
 test('a home word on a line that may change HOME is refused as unread from the main checkout', (t) => {
   const { base, repo } = fixture(t);

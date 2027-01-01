@@ -1497,6 +1497,8 @@ judged where a home folder would lead. These over-refusals are accepted:
 
 - From the main checkout, a `$HOME` or `~` target on such a line is refused as unread.
 - From a linked worktree, one is refused when the hook's or the account's reading lands in a tracked main-checkout file.
+  A `~` word that is also a glob, as `env -i bash -c 'rm ~/<main checkout>/*.json'`, is refused when the folder before
+  its first glob character, at either reading, lies in the main checkout, since it may match a tracked file.
 - In a session no Human attends, any `~`, `$HOME`, or home folder change on such a line is unsure, and its write refused
   ([Agent gates](#agent-gates)).
 

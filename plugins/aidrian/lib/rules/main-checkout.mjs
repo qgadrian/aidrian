@@ -19,7 +19,7 @@
 
 import path from 'node:path';
 
-import { homeReadings } from '../expand-known.mjs';
+import { homeReadings, mayChangeHome } from '../expand-known.mjs';
 import { joinSpelled } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { fileEditOf, isFileEditTool } from '../hosts/index.mjs';
@@ -53,10 +53,10 @@ export function check(command, { cwd = process.cwd(), env = process.env } = {}) 
 // where `"$HOME/…"` is. A quoted or escaped one (shell-lex.mjs quotedTilde) is a folder named `~` in the shell's folder,
 // so `"~/$x"` is a relative path built from a variable. On a line where anything may change HOME first, as `env -i` or
 // `unset HOME` may, the home folder is judged at each reading expand-known.mjs homeReadings gives, and the first that
-// refuses wins.
+// refuses wins. A `~` word that is also a glob is read only on such a line, and fails closed (globDenial).
 function expansionDenial(command, cwd, env) {
-  for (const found of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true })) {
-    if (!found.expansion && (found.tilde === undefined || found.glob)) continue;
+  for (const found of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true, globs: true })) {
+    if (!found.expansion && (found.tilde === undefined || (found.glob && !mayChangeHome(command)))) continue;
     const write = found.tilde === undefined ? found : { ...found, text: found.tilde };
     // After a directory change, the shell is where the rule's own walk says (afterChanges), a worktree's trusted `cd`
     // taken as done; none when the line starts in no guarded main checkout.
@@ -69,7 +69,8 @@ function expansionDenial(command, cwd, env) {
     if (walk) dirs = write.via.some((token) => token.dynamic) ? walk.at : walk.at.map(through);
     // A `~` no reading replaced, with no absolute HOME to read, is left to bashTargets, which reads it as homedir().
     for (const text of homeReadings(write.text, env, command, { home: !write.quotedTilde })) {
-      const denial = found.tilde !== undefined && text.startsWith('~') ? null : expandedDenial(write, text, dirs, cwd);
+      const denial = found.tilde !== undefined && text.startsWith('~') ? null
+        : found.glob && !/[$`]/u.test(text) ? globDenial(write, text) : expandedDenial(write, text, dirs, cwd);
       if (denial) return denial;
     }
   }
@@ -88,6 +89,15 @@ function expandedDenial(write, text, dirs, cwd) {
   const folder = literal.endsWith(path.sep) ? literal : path.dirname(literal);
   if (path.isAbsolute(literal) && !guardedMain(existingFolder(folder))) return null;
   return reason(`Blocked: this command writes '${write.text}', a path built from a variable this rule cannot read, while the shell may be in the main checkout (${main.roots.main}), where it may name a tracked file. Name the path literally.`, main.project, main.config);
+}
+
+// One absolute reading `text` of a glob home word `write`: the deny reason, or null. It may match a tracked file, so it is
+// refused when the folder before its first glob character lies in a guarded main checkout.
+function globDenial(write, text) {
+  const at = text.search(/[*?[{]/u);
+  const main = guardedMain(path.dirname(`${at < 0 ? text : text.slice(0, at)}x`));
+  if (!main) return null;
+  return reason(`Blocked: this command writes '${write.text}', a glob that may match a tracked file in the main checkout (${main.roots.main}) at a home folder this line may set. Name the path literally.`, main.project, main.config);
 }
 
 // What removes or moves a path it names: a folder that holds the main checkout goes with it.

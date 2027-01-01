@@ -635,6 +635,8 @@ test('the usual pr-write call records its head branch: a sole command, after cd 
   const usual = 'gh pr create --draft --base main --title "fix: x" --body-file /s/tmp/pr-body-fix-x.md';
   assert.deepEqual(create(usual), [createdHead('acme/widgets', 'feat', '/w')], usual);
   assert.deepEqual(create(`cd /w && ${usual}`), [createdHead('acme/widgets', 'feat', '/w')], 'after cd &&');
+  assert.deepEqual(create(`cd ${OWN}; ${usual}`), [createdHead('acme/widgets', 'feat', OWN)], 'after a cd; that cannot fail');
+  assert.deepEqual(create(`cd ${OWN} || ${usual}`), [], 'after cd ||: no folder to place it in');
   assert.deepEqual(create(`gh pr create -t x --body-file - <<'EOF'\nbody\nEOF`), [createdHead('acme/widgets', 'feat', '/w')], 'a heredoc body');
 });
 

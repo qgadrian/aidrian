@@ -179,9 +179,10 @@ function createdRows(call, folder, folders, hosts, links) {
 }
 
 // Whether the walked command `entry` is the line `command`'s sole command, so the line's exit is its own: the line's
-// segments are `cd`s, each ended by `&&`, so the create runs only after each worked, then `entry`, ended by nothing,
-// `;`, or a newline, neither negated nor grouped in braces or a subshell. A pipe, `||`, `&`, `!`, or any other command
-// on the line gives false.
+// segments are `cd`s, then `entry`, ended by nothing, `;`, or a newline, neither negated nor grouped in braces or a
+// subshell. A pipe, `||`, `&`, `!`, or any other command on the line gives false. A `cd` the create runs after only
+// when it worked, by `&&`, or by `;` or a newline when it cannot fail, is the one knownFolders places the create in;
+// after any other, the create's folder is unknown and the line records nothing before this is asked.
 const tokensOf = (segment) => JSON.stringify(segment.map(({ text }) => text));
 const grouped = (segment) => segment.some(({ text, paren }) => paren || text === '{' || text === '}');
 function soleCommand(entry, command) {
@@ -189,7 +190,7 @@ function soleCommand(entry, command) {
   const last = segments.length - 1;
   if (last < 0 || entry.line !== command || tokensOf(segments[last]) !== tokensOf(entry.segment)) return false;
   if (![null, ';', '\n'].includes(separators[last] ?? null) || entry.invocation.negated || grouped(segments[last])) return false;
-  return segments.slice(0, last).every((segment, index) => readInvocation(segment).program === 'cd' && separators[index] === '&&');
+  return segments.slice(0, last).every((segment) => readInvocation(segment).program === 'cd');
 }
 
 // A create's row when its output links none it may record: its head, which the snapshot resolves to its pull request.

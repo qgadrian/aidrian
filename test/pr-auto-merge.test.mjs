@@ -1445,6 +1445,42 @@ test('a folder the pointer file names holds policy too: a change to the config.j
   assert.equal(pathsProblem({ files: [{ path: 'Tools/Policy/config.json', changeType: 'MODIFIED' }], changedFiles: 1 }, '', { policyFiles: ['tools/policy/config.json'] }), 'it changes "Tools/Policy/config.json", a file the gate reads its policy from');
 });
 
+// The pointer files that do not read strictly (project.mjs strictConfigPathIn), each with the sentence its error starts
+// with: configPathIn falls back to the default folder for every one, which here is stale and allows auto-merge.
+const BAD_POINTERS = [
+  ['invalid JSON', '{ "dir": ', 'invalid JSON'],
+  ['an unknown key', JSON.stringify({ dir: '.aidrian', extra: true }), 'unknown key "extra"'],
+  ['a folder outside the project', JSON.stringify({ dir: '../elsewhere' }), '"dir" must be a relative folder inside the project'],
+  ['a folder with no config.json', JSON.stringify({ dir: 'team' }), 'it names team, which holds no config.json'],
+];
+
+test('a pointer file that does not read strictly, on the default branch or the base, turns auto-merge off with reason team, and no key of the fallback folder is read', (t) => {
+  const r = repo(t);
+  r.record((state) => finished(state));
+  // The stale default folder allows auto-merge on both branches, and names a review bot and required checks.
+  const stale = branches(TEAM, TEAM);
+  for (const [branch, base] of [['main', 'main'], ['feat/stack', 'feat/stack']]) {
+    const view = { ...onStack(stale, 'src/app.js').view, baseRefName: base };
+    // No pointer, and a valid pointer to a folder that allows it, give today's verdict.
+    assert.deepEqual(reasonOf(t, r, { files: stale, view }, ['7', '--check', '--json']), [0, null], `${branch}: no pointer`);
+    assert.deepEqual(reasonOf(t, r, { files: { ...stale, ...pointing(branch, 'team', TEAM) }, view }, ['7', '--check', '--json']), [0, null], `${branch}: a valid pointer`);
+    for (const [kind, text, error] of BAD_POINTERS) {
+      const name = `${kind} on ${branch}`;
+      const result = run(t, r, ['7', '--check', '--json'], { files: { ...stale, [`acme/notes@${branch}:.aidrian.json`]: text }, view });
+      const got = json(result);
+      assert.deepEqual([result.code, got.effective, got.reason, got.allow], [1, false, 'team', false], name);
+      assert.ok(got.why.startsWith(`the team's github.autoMerge could not be read (.aidrian.json: ${error}`), `${name}: ${got.why}`);
+      assert.ok(got.why.endsWith(`, on ${branch})`), `${name}: the branch is named: ${got.why}`);
+      // The grant was not read either, and says so rather than "none".
+      assert.equal(got.unattendedGrant.state, 'unreadable', `${name}: grant`);
+      // Nothing the fallback folder says is reported as the team's: no allowLine, no check-list comparison.
+      assert.ok(!(got.others ?? []).some((each) => /github\.autoMerge\.allow on|github\.requiredChecks/u.test(JSON.stringify(each))), `${name}: others ${JSON.stringify(got.others)}`);
+      // It stops before the gh user or the review record is read.
+      assert.deepEqual(userCalls(result.calls), [], `${name}: no viewer read`);
+    }
+  }
+});
+
 // The view of a pull request of 110 files, as gh gives it: the first 100, and the count.
 const NAMES = Array.from({ length: 110 }, (_, i) => `src/file-${String(i).padStart(3, '0')}.js`);
 const VIEW_110 = { files: NAMES.slice(0, 100).map((path) => ({ path, changeType: 'MODIFIED' })), changedFiles: 110 };

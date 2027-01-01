@@ -20,6 +20,7 @@ import { waitingRoute } from '../plugins/aidrian/lib/rules/review-extend.mjs';
 import { lexCommand, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
 
 import { hookCall } from './hook-call.mjs';
+import { forged, repo as trustRepo, trailOf, treeOf } from './merge-trust-fixture.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 // The strategy placeholder every merge command a deny names carries (remotes.mjs STRATEGY_FLAG).
@@ -1255,4 +1256,46 @@ test('a merge naming no repository, of a number recorded for several repositorie
   assert.match(r.run(`gh pr merge 5 -R acme/notes --match-head-commit ${HEAD}`) ?? '', /is `running`/u, 'named: origin`s own record');
   assert.equal(r.run(`gh pr merge 5 -R up/notes --match-head-commit ${HEAD}`), null, 'named: the upstream`s own record');
   assert.equal(r.run(`gh pr merge 6 --match-head-commit ${HEAD}`), null, 'a number with no record is not ambiguous');
+});
+
+// The twin of pr-auto-merge.test.mjs's pointer table, for the merge guard's route for a session no Human attends
+// (policyProblem): a pointer file that does not read strictly on the default branch or the base denies the merge before
+// any key of the stale default folder is read, so no flow list of the sign-off floor is read from it either.
+test('for a session no Human attends, a pointer file that does not read strictly on either branch denies the merge, naming it and the branch', (t) => {
+  // The stale default folder allows auto-merge and names the required check the trail's rows pass.
+  const r = trustRepo(t);
+  r.record(forged());
+  const merge = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
+  // `pointers` maps a branch to its `.aidrian.json`, `extra` `<branch>:<file>` to a file only REST reads give.
+  const guard = (base, pointers, extra = {}) => {
+    const trail = trailOf(r.text, {
+      base,
+      branches: { default: { name: 'main', pointer: pointers.main ?? null, config: r.text, knowledge: null }, base: { name: base, pointer: pointers[base] ?? null, config: r.text } },
+    });
+    // The REST reads a pointer to another folder needs, which the trail did not read; a head commit's config is the same.
+    const contents = (repoName, file, ref) => {
+      const branch = ref.replace(/^refs\/heads\//u, '');
+      const text = file === '.aidrian/config.json' ? r.text : file === '.aidrian.json' ? pointers[branch] ?? null : extra[`${branch}:${file}`] ?? null;
+      if (text === null) throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)\n' });
+      return { type: 'file', encoding: 'base64', content: Buffer.from(text).toString('base64') };
+    };
+    const forge = () => ({ repository: () => ({ default_branch: 'main' }), compare: () => ({ behind_by: 0 }), tree: (repoName, sha) => treeOf(sha), contents, reviewTrail: () => trail });
+    // The guard's clock stands at the call's start, so its budget never runs out on a loaded machine.
+    const at = Date.now();
+    return check(merge, { cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: () => ({ number: 7, headRefOid: HEAD }), unattendedMark: () => ({ root: r.dir }), trustForge: forge, startedAt: at, now: () => at });
+  };
+  for (const base of ['main', 'release']) {
+    assert.equal(guard(base, {}), null, `${base}: no pointer`);
+    assert.equal(guard(base, { [base]: JSON.stringify({ dir: 'team' }) }, { [`${base}:team/config.json`]: r.text }), null, `${base}: a valid pointer`);
+    for (const [kind, text, error] of [
+      ['invalid JSON', '{ "dir": ', 'invalid JSON'],
+      ['an unknown key', JSON.stringify({ dir: '.aidrian', extra: true }), 'unknown key "extra"'],
+      ['a folder outside the project', JSON.stringify({ dir: '../elsewhere' }), '"dir" must be a relative folder inside the project'],
+      ['a folder with no config.json', JSON.stringify({ dir: 'team' }), 'it names team, which holds no config.json'],
+    ]) {
+      const denied = guard(base, { [base]: text }) ?? '';
+      assert.ok(denied.startsWith('Blocked: no Human attends this session, and this merges pull request #7, but the team\'s github.autoMerge could not be read (.aidrian.json: '), `${kind} on ${base}: ${denied}`);
+      assert.ok(denied.includes(error) && denied.includes(`, on ${base}), which a merge no Human asks for needs`), `${kind} on ${base}: ${denied}`);
+    }
+  }
 });

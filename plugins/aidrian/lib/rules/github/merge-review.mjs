@@ -91,7 +91,7 @@ import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.m
 import { isWithin, resolvedPath } from '../../fs.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
+import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, pointerProblem, refusingBranches, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
@@ -1004,6 +1004,11 @@ export function markProjects(mark) {
 // main checkout `home`, since an unset one would follow the other repository's default (pr-auto-merge.mjs mergeSwitch).
 // `elsewhere` is a boolean or a reader of one, called at most once and only where the machine's switch refuses.
 export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, pr = null, from = null, elsewhere = false }) {
+  // A pointer file on either branch that does not read strictly (pr-auto-merge.mjs pointerProblem) left the default
+  // folder's config in `policies`, which may be stale: refused before any key of it is read, here or in trustProblem
+  // and feedbackHold after this in the guard's chain, a flow list of the sign-off floor included.
+  const pointer = pointerProblem(policies, base ?? policies.main);
+  if (pointer) return `the team's github.autoMerge could not be read (${pointer}), which a merge no Human asks for needs`;
   const refusing = refusingBranches(policies, base ?? policies.main, 'autoMerge');
   if (refusing.length) return `the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')}), which a merge no Human asks for needs`;
   const team = { ...policies.policy.github.autoMerge, allow: true };

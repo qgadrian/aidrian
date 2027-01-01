@@ -1338,15 +1338,23 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // (lib/merge-consent.mjs). Reported here and nowhere else of this command's: no new forge call, and no surface that
   // cannot read it prints a state for it.
   let consent = null;
+  // Why a pointer file on either branch does not read strictly (pointerProblem), or null. branchPolicies then falls back
+  // to the default folder, whose stale config could read as the team's consent, so none of its values is used: the gate
+  // is off with reason `team`, and every key reads as the defaults, a flow list and a required check included.
+  let pointer = null;
   try {
     policies = branchPolicies(forge, pr, prefix ?? '');
+    pointer = pointerProblem(policies, pr.base);
+    if (pointer) policies = { ...policies, policy: DEFAULTS, basePolicy: DEFAULTS, policyErrors: [], baseErrors: [] };
     ({ main, policy, policyFiles } = policies);
-    refusing = refusingBranches(policies, pr.base, 'autoMerge');
+    // The pointer's sentence stands for the team's refusal, so no branch is named as refusing the key itself.
+    refusing = pointer ? [] : refusingBranches(policies, pr.base, 'autoMerge');
     includeGuarded = includesGuardedPaths(policies);
     // No policy file merges from another project, whatever the team lifts: the list that lets it merge is one.
     includePolicy = !from && includesPolicyFiles(policies);
-    team = { ...policy.github.autoMerge, allow: refusing.length === 0 };
-    consent = mergeConsent({ repo: pr.repo, base: pr.base, ...policies });
+    team = { ...policy.github.autoMerge, allow: !pointer && refusing.length === 0 };
+    // The grant was not read either: `unreadable`, never `none`, which says the team committed none.
+    consent = mergeConsent({ repo: pr.repo, base: pr.base, ...policies, ...(pointer ? { unread: pointer } : {}) });
   } catch (error) {
     return fail(error.message);
   }
@@ -1444,9 +1452,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let why = { team: allowLine, local: localLine }[reason] ?? null;
   // The other repository's team must list this run's repository, on both branches, before anything else counts.
   // Its files that supply that list are regular files on both branches: the forge's file read follows a link.
-  const unlisted = from ? [...fromProjectsProblems(policies, pr.base, from)] : [];
-  const foreign = from ? unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
-  if (foreign) [effective, reason, why] = [false, 'team', foreign];
+  const unlisted = from && !pointer ? [...fromProjectsProblems(policies, pr.base, from)] : [];
+  const foreign = from ? (pointer ? null : unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo)) : stray;
+  if (pointer) [effective, reason, why] = [false, 'team', `the team's github.autoMerge could not be read (${pointer})`];
+  else if (foreign) [effective, reason, why] = [false, 'team', foreign];
   // A session needs a delivery path for the merge guard before the gate can recommend a command. This is separate from
   // permission to run that command. No affirmative capability, no merge: a process no adapter claims (UNKNOWN_HOST) is
   // one whose host variables may simply have been unset, which an agent controls, so it is refused like any host that
@@ -1804,7 +1813,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
-      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
+      // Under a pointer that does not read strictly no branch's check lists were read, so there is nothing to compare.
+      ['checks', () => !pointer && ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
       // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
       ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],

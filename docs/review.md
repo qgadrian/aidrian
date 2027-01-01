@@ -1448,8 +1448,11 @@ conditions the round meets:
   A round whose fix history has a head it cannot read measures only the fixes it can: the total is a lower bound.
 - **`looping`**, but only for a finding back at a spot already fixed, which is § Proportion's own wording: one an
   itemized round between its two sightings reported as gone. A finding every round since still reports never left; it
-  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. A round in
-  between whose findings are not itemized, such as one that passed, cannot say either way, so it raises nothing.
+  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. The rounds in
+  between are read without bodies, so a round whose only twin of the finding pairs [by body](#extra-rounds), under a
+  new id and title and more than 3 lines away, reads as having reported it gone, and the finding counts as back. A
+  round in between whose findings are not itemized, such as one that passed, cannot say either way, so it raises
+  nothing.
   `proportion.evidence.returned` lists the loops that count, each with its two rounds, file, and line.
 
 `converging` and `drifting` are reported and never raised.

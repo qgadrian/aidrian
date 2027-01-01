@@ -1315,5 +1315,9 @@ test('for a session no Human attends, a pointer file that does not read strictly
         assert.ok(denied.includes(error) && denied.includes(`, on ${base}), which a merge no Human asks for needs`), `${kind} on ${base}${how}: ${denied}`);
       }
     }
+    // The default branch's own pointer the trail held, naming another folder with a key besides `dir`, with the guard's
+    // deadline run out in the REST read of that pointer: the trail's text is still why, on the default branch.
+    const denied = guard(base, { main: JSON.stringify({ dir: 'team', extra: true }) }, {}, null, 'main:.aidrian.json') ?? '';
+    assert.ok(denied.includes('could not be read (.aidrian.json: unknown key "extra", on main), which a merge no Human asks for needs'), `the default branch's pointer on ${base}, the deadline out: ${denied}`);
   }
 });

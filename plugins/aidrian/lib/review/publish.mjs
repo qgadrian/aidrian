@@ -404,7 +404,7 @@ function namesBy(state, names) {
 // line as any other finding's, and nothing more: no title, body, evidence, or reason, as for every finding there;
 // anything else withholds them on a reading that is not private (R5).
 // What stays on this machine on every repository never posts: an index entry's recording reviewer, the title of an
-// entry closed as fixed or not reported again, and the ids a dispatch note listed (Q2-A3).
+// entry closed as fixed or not reported again, the ids a dispatch note listed (Q2-A3), and a round finding's body.
 export function postedCopy(record, post = {}) {
   const state = withoutEvidence(record);
   const checker = post.checker ?? plainChecker();
@@ -450,7 +450,14 @@ function withoutLocal(state) {
   // What stopped the review at the round cap, and the judge's agent id and recording session of each waiver, are this
   // machine's alone: auto-merge reads them here, never from a posted copy.
   if (isObject(view?.outcome)) delete view.outcome.cap;
-  for (const round of Array.isArray(view?.rounds) ? view.rounds : []) if (isObject(round)) delete round.cap;
+  for (const round of Array.isArray(view?.rounds) ? view.rounds : []) {
+    if (!isObject(round)) continue;
+    delete round.cap;
+    // A round finding's body is a cut of its pass finding's (run.mjs noteFindings), kept for the looping signal alone.
+    // A text check over the cut alone can pass where the whole body failed, when the cut splits a withheld phrase, so
+    // no copy posts it: this machine fills it back by id and mint (fillWithheld), as a public copy's.
+    for (const finding of Array.isArray(round.findings) ? round.findings : []) if (isObject(finding)) delete finding.body;
+  }
   for (const entry of Array.isArray(view?.waivers) ? view.waivers : []) {
     if (!isObject(entry)) continue;
     delete entry.judge_id;

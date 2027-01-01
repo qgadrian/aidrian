@@ -1739,7 +1739,10 @@ The stop changes neither the cap nor the rules below: an extra round over a red 
      four letters or more, without markup, in any order), or in the same file with the same body, so a finding reworded
      at a moved line still loops. Two bodies are the same when each holds at least 6 distinct words of five letters or
      more, and the words they share are at least 60% of the smaller body's. Each round keeps a finding's first 600
-     characters of body for this match; the judge's copy of the round history leaves the body out.
+     characters of body for this match; the judge's copy of the round history leaves the body out, and no posted copy
+     of the record holds it, since a text check over the cut alone can pass where the whole body failed. A machine that
+     builds on a copy fills the body back from its own record, by the finding's id and mint mark, so on another machine
+     a round holds no body, and the body match there pairs nothing.
    - **drifting**: a finding after round 1 sits in a file the pull request did not change at its first round.
    - **bloating**: the fixes since round 1 added more than 50% of the lines of code (outside `review.nonBehaviour` files) the pull request first added, and more
      than 40 lines. A fix is how the pull request's own diff (each head against its merge base with the base branch)

@@ -134,6 +134,31 @@ test('a pull request from outside the team gets the copy a repository that is no
   assert.deepEqual(rows, { rows: [{ pass: 'p', id: 'R1-1', severity: 'medium', text: WITHHELD }], withheld: 1 });
 });
 
+test('a round finding`s body cut inside a withheld phrase posts in no copy; this machine fills it back', () => {
+  const head = 'a'.repeat(40);
+  const checker = () => textChecker({ context: CONTEXT, words: [], patterns: ['Confidential Project Juniper'] });
+  // The round keeps the first 600 characters (run.mjs noteFindings), and the cut falls inside the phrase.
+  const pad = 'The remote reader binds the request early. '.repeat(13).padEnd(580, '.');
+  const body = `${pad} Confidential Project Juniper ships through this reader.`;
+  const cut = body.slice(0, 600);
+  assert.ok(cut.endsWith('Confidential Projec') && checker().allows(cut), 'the cut alone passes the check');
+  const finding = { id: 'R1-1', mint: '0123abcd', title: 'The reader binds early', body, file: null, line: null, severity: 'medium' };
+  const state = {
+    ...emptyState(7, 'o/r'), revision: 3,
+    rounds: [{ head, at: '2027-01-01T00:00:00Z', open: 1, findings: [{ id: 'R1-1', mint: '0123abcd', title: finding.title, file: null, line: null, severity: 'medium', pass: 'p', body: cut }] }],
+    planNote: { head, passes: { p: { stage: 'independent', reviewer: 'codex-local', security: false } }, pairs: [] },
+    passes: { p: { head, reviewer: 'codex-local', findings: 1, open: 1, list: [finding] } },
+  };
+  const { copy } = postedCopy(state, { reading: PRIVATE, checker: checker() });
+  assert.equal(copy.passes.p.list[0].body, undefined, 'the whole body is withheld');
+  assert.equal(copy.rounds[0].findings[0].title, finding.title);
+  assert.equal('body' in copy.rounds[0].findings[0], false, 'the round keeps no body in the copy');
+  const posted = summaryBody(state, null, 'fix_required', { reading: PRIVATE, checker: checker() });
+  assert.doesNotMatch(JSON.stringify(stateFromComment(posted, 7)), /Confidential/u);
+  const filled = fillWithheld(structuredClone(copy), state);
+  assert.ok(filled.rounds[0].findings[0].body.startsWith(cut), 'this machine`s own record fills the body back');
+});
+
 test('what reports a withholding names no matched word, no pattern, no text around it, and no list', (t) => {
   const root = checkout(t, ['bluebird']);
   const checker = textChecker({ context: CONTEXT, root, patterns: ['codename-\\w+'] });

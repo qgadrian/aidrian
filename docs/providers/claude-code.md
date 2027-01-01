@@ -481,8 +481,10 @@ marked, or started, and the handoff goes on by the clear route with that reason.
    the continuation. No shell runs it, and the model and the prompt are each one argument. It reads the short id from its
    `backgrounded · <id> · <name>` line.
 3. `claude agents --json` again, every half second for about 5 seconds, for the one background session in that folder
-   whose `sessionId` the first listing did not hold, by that short id, or by the name when the output printed none.
-   The gate records the chain floor under its `sessionId`, else under the short id.
+   whose `sessionId` the first listing did not hold and whose name is the one the start passed: with the short id as
+   its `id` or the start of its `sessionId`, or by the name alone when the output printed none. A short id is a prefix
+   another session can share, so a row that fits it under another name is not the new session.
+   The gate records the chain floor under its `sessionId`, else under the short id, as when the listing lags.
 
 A start that printed no id and that the listing does not show returns a problem. It is certain that nothing started
 only when `claude` never ran (`ENOENT` or `EACCES`), or exited non-zero with `Workspace not trusted` while the last

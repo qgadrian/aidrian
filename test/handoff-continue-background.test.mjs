@@ -732,6 +732,11 @@ test('a listed session whose id starts with the printed id but whose name is not
   assert.equal(boundBy(t, [{ sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' }]), null);
 });
 
+// A short id is a prefix too: a row that carries the printed id as its own `id` under another name is not bound either.
+test('a listed session whose short id is the printed one but whose name is not the launch\'s is not bound', (t) => {
+  assert.equal(boundBy(t, [{ id: 'abcd1234', sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' }]), null);
+});
+
 test('the new session never starts in the brief\'s worktree, whatever config and settings it carries', (t) => {
   const setting = setup(t);
   const worktree = path.join(setting.root, 'widget-tree');

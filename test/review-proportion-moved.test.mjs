@@ -45,8 +45,9 @@ test('a fix that moves code from a first file into a file that exists already tu
 });
 
 test('a copy of a first file is no first file: its finding is overflow, even where git is set to find copies', async (t) => {
-  // process-proof: a repository whose own git config turns copy detection on, which the stop's read must not follow.
+  // process-proof: a fixture repository and its two rounds, since the stop reads the copy from git commits.
   const r = stopRepo(t);
+  // process-proof: a repository whose own git config turns copy detection on, which the stop's read must not follow.
   r.git('config', 'diff.renames', 'copies');
   const { second, head } = await pushed(r, [outside({ file: 'src/copy.js' })], () => {
     // The copy holds the first file's text as round 1 read it, so copy detection would pair the two.
@@ -55,7 +56,7 @@ test('a copy of a first file is no first file: its finding is overflow, even whe
   });
   assert.equal(second.status, 'round_limit', JSON.stringify(second.proportion ?? null));
   assert.equal(second.proportion_stop.overflow.length, 1);
-  // process-proof: the first reviewed head is the change's commit, which only git names.
+  // process-proof: round 1 reviewed the commit before the push, which only git names.
   const first = r.git('rev-parse', 'HEAD~1');
   assert.deepEqual(fixChanges(r.dir, first, head).find((change) => change.to === 'src/copy.js'), { from: 'src/copy.js', to: 'src/copy.js', removed: 0 });
 });
@@ -63,14 +64,17 @@ test('a copy of a first file is no first file: its finding is overflow, even whe
 test('fixChanges reads a skipped rename detection under any locale, and throws, so the stop files nothing', (t) => {
   // process-proof: git itself skips rename detection past diff.renameLimit, and prints its warning in the locale.
   const r = stopRepo(t, { change: (write) => ['a', 'b', 'c'].forEach((name) => write(`src/${name}.js`, `${[...Array(50).keys()].map((i) => `${name}${i}`).join('\n')}\n`)) });
+  // process-proof: the commit the renames start from, which only git names.
   const first = r.git('rev-parse', 'HEAD');
   // Each renamed file gains a line: git pairs an exact rename past any limit, and only an inexact one counts.
   for (const name of ['a', 'b', 'c']) {
+    // process-proof: git itself records each rename, so its rename detection has three inexact renames to pair.
     r.git('mv', `src/${name}.js`, `src/${name}2.js`);
     r.write(`src/${name}2.js`, `${[...Array(50).keys()].map((i) => `${name}${i}`).join('\n')}\nmore\n`);
   }
   const head = r.commit();
   assert.deepEqual(fixChanges(r.dir, first, head).map((change) => [change.from, change.to]).sort(), [['src/a.js', 'src/a2.js'], ['src/b.js', 'src/b2.js'], ['src/c.js', 'src/c2.js']]);
+  // process-proof: git's own rename limit, set below the three renames, is what makes it skip the detection.
   r.git('config', 'diff.renameLimit', '1');
   const kept = { LC_ALL: process.env.LC_ALL, LANGUAGE: process.env.LANGUAGE };
   t.after(() => Object.entries(kept).forEach(([name, value]) => (value === undefined ? delete process.env[name] : (process.env[name] = value))));
@@ -102,6 +106,7 @@ test('a bot verdict on the head that refuses the filing keeps the fix route, and
   assert.equal(unread.status, 'fix_required');
   assert.match(unread.proportion.stop.unfiled, /verdict could not be read \(gh: request timed out\)/u);
   // A card of an earlier commit leaves the verdict on the head pending: the stop stands, and the merge gate waits.
+  // process-proof: the card names round 1's head, the commit before the push, which only git names.
   const pending = await withTrail(t, (r) => (r.trail = { comments: [card(r.git('rev-parse', 'HEAD~1'), { any: true })] }));
   assert.equal(pending.status, 'round_limit', JSON.stringify(pending.proportion ?? null));
 });

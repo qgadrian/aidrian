@@ -26,6 +26,7 @@ export function stopRepo(t, { local = 'on', config = baseConfig, change = (write
     repository: () => ({ default_branch: 'main' }),
     // The review trail the filing reads the bot's verdict from (round-cap-filed.mjs botOf): by default, one where the
     // bot has not reviewed the head yet, a verdict still pending.
+    // process-proof: the trail names the pull request's head, the fixture repository's current commit.
     reviewTrail: () => ({ head: r.git('rev-parse', 'HEAD'), reviews: [], reviewsComplete: true, comments: [], commentsComplete: true, ...r.trail }),
     contents: (_repo, file) => {
       if (file !== '.aidrian/config.json') throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)' });

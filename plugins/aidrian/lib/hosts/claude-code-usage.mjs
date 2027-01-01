@@ -82,10 +82,11 @@ async function noPlan(body) {
 //   server   a 3xx, which is never followed, a 5xx, or any other status
 //   network  no answer: a connection, TLS or timeout failure
 // `send` is http-send.mjs's, the test seam, and `url` the endpoint, which is refused unless it is https to
-// api.anthropic.com, before any header is set.
+// api.anthropic.com on its default port with no user or password in it, before any header is set.
 export async function usageRequest(credential, { send = httpSend, url = USAGE_URL, timeoutMs = TIMEOUT_MS } = {}) {
   const target = new URL(url);
-  if (target.protocol !== 'https:' || target.hostname !== HOST) throw new Error('the usage read goes only to https://api.anthropic.com');
+  const elsewhere = target.protocol !== 'https:' || target.hostname !== HOST || target.port !== '';
+  if (elsewhere || target.username !== '' || target.password !== '') throw new Error('the usage read goes only to https://api.anthropic.com');
   const headers = { Authorization: credential.bearer(), 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'aidrian' };
   let response;
   try {

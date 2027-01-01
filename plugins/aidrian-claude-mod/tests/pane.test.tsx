@@ -47,6 +47,8 @@ type World = {
   PATH: string
   // CLAUDE_CONFIG_DIR as the mod reads it, where a test sets one.
   CLAUDE_CONFIG_DIR?: string
+  // Whether reading CLAUDE_CONFIG_DIR fails, where a test makes it.
+  configDirUnreadable?: boolean
   // What `node <cli> session snapshot --json` prints, and its exit code, and how long it takes on the mocked clock.
   snapshot: Record<string, unknown>
   snapshotExit: number
@@ -118,6 +120,7 @@ const fakeWorld = (on: On, clock: Clock, state: World) => {
   on('session.id', () => ({ value: SESSION }))
   on('agent.list', () => ({ value: [] }) as never)
   on('env.get', ($, e) => {
+    if (e.name === 'CLAUDE_CONFIG_DIR' && state.configDirUnreadable) return { deny: 'unreadable' } as never
     const values: Record<string, string | undefined> = { PATH: state.PATH, HOME: '/work', CLAUDE_CONFIG_DIR: state.CLAUDE_CONFIG_DIR }
 
     return { value: values[e.name] }
@@ -362,6 +365,21 @@ describe('the limit exchange off the terminal', () => {
       expect(payload?.configDir).toEqual((expected as { configDir?: string | null }).configDir)
     })
   }
+
+  // A read of CLAUDE_CONFIG_DIR that failed is no unset variable: unset names the default profile, so reading the
+  // failure as unset would file a non-default profile's measurement under the default profile's account.
+  test('the publication names no profile when CLAUDE_CONFIG_DIR cannot be read', SHARING, async ($, on) => {
+    on('session.measure', () => ({ changed: [] }))
+    const state = world({ files: new Set([...BASE_FILES, SCRIPT]), configDirUnreadable: true })
+    const clock = await startIn($, on, state, 'desktop')
+
+    await measure($)
+    await clock.settle()
+
+    const [payload] = published(state)
+    expect(payload?.at).toBe(0)
+    expect(Object.hasOwn(payload, 'configDir')).toBe(false)
+  })
 
   // An empty reading published over a good one leaves the sidebar mirroring it with nothing, and would spend this
   // session's publication for two minutes on it, so the valid measurement right behind it would wait.

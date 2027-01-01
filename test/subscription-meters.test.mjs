@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { exchange, file, last, legacyRecent, publish, recent, usageFile, usageState, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
 import { ACCOUNT, OTHER_ACCOUNT, signIn } from './claude-account-fixture.mjs';
 import { ownOnlyFolder, readOwnSmall } from '../plugins/aidrian/lib/fs.mjs';
-import { ageLabel, claudeAttempt, claudeEnabled, LEGACY_LINE, limitRefresh, NO_PLAN_LINE, QUIET_AFTER_NOTHING_MS, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, claudeAttempt, claudeEnabled, LEGACY_LINE, limitRefresh, NO_PLAN_LINE, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter, meterTones } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 // Two account keys, as accountKey makes them, for the cases that need no .claude.json behind them.
@@ -291,7 +291,6 @@ test('claudeLimits takes a reading when the mirrored one has aged out, and never
     return groups;
   };
   claudeAttempt.taking = null;
-  claudeAttempt.nextAt = 0;
 
   assert.equal((await run())[0].name, 'Anthropic · Claude', 'the row is there without shareLimits and without the id in the list');
   assert.deepEqual(taken, [], 'a fresh reading buys nothing');
@@ -319,9 +318,9 @@ test('claudeLimits takes a reading when the mirrored one has aged out, and never
   assert.deepEqual(taken, [], 'off unless asked for, and never without the command to take it with');
 });
 
-// A reply spent on a reading that was never published is a reply spent for nothing, which a Claude mod without its own
-// sharing produces every time. One of those buys quiet rather than another reply on the next poll.
-test('claudeLimits asks once at a time, and waits after a reply that published nothing', async () => {
+// The cockpit keeps no wait of its own: after a reply that published nothing, the command's own fallbackUntil holds the
+// reply, and only the reply, so the next due poll must still ask the command, whose free direct read may answer then.
+test('claudeLimits asks once at a time, and asks the command again on the next due poll after any answer', async () => {
   const taken = [];
   let settle;
   const sources = {
@@ -336,39 +335,27 @@ test('claudeLimits asks once at a time, and waits after a reply that published n
   const options = { claudeLimits: true, binary: '/bin/aidrian', goLimits: false };
   const poll = () => subscriptions(options, async () => undefined, new AbortController().signal, [], sources);
   claudeAttempt.taking = null;
-  claudeAttempt.nextAt = 0;
 
   await poll();
   await poll();
   assert.equal(taken.length, 1, 'the second poll joins the attempt in flight rather than making another');
 
-  const before = Date.now();
-  settle.reject(Object.assign(new Error('unwritten'), { spent: true }));
+  // `unwritten`: exit 1 with spent true, the answer the cockpit once answered with a half hour of its own.
+  settle.reject(Object.assign(new Error('limits refresh: 1'), { spent: true }));
   await claudeAttempt.taking;
-  assert.ok(claudeAttempt.nextAt >= before + QUIET_AFTER_NOTHING_MS, 'a reply that published nothing buys the documented half hour');
-  assert.ok(claudeAttempt.nextAt <= Date.now() + QUIET_AFTER_NOTHING_MS);
+  assert.equal(claudeAttempt.taking, null, 'the attempt settled');
   await poll();
-  assert.equal(taken.length, 1, 'and the next poll spends nothing');
+  assert.equal(taken.length, 2, 'the next due poll asks the command again, which holds the reply off itself');
 
-  // The boundary itself: the moment the wait names is the moment another may be made, and not before.
-  claudeAttempt.nextAt = Date.now() + 60000;
-  await poll();
-  assert.equal(taken.length, 1, 'inside the wait, nothing is asked');
-  claudeAttempt.nextAt = Date.now();
-  await poll();
-  assert.equal(taken.length, 2, 'at the moment the wait names it asks again');
   settle.resolve();
   await claudeAttempt.taking;
-  assert.equal(claudeAttempt.nextAt, 0, 'a reading taken clears the wait');
+  await poll();
+  assert.equal(taken.length, 3, 'and after a reading taken');
 
-  // A command that spent nothing — no checked `claude`, a key that would be billed, a reading it could not read — is a
-  // state that can clear on its own, so it buys no wait and the next poll tries again.
-  await poll();
-  settle.reject(Object.assign(new Error('unavailable'), { spent: false }));
+  settle.reject(Object.assign(new Error('limits refresh: 1'), { spent: false }));
   await claudeAttempt.taking;
-  assert.equal(claudeAttempt.nextAt, 0);
   await poll();
-  assert.equal(taken.length, 4, 'and the poll after it asks again at once');
+  assert.equal(taken.length, 4, 'and after a command that spent nothing');
   settle.resolve();
   await claudeAttempt.taking;
 });
@@ -451,20 +438,22 @@ test('the cockpit reads the command`s busy and quiet answers as nothing spent, a
     return { stdout: { setEncoding() {}, on: (_, fn) => fn(out) }, kill() {}, once: (name, fn) => { listeners[name] = fn; } };
   };
   for (const answer of [busy, quiet]) {
+    let asked = 0;
     const sources = {
       findCodex: async () => undefined,
       readCodex: async () => [],
       publish: async () => {},
       last: async () => [],
-      refresh: binary => refreshClaude(binary, child(answer)),
+      refresh: binary => { asked += 1; return refreshClaude(binary, child(answer)); },
       account: () => ({ key: KEY_A }),
       legacyRecent: async () => false,
     };
     claudeAttempt.taking = null;
-    claudeAttempt.nextAt = 0;
-    await subscriptions({ claudeLimits: true, binary: '/bin/aidrian', goLimits: false }, async () => undefined, new AbortController().signal, [], sources);
-    await claudeAttempt.taking;
-    assert.equal(claudeAttempt.nextAt, 0, `${JSON.parse(answer.out).status} buys no wait`);
+    for (let i = 0; i < 2; i += 1) {
+      await subscriptions({ claudeLimits: true, binary: '/bin/aidrian', goLimits: false }, async () => undefined, new AbortController().signal, [], sources);
+      await claudeAttempt.taking;
+    }
+    assert.equal(asked, 2, `${JSON.parse(answer.out).status} buys no wait: the next poll asks again`);
   }
 });
 
@@ -669,8 +658,8 @@ test('the row shows no plan while the account`s noPlanUntil lies ahead, and not 
 });
 
 // The cockpit mounts the limits of the account its own process is signed in to. A change of account replaces the
-// Claude reading at once, even with nothing of the new account's to show, and resets the wait the old account bought.
-test('a change of signed-in account drops the old account`s reading and its wait, and an unreadable one says why', async t => {
+// Claude reading at once, even with nothing of the new account's to show, and takes the new account's first one at once.
+test('a change of signed-in account drops the old account`s reading, and an unreadable one says why', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const at = Date.now();
   const readings = { [KEY_A]: [{ kind: 'seven_day', percent: 98, resetsAt: at + 86400000, at }] };
@@ -696,13 +685,11 @@ test('a change of signed-in account drops the old account`s reading and its wait
     for (let i = 0; i < 5; i += 1) await new Promise(resolve => setImmediate(resolve));
     await claudeAttempt.taking;
   };
-  Object.assign(claudeAttempt, { taking: null, nextAt: 0, key: null });
+  claudeAttempt.taking = null;
 
   await poll();
   assert.deepEqual(rows().map(row => [row.name, row.limits.map(item => item.percent)]), [['Anthropic · Claude', [98]]]);
   assert.deepEqual(taken, [], 'A`s reading is fresh');
-  // A's refresh bought a wait, as a reply that published nothing does.
-  claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS;
 
   account = { key: KEY_B };
   await poll();
@@ -711,9 +698,7 @@ test('a change of signed-in account drops the old account`s reading and its wait
   assert.equal(b.unavailable, true, 'and the row says it holds no reading');
   assert.deepEqual(views.at(-1).groups.filter(group => group.id === 'anthropic').map(group => [group.key, group.limits]), [[KEY_B, []]],
     'not kept anywhere behind the row either');
-  assert.equal(claudeAttempt.key, KEY_B);
-  assert.deepEqual(taken, ['/bin/aidrian'], 'B`s refresh is not held off by A`s wait');
-  assert.equal(claudeAttempt.nextAt, 0);
+  assert.deepEqual(taken, ['/bin/aidrian'], 'B`s refresh is taken at once');
 
   account = { problem: 'The signed-in Claude account cannot be read: .claude.json is not JSON' };
   await poll();

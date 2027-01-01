@@ -26,13 +26,11 @@ export function claudeEnabled(options) {
 // it — the provider starts Claude Code with its hooks off — so without this the row only ever ages. One is taken when
 // there is no reading or the one there has gone stale, which is the line the row itself is dated by, and the command
 // asked refuses to spend when the reading is fresher than it was told, so a poll that races one wastes nothing.
-// The attempt this process has in flight, the moment another may be made, and the account both are for. One cockpit,
-// or several in one terminal, ask once between them; and a reading that cost a reply and published nothing is not asked
-// for again on the next poll, which is what a Claude mod without its own `shareLimits` produces: a reply spent and
-// nothing written. The wait belongs to the account it was bought for: once the signed-in account changes it is reset,
-// so the new account's first reading is not held off by the old one's quiet. Tests reset it.
-export const claudeAttempt = { taking: null, nextAt: 0, key: null };
-export const QUIET_AFTER_NOTHING_MS = 1800000;
+// The attempt this process has in flight: one cockpit, or several in one terminal, ask once between them. It keeps no
+// wait of its own. The command answers for every caller on the machine: after a reply that wrote nothing it answers
+// `quiet` for that account for half an hour, and that quiet holds the reply alone, so the free direct read still runs
+// on the next due poll, as when the fallback ran on an expired login that Claude Code has since refreshed. Tests reset it.
+export const claudeAttempt = { taking: null };
 
 // The line under the Claude row when an older aidrian published a reading in the last ten minutes that the keyed
 // reader ignores: that publisher files nothing this row can show, and updating it is the fix.
@@ -297,8 +295,8 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
 
 // One reading taken, through the installed command, which finds a checked `claude` and refuses to spend on a reading
 // that is already fresh. The reading itself lands in the exchange, where the next poll finds it; what comes back here is
-// only whether a reply was spent, which is what decides the wait. A command that spent nothing — no checked `claude`, a
-// key that would be billed, a reading it could not read — is a state that can clear on its own, so it buys no wait.
+// only whether a reply was spent. The cockpit keeps no wait on it: the command's own state holds the reply off after one
+// that wrote nothing, machine-wide.
 export function refreshClaude(binary, run = spawn) {
   return new Promise((resolve, reject) => {
     if (typeof binary !== 'string' || !isAbsolute(binary)) return reject(new Error('No aidrian command'));
@@ -315,13 +313,12 @@ export function refreshClaude(binary, run = spawn) {
       answer += chunk;
       if (answer.length > 65536) child.kill();
     });
-    // A command that never started spent nothing, and the state that stopped it — a path that is gone, a mode that
-    // refuses — is one an operator repairs and then asks again, so it buys no wait.
+    // A command that never started spent nothing.
     child.once('error', error => reject(Object.assign(error, { spent: false })));
     child.once('close', (code) => {
       if (code === 0) return resolve({ spent: false });
       // Spent unless the command says otherwise. A run killed after the reply and before the answer leaves nothing to
-      // read, and reading that as nothing spent would ask for another reply on the next poll, every few minutes.
+      // read, and reading that as nothing spent would understate what it cost.
       let spent = true;
       try {
         spent = JSON.parse(answer.split('\n').filter(Boolean).at(-1) ?? '').spent !== false;
@@ -379,13 +376,10 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     const noPlan = key && sources.usageState && sources.usageState(key, Date.now()).noPlanUntil > Date.now() ? NO_PLAN_LINE : undefined;
     signal.throwIfAborted();
     const at = Date.now();
-    if (claudeAttempt.key !== key) Object.assign(claudeAttempt, { nextAt: 0, key });
-    if (key && claudeEnabled(options) && claudeAttempt.taking === null && at >= claudeAttempt.nextAt && refreshDue(limits, at)) {
+    if (key && claudeEnabled(options) && claudeAttempt.taking === null && refreshDue(limits, at)) {
+      // Whatever the command answered, the next due poll asks it again: its own state decides what that costs.
       claudeAttempt.taking = sources.refresh(options.binary)
-        .then(() => { if (claudeAttempt.key === key) claudeAttempt.nextAt = 0; })
-        // Only a reply that was spent and published nothing buys the wait, and only for the account it was spent on: a
-        // command that spent nothing can succeed on the next poll, as soon as whatever stopped it is gone.
-        .catch(error => { if (error?.spent !== false && claudeAttempt.key === key) claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS; })
+        .catch(() => {})
         .finally(() => { claudeAttempt.taking = null; });
     }
     return { id: 'anthropic', name: 'Anthropic · Claude', key, problem, legacy, noPlan, limits };

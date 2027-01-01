@@ -4,7 +4,8 @@
 //   fs              $.fs: read(path), list(path), stat(path, { resolve })
 //   run             $.process.run(argv, { cwd, env, timeoutMs }): no shell; rejects when it cannot start or times out
 //   now             $.clock.now
-//   env             { PATH, HOME, CLAUDE_CONFIG_DIR }: the values the mod read, each by its own name, with $.env.get
+//   env             { PATH, HOME, CLAUDE_CONFIG_DIR }: the values the mod read, each by its own name, with $.env.get;
+//                   CLAUDE_CONFIG_DIR is null when that read failed, which profileOf tells from unset
 //   pluginRoot      $.plugin.root
 //   enabledPlugins  () => $.settings.read({ key: 'enabledPlugins' })
 // Every process the mod starts, this snapshot, the focus check, and the band's git reads, goes through one resolver,
@@ -325,9 +326,11 @@ export async function refreshLimits(io, target, pending) {
 
 // The Claude profile a measurement is filed under, as the exchange reads it: `configDir` null for the default profile,
 // when CLAUDE_CONFIG_DIR is unset or empty, or the folder it names when that is an absolute path. A relative value names
-// no folder the exchange could find, so the key is left out and nothing of ours is filed for Claude.
+// no folder the exchange could find, and null is a read that failed (engineIo in hooks/pane.tsx), which names no
+// profile at all: either leaves the key out, so nothing of ours is filed for Claude, rather than under the default
+// profile's account.
 export function profileOf(value) {
-  if (value === undefined || value === null || value === '') return { configDir: null };
+  if (value === undefined || value === '') return { configDir: null };
   return isAbsolute(value) ? { configDir: value } : {};
 }
 

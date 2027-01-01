@@ -44,8 +44,8 @@ const PROMPT = 'Reply with: ok';
 const TIMEOUT_MS = 120000;
 // A lock older than this is past any run its holder could still be making, the run's own timeout included.
 const LOCK_STALE_MS = 180000;
-// How long every caller on the machine stays quiet after a reply that wrote nothing: the cockpit's own per-process
-// wait (QUIET_AFTER_NOTHING_MS in the OpenCode mod), held machine-wide.
+// How long every caller on the machine stays quiet after a reply that wrote nothing. It holds the reply alone, never the
+// direct read, and it is the only such wait: the OpenCode cockpit keeps none of its own and asks again on its next due poll.
 const FALLBACK_QUIET_MS = 1800000;
 // The direct read's budget: no account is asked more often than the stale line, by any caller, so at most six times
 // an hour from every source together, beside whatever else on the machine reads the same endpoint.
@@ -437,6 +437,10 @@ async function directRead({ home, key, before, now, clock, send, keychain = syst
       return { answer: saved.unsaved ? { ...printed, reason: saved.unsaved } : printed };
     }
     const saved = await recordState(home, key, now, sent);
+    // Windows that stand and a publish that wrote nothing: the reading was refused, not absent, so this is no `none`.
+    if (usable.length > 0) {
+      return { answer: { status: 'failed', spent: false, reason: withQuiet('the reading was not written: the cache folder is not this user\'s plain folder, or a window reset before the write', saved), ...shown(before, done) } };
+    }
     return { answer: { status: 'none', spent: false, reason: withQuiet('the usage endpoint answered no window that stands', saved), ...shown(before, done) } };
   }
   if (answer.kind === 'rate') {

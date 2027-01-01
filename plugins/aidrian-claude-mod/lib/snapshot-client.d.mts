@@ -10,7 +10,7 @@ export type Io = {
   }
   run: (argv: readonly string[], init: { cwd?: string; env?: Record<string, string>; timeoutMs?: number }) => Promise<RunResult>
   now: () => Promise<number>
-  env: { PATH?: string; HOME?: string; CLAUDE_CONFIG_DIR?: string }
+  env: { PATH?: string; HOME?: string; CLAUDE_CONFIG_DIR?: string | null }
   pluginRoot: string
   enabledPlugins: () => Promise<unknown>
 }

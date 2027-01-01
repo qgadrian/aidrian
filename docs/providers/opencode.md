@@ -2160,10 +2160,11 @@ Subscription meters are independent of the Context meter:
   a time, however many cockpits, terminals and schedules ask: the command holds one lock for the whole
   machine, and a cockpit that finds another's run holding it is answered `busy`, spends nothing and asks
   again on its next poll. A reply that published nothing buys half an hour's quiet rather than another reply
-  on the next poll, for every caller on the machine signed in to that account, which the command answers as `quiet`. In the cockpit a
-  run that left no answer to read buys the same wait, since a run killed after its reply and before its
-  answer spent one all the same; a command that never started, or that reports spending nothing, `busy` and
-  `quiet` among them, buys no wait, so repairing what stopped it and asking again works at once.
+  on the next poll, for every caller on the machine signed in to that account, which the command answers as `quiet`.
+  That quiet holds the reply alone: the free direct read still runs, so a login Claude Code has refreshed since
+  is read at once. The cockpit keeps no wait of its own, whatever the command answered, and asks it again on its
+  next due poll; the command's state decides what that costs. A run killed before it recorded its quiet,
+  such as by the cockpit's own 150-second timeout, leaves none to keep.
   The row is pinned by this setting on its own, with no `alwaysShowProviders` entry, and reads
   `No account limit reading` until the first one lands. The row appears for this on its own,
   without `shareLimits`, and the reading lands in the same file that setting reads. A cockpit polls only
@@ -2266,7 +2267,8 @@ aidrian limits refresh --max-age 10m     # a free direct read, and only when the
 keychain item `Claude Code-credentials`, or the profile's own item `Claude Code-credentials-<8 hex digits>`,
 or `.credentials.json` in the profile's folder where there is no keychain (`/usr/bin/security`).
 The request names itself `User-Agent: aidrian`, never Claude Code, verifies TLS whatever
-`NODE_TLS_REJECT_UNAUTHORIZED` says, follows no redirect and uses no proxy.
+`NODE_TLS_REJECT_UNAUTHORIZED` says, follows no redirect and uses no proxy. Any other address — another
+scheme, host or port, or one carrying a user or a password — is refused before the header is made.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
 another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
@@ -2310,7 +2312,10 @@ Under the lock the refresh takes the first of these that applies, in this order:
    A window that is `null` or `{}`, whose `utilization` is `null`, or whose `resets_at` is `null` or missing, as
    Claude Code's own usage schema allows, is a window with nothing to show, not a fault: if no other window
    stands the answer is `none`, with no reply. A reading that cannot be written, such as on a full disk, answers
-   `failed` with `reason: "the reading could not be written: <code>"`, and the request still counts.
+   `failed` with `reason: "the reading could not be written: <code>"`, and the request still counts. Windows
+   that stand and a write that was refused — the cache folder is not this user's plain folder, or a window
+   reset before the write — answer `failed` with `reason` starting `the reading was not written`, never `none`,
+   and the request counts too.
    A `429` waits its `Retry-After` in whole seconds, or 300 when it gives none or zero, plus 15 minutes, at
    most 75 minutes in all, with no reply. A `403` whose `error.details.error_code` is
    `oauth_not_allowed_for_organization` waits a day with no reply (`no-plan`). Any other `4xx` but `401` and
@@ -2359,7 +2364,7 @@ was paid for, which only the fallback can do:
 | `unwritten` | yes | 1 | the reply was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
 | `unavailable` | no | 1 | nothing was read or run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), another login is set (rule 2), the login's store is not that account's profile (`credential store differs from account file`), the login changed during the read (`account changed`), `settings.json` cannot be read for the fallback, the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), or no checked `claude` or `node` outside this checkout |
 | `unreadable` | no, or yes after a reply | 1 | the file is there and holds no reading this can use — a link, another user's file or one with a second name (which the cockpit shows as no reading either), unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
-| `failed` | no, or yes | 1 | the direct read got no answer, or another `4xx` (both free); or the reply failed, or gave no reply inside its timeout (both spent); or it never started, as `reason` names with the spawn error such as `ENOENT`, with nothing spent |
+| `failed` | no, or yes | 1 | the direct read got no answer, another `4xx`, or windows it could not write (all free); or the reply failed, or gave no reply inside its timeout (both spent); or it never started, as `reason` names with the spawn error such as `ENOENT`, with nothing spent |
 
 The run is capped at one turn: print mode otherwise runs as many as it is asked for, and a `Stop` hook of
 this machine's own can ask for another, so a reading could cost any number of replies. A timeout ends a

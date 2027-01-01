@@ -1108,6 +1108,20 @@ test('a reading the exchange cannot write answers failed with its code, and last
   assert.equal(f.state().lastDirectAt, f.start);
 });
 
+// Windows that stand and a publish that wrote nothing, as a cache folder that is not this user's plain folder or a
+// window that reset before the write make it: the reading was refused, not absent, so the answer is no `none`.
+test('windows that stand and a publish that wrote nothing answer failed, not none, and lastDirectAt is still recorded', async (t) => {
+  const f = await directFixture(t);
+  const publishReading = async () => false;
+  const { code, answer } = await f.read(endpoint(200, usageBody()), { publishReading });
+  assert.equal(answer.status, 'failed');
+  assert.match(answer.reason, /^the reading was not written/u);
+  assert.equal(answer.spent, false);
+  assert.equal(code, 1);
+  assert.equal(f.replies.count, 0, 'no reply');
+  assert.equal(f.state().lastDirectAt, f.start);
+});
+
 // A switcher can write the keychain before `.claude.json`: a login read while the account changes answers for another
 // account, so it is never sent.
 test('an account that changed while the login was read is never sent for, and nothing is written', async (t) => {

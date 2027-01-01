@@ -41,6 +41,22 @@ test('the request goes only to https://api.anthropic.com, refused before any hea
   }
 });
 
+// The right host on another port, or with a user or a password in the address, is another destination all the same.
+// Each address trips one guard alone, so a mutation of any one of them fails this case.
+test('another port, a user or a password on api.anthropic.com is refused before any header is made', async () => {
+  for (const url of ['https://api.anthropic.com:8443/api/oauth/usage', 'https://u@api.anthropic.com/api/oauth/usage', 'https://:p@api.anthropic.com/api/oauth/usage']) {
+    const login = credential();
+    const { send, calls } = reply(200, {});
+    await assert.rejects(usageRequest(login, { send, url }), /only to https:\/\/api\.anthropic\.com/u, url);
+    assert.equal(calls.length, 0, `${url}: nothing sent`);
+    assert.equal(login.reads, 0, `${url}: the token was not read into a header`);
+  }
+  // The default port written out is the same destination, which URL reads as no port at all.
+  const { send, calls } = reply(200, { five_hour: null, seven_day: null });
+  await usageRequest(credential(), { send, url: 'https://api.anthropic.com:443/api/oauth/usage' });
+  assert.equal(calls.length, 1);
+});
+
 test('the request names itself aidrian, sends the login in Authorization alone, and asks for verified TLS', async () => {
   const { send, calls } = reply(200, { five_hour: null, seven_day: null });
   await usageRequest(credential(), { send });

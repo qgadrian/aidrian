@@ -1502,6 +1502,13 @@ test('a pointer file that does not read strictly, on the default branch or the b
       const failed = run(t, r, ['7', '--check', '--json'], { files: { ...stale, [`acme/notes@${branch}:.aidrian.json`]: broken }, view });
       assert.equal(failed.code, 3, 'a failed read of the base`s pointer');
       assert.equal(contentsReads(failed.calls).filter((call) => call[2] === '.aidrian.json' && call[3] === `refs/heads/${branch}`).length, 1, 'read once');
+      // A default branch whose own pointer decides the refusal, and whose fallback config.json fails, reads no base.
+      for (const [kind, text, error] of BAD_POINTERS.slice(0, 3)) {
+        const own = run(t, r, ['7', '--check', '--json'], { files: { ...stale, 'acme/notes@main:.aidrian/config.json': broken, 'acme/notes@main:.aidrian.json': text }, view });
+        assert.deepEqual([own.code, json(own).reason], [1, 'team'], `${kind} on main, under ${branch}`);
+        assert.ok(json(own).why.includes(`${error}`) && json(own).why.endsWith(', on main)'), `${kind} on main, under ${branch}: ${json(own).why}`);
+        assert.deepEqual(contentsReads(own.calls).filter((call) => call[3] === `refs/heads/${branch}`), [], `${kind} on main, under ${branch}: no base read`);
+      }
     }
   }
 });

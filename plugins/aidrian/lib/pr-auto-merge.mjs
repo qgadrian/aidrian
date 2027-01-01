@@ -383,8 +383,9 @@ export function branchPolicies(forge, pr, prefix = '') {
     // A read of the default branch that failed leaves the base's reads undone, so the ones its pointer's strict check
     // needs are made here, once, and no more: a pointer the base holds that does not read strictly is then why,
     // whichever branch's read failed. A read of the base's own that failed is not made again, and a failure of these
-    // reads too leaves the first error as it is.
-    if (!mainRead && base !== main) {
+    // reads too leaves the first error as it is. A default branch whose own pointer already does not read strictly is
+    // the refusal, and pointerProblem names it first, so the base is not read then.
+    if (!mainRead && base !== main && !strictPointerOf(texts, main)?.problem) {
       try {
         strictConfigPathIn((name) => {
           const file = `${prefix}${name}`;

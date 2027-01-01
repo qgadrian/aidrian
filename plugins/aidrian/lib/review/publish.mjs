@@ -431,12 +431,14 @@ const FIXED_KEYS = new Set([
   'already_ruled', 'attested', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
   'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
-  'support', 'inputs', 'backers', 'pre_existing', 'exec',
+  'support', 'inputs', 'backers', 'pre_existing',
 ]);
-// A finding's own `cites`, the one key that is fixed only where a finding holds it (recordedFindings): a pass's `list`,
-// `ruled`, or `carried`, a round's `findings`, or the index. Anywhere else it is data, such as a flow named `cites`
-// under `signoffs`, and goes through the text checks as any other name. `at` is the object's path from the record.
+// The keys that are fixed only where the engine writes them, each by the path of the object that holds it (`at`, from
+// the record): a finding's own `cites` where a finding sits (recordedFindings): a pass's `list`, `ruled`, or `carried`,
+// a round's `findings`, or the index; and a pass result's `exec` tag (stages.mjs). Anywhere else the word is data, such
+// as a flow named `cites` or `exec` under `signoffs`, and goes through the text checks as any other name.
 const CITES = 'cites';
+const isPassAt = (at) => at.length === 2 && at[0] === 'passes';
 const isFindingAt = (at) => (at.length === 2 && at[0] === 'index')
   || (at.length === 4 && at[0] === 'rounds' && at[2] === 'findings')
   || (at.length === 4 && at[0] === 'passes' && GROUPS.includes(at[2]));
@@ -491,7 +493,8 @@ function withoutEvidence(state) {
   return view;
 }
 const EVIDENCE_KEYS = new Set(['verdict', 'verdict_sha256', 'judge', 'session']);
-const keyAllowed = (key, checker, at) => FIXED_KEYS.has(key) || (key === CITES && isFindingAt(at)) || checker.allows(key);
+const SCOPED_KEYS = new Map([[CITES, isFindingAt], ['exec', isPassAt]]);
+const keyAllowed = (key, checker, at) => FIXED_KEYS.has(key) || SCOPED_KEYS.get(key)?.(at) === true || checker.allows(key);
 
 // The whole record, less every string and every data-bearing key the full checks withhold (G2), each counted.
 function privateCopy(value, checker, counter, at = []) {

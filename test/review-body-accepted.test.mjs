@@ -377,6 +377,25 @@ test('only a finding\'s own cites passes the text checks as a fixed key: a flow 
   assert.deepEqual(allowing.signoffs.cites, signoff, 'a text check that allows the name keeps the sign-off');
 });
 
+test('only a pass result\'s own exec tag passes the text checks as a fixed key: a flow named exec under signoffs is checked as a name', () => {
+  const signoff = { head: 'a'.repeat(40), at: '2026-01-01T00:00:00.000Z' };
+  const state = {
+    ...emptyState(7, 'o/r'), ...execResult([{ ...DROPPED, id: 'R1-1' }]), index: { 'R1-1': { ...DROPPED, id: 'R1-1' } },
+    signoffs: { exec: signoff }, invariants: { items: [{ flow: 'exec', invariant: 'paid' }] },
+  };
+  const withholding = { allows: (value) => String(value) !== 'exec' };
+  const copies = [
+    ['a private copy', postedCopy(state, { reading: { visibility: 'PRIVATE', inside: true }, checker: withholding }).copy],
+    ['a public copy', postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: withholding, names: [] }).copy],
+  ];
+  for (const [how, copy] of copies) {
+    assert.equal(copy.signoffs?.exec, undefined, `${how}: the flow the text rule withholds is left out`);
+  }
+  assert.equal(copies[0][1].passes['engine:codex-local'].exec, true, 'the private copy keeps the pass\'s exec tag');
+  const allowing = postedCopy(state, { reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: () => true } }).copy;
+  assert.deepEqual(allowing.signoffs.exec, signoff, 'a text check that allows the name keeps the sign-off');
+});
+
 test('the review step: an exec dropped low marked security stays fix_required with its line in the body', async (t) => {
   // process-proof: the step's own recordFindings must keep the security mark through a reused result on a real head.
   const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });

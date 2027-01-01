@@ -2808,9 +2808,9 @@ which the review step alone writes, are kept from the comment.
   filtering omits the entire receipt, even if the remaining object would look valid.
   A finding's `cites` whose text a check withholds posts as `"withheld"`, and the copy that is not private always posts
   that word: each copy says a finding cites a rule, never which, so a machine that builds on it never reads a cited low
-  as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)). Only a finding's own `cites` key
-  skips the text checks that read a key as a name; the same word elsewhere, such as a flow named `cites` under
-  `signoffs`, is checked as any other name.
+  as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)). Only a finding's own `cites` key,
+  and a pass result's `exec` tag, skip the text checks that read a key as a name; the same word elsewhere, such as a
+  flow named `cites` or `exec` under `signoffs`, is checked as any other name.
 - **Not private.** The copy holds only the engine's own keys, each value only when it has the shape of its key (a SHA,
   a date, a count, a word the engine defines, a defined name, a tracked path): no title, body, evidence, reason, note,
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra

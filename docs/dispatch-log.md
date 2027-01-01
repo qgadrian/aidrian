@@ -424,8 +424,15 @@ row is judged once whether its report handed the refusal over or the stop sent i
 when it begins at or after that offset of that file, so the watermark follows the order rows were appended in, never
 their stamps: the Bash hook stamps a row before it appends it, so a shell call paused in between can append a row
 after the stop read the log with a time before, equal to or after any row that read held, and it is judged at the next
-settled stop all the same. A watermark of another file, the log having rotated or been replaced since, or one past the
-end of this file, holds nothing of the log read, so every row of the window is past it. A file that reuses the inode
+settled stop all the same, while it is still in `dispatch-log.jsonl`: the stop reads the active log alone, so a row no
+stop read before the log rotated at `telemetry.maxMb` is in the rotated part and is never judged, a missed send-back and
+never a false one. A stop takes the time a row must be fresh by after its read of the log, so a row appended while the
+stop began is not read as future-dated. A watermark of another file, the log having rotated or been replaced since,
+holds nothing of the log read, so every row of the window is past it. A watermark past the end of this stop's read in
+the same file, which the file still reaches, is a later stop's of the same session whose read went further: two stops
+overlapped, and the older one judges nothing and writes no watermark, so it neither repeats those refusals nor moves the
+watermark back. One the file no longer reaches, the log having been truncated, is a reset, and every row of the window is
+past it. A file that reuses the inode
 the watermark names, on a filesystem that records no birth time, reads as the same file: that needs the log to rotate
 twice between two stops of the session, and rows below the offset are then taken as judged. The watermark retires the
 whole batch, whatever the check reported. Every path refusal the report left out goes back in one reason, so none of

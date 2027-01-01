@@ -38,7 +38,7 @@
 // size, so a named pipe at the log's path makes no stop wait on it. Whatever it cannot stand behind yields no
 // obligation, and the answer says which read failed instead of passing an empty value off as "nothing owed".
 
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
 
 import { obligationOf } from './continuation.mjs';
 import { logPath } from './dispatch-log.mjs';
@@ -90,7 +90,8 @@ const logging = (config) => Boolean(config?.telemetry?.enabled);
 // them falls on nearly every settled main-session stop, and a second 512 KiB read would buy nothing.
 // A window it read also holds `starts`, the byte offset in the log where each row begins, and `end`, the cursor of the
 // read, `{ file, offset }`: the log file it read, by identity, and the offset where the read stopped, which the merge
-// hand-back watermark is (handBackActions).
+// hand-back watermark is (handBackActions). Like every read here it is of the active log alone, so a row rotated out
+// before a stop read it is never judged.
 export function logWindow(project, config, { tail = TAIL_BYTES } = {}) {
   try {
     if (!logging(config)) return { rows: null, unread: 'telemetry' };
@@ -359,9 +360,12 @@ const isAction = (action) => typeof action === 'object' && action !== null && !A
 // where that read stopped, or `after` when no window was read. A row is past the cursor when it begins at or after that
 // offset of that same file, so the cursor follows the order rows were appended in and never their stamps: a writer
 // stamps a row before it appends it (scripts/hook-bash-post.mjs), so a row appended after the stop's read can hold a time
-// before, or equal to, a row the read held, and is judged at the next stop all the same. A cursor of another file, the
-// log having rotated or been replaced since, or past the end of this one, holds nothing of this log, so every row of the
-// window is past it. SHORTCUT: a file is told by its device, inode and birth time; a file that reuses the inode of the
+// before, or equal to, a row the read held, and is judged at the next stop all the same, while it is still in the active
+// log: a row no stop read before the log rotated is in the rotated part, which no stop reads, so it is never judged. A
+// cursor of another file, the log having rotated or been replaced since, holds nothing of this log, so every row of the
+// window is past it. A cursor past the end of this read, in the same file, is a later stop's of the same session while
+// the file still reaches it: this read judges nothing and keeps it, so an overlapping older stop never moves the
+// watermark back. Where the file no longer reaches it, truncated, every row of the window is past it. SHORTCUT: a file is told by its device, inode and birth time; a file that reuses the inode of the
 // one the cursor names, on a filesystem that records no birth time, needs the log to rotate twice between two stops.
 export function handBackActions(project, config, session, { now = Date.now(), tail = TAIL_BYTES, window, after = null } = {}) {
   try {
@@ -369,7 +373,11 @@ export function handBackActions(project, config, session, { now = Date.now(), ta
     if (typeof session !== 'string' || session === '') return { actions: [], unread: null, cursor: after };
     const { rows, unread, starts, end } = window ?? logWindow(project, config, { tail });
     if (rows === null) return { actions: [], unread, cursor: after };
-    const from = after !== null && after.file === end.file && after.offset <= end.offset ? after.offset : 0;
+    const same = after !== null && after.file === end.file;
+    // A later stop of the session read further into this same file, which still reaches that far: this read is older
+    // than the watermark, so it judges nothing and keeps the watermark, rather than reading it as a reset.
+    if (same && after.offset > end.offset && reaches(project, config, after)) return { actions: [], unread: null, cursor: after };
+    const from = same && after.offset <= end.offset ? after.offset : 0;
     const actions = [];
     rows.forEach((row, at) => {
       if (starts[at] < from || !mainRowOf(row, 'call_actions', session) || !fresh(Date.parse(row.ts), now, OWED_WINDOW_MS)) return;
@@ -379,6 +387,17 @@ export function handBackActions(project, config, session, { now = Date.now(), ta
     return { actions, unread: null, cursor: end };
   } catch (error) {
     return { actions: [], unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw', cursor: after };
+  }
+}
+
+// Whether the log is now still the file `cursor` names and holds at least its offset, by the identity tailOf reads. A
+// log truncated below the offset, replaced, or unreadable does not, so a cursor beyond a read's end there is a reset.
+function reaches(project, config, cursor) {
+  try {
+    const stat = statSync(logPath(project, config, () => GIT_READ), { bigint: true });
+    return stat.isFile() && [stat.dev, stat.ino, stat.birthtimeNs].join(':') === cursor.file && stat.size >= BigInt(cursor.offset);
+  } catch {
+    return false;
   }
 }
 

@@ -494,15 +494,20 @@ async function draftStep(project, config, input, shared) {
 // once it has judged them. The watermark is where the read stopped, never a time: a writer stamps a row before it
 // appends it, so a row appended after the read, by this stop's clock or by another row's stamp, may hold a time before
 // or equal to one the read held, and any time watermark would skip it for good. The window is read before the store is
-// opened, so a stop with no row pays for no git call. `unread` is ignored knowingly, as the owed read's is: the only
+// opened, so a stop with no row pays for no git call. A watermark a later stop of the session wrote past this read's end
+// gives no actions, so this stop writes nothing older (handBackActions), and the read is of the active log alone, so a
+// row rotated out before any stop read it is never judged. `unread` is ignored knowingly, as the owed read's is: the only
 // channel this hook has is the log the read could not read. An unreadable watermark reads as none, which judges the
 // day's rows again, once.
 async function handBackStep(project, config, input, shared) {
   if (!shared?.handBackDue) return null;
   try {
-    const now = Date.now();
     const { handBackActions } = await import('../lib/dispatch-owed.mjs');
     const window = await shared.window();
+    // Taken after the window is read, never before: a row the read held was stamped before it was appended, so before
+    // this, and reads as fresh. A time taken first would call a row appended meanwhile future-dated and drop it, while
+    // the watermark moves past it all the same.
+    const now = Date.now();
     const read = (after) => handBackActions(project, config, input.session_id, { now, window, after });
     if (read(null).actions.length === 0) return null;
     const { handBackAfter, recordHandBack } = shared.continuation;

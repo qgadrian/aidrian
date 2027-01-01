@@ -3458,8 +3458,10 @@ there is every row appended since the last settled stop that ran this check read
 read stopped, the log file and the byte offset, as a watermark, never a time, so a row appended after the read waits for
 the next settled stop whatever it is stamped, before, equal to or after the rows the read held, since the Bash hook
 stamps a row before it appends it; each batch is judged once, whether the report handed it over or the stop sent it
-back; a row a stop never judged, because an earlier check sent it back first, a hook caused it, or a background task
-held it, is judged at the next settled stop.
+back, and an older stop that overlaps a newer one of the session judges nothing and never moves the watermark back; a
+row a stop never judged, because an earlier check sent it back first, a hook caused it, or a background task held it, is
+judged at the next settled stop while it is still in the active log: the stop never reads the rotated part, so a row the
+log rotated out before any stop read it is never judged.
 A filing or a push is credited as on the transcript path: only when the host reports the call's exit as zero and the
 line is one whose exit shows each command ran and succeeded ([above](#merge-hand-back-route)).
 The limits this accepts: the stop retires the whole batch whatever the check reported. Every path refusal the report

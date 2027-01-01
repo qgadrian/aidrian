@@ -1500,7 +1500,7 @@ record holds a finding above `low` the table accepted, as its listing or as a re
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
 A review step that runs the pass again and returns nothing of it ends the hold of a listing. A ruling on it is weighed
 again on each later head by a pass whose files include the finding's, or a full pass with no file list (a delta pass
-with none covers only the files its range changed, and none when git cannot read that range), rather than carried:
+covers only the files of its list, or any, that its range changed, and none when git cannot read that range), rather than carried:
 the pass input gives it among `priorFindings` as a context copy with nothing that settles, as it gives an ended waiver,
 so a review that no longer reports it ends the hold, and a report of it is a new finding the table rules on afresh,
 which holds again when the table accepts it above `low`. A pass over other files only, such as a delta that merged the

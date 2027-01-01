@@ -262,9 +262,9 @@ export function passInput(s, pass, stage) {
   } : {};
   const visualChecklist = visual?.checklist ? { path: visual.checklist, text: fileAt(root, baseTip, visual.checklist.split('#')[0]) } : null;
   const residuals = waivingResiduals(state, passResiduals(s, pass));
-  // The files whose findings this pass can weigh again (recordSettled): its file list, else every file on a full pass,
-  // else those a delta's range changed, or none when git cannot read that range (a failed or timed-out read too), so
-  // its silence ends no hold.
+  // The files whose findings this pass can weigh again (recordSettled): on a full pass its file list, else every file;
+  // on a delta those of its list, or any, that the range changed, or none when git cannot read that range (a failed or
+  // timed-out read too), so its silence ends no hold.
   const rangeFiles = () => {
     try {
       return (s.delta?.(from) ?? []).map((change) => change.file);
@@ -272,7 +272,8 @@ export function passInput(s, pass, stage) {
       return [];
     }
   };
-  const covered = files ?? (from === base ? null : rangeFiles());
+  const changed = from === base ? null : rangeFiles();
+  const covered = files && changed ? files.filter((file) => changed.includes(file)) : files ?? changed;
   return {
     ...split,
     // A merge's resolutions are the whole review: a pass of every changed file reads only the resolved ones. A bounded

@@ -1086,7 +1086,7 @@ test('passInput weighs a table-accepted ruling again only on a pass that covers 
   }
 });
 
-test('passInput: a delta pass whose range git fails to read covers no file, so a table-accepted ruling stays carried (#836)', (t) => {
+test('passInput: a delta pass whose range git fails to read covers no file, and a slice only its listed files the range changed, so a table-accepted ruling stays carried (#836)', (t) => {
   // process-proof: passInput asks git whether the earlier head is an ancestor before it reads a delta range
   const r = repo(t, body([]));
   const earlier = r.head();
@@ -1107,6 +1107,13 @@ test('passInput: a delta pass whose range git fails to read covers no file, so a
   }, 'a failed range read does not stop the step');
   assert.equal(input.context, 'delta');
   assert.deepEqual(carried(input), [[TABLED.title, 'table']], 'an unreadable range covers no file: the hold stays');
+  // A slice listing both files, on a delta that changed only src/b.js: src/a.js has no diff to review, so the hold stays.
+  const slice = (delta) => passInput({ ...context({ state, map: { 'codex-local': { kind: 'exec' } }, info: { body: body([TABLED_LINE]) } }), root: r.dir, head: r.head(), resultFor: () => prior, delta },
+    { id: PASS, reviewer: 'codex-local', files: ['src/a.js', 'src/b.js'] }, { name: 'independent', passes: [] });
+  const onlyB = slice(() => [{ file: 'src/b.js', status: 'M', added: 1, removed: 0 }]);
+  assert.deepEqual([onlyB.context, onlyB.files], ['delta', ['src/a.js', 'src/b.js']]);
+  assert.deepEqual(carried(onlyB), [[TABLED.title, 'table']], 'a slice whose delta left src/a.js alone keeps the hold');
+  assert.deepEqual(carried(slice(() => [{ file: 'src/a.js', status: 'M', added: 1, removed: 0 }])), [], 'a slice whose delta changed src/a.js weighs it again');
 });
 
 // `heads` is what the passes answer on each head that raises the finding and repeats it. In the split review the cross

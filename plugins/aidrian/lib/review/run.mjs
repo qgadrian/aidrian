@@ -38,7 +38,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
-import { blocks, isFindingId, isOutside, LATE_ACCEPTED, recordingId, TABLE_ACCEPTED } from './findings.mjs';
+import { blocks, isFindingId, isOutside, LATE_ACCEPTED, notedPlan, recordingId, TABLE_ACCEPTED } from './findings.mjs';
 import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
@@ -281,7 +281,8 @@ function quotaStop(s, pass, stage, reason, extra = {}) {
 // The one writer of every return after the record is read, but `held`, which must write nothing: the step's outcome
 // goes into this machine's record, for the merge guard (lib/rules/github/merge-review.mjs). Only `finish` also
 // publishes the record to the pull request.
-function settle({ project, root, repo, n, state, deletes }, result) {
+function settle(s, result) {
+  const { project, root, repo, n, state, deletes } = s;
   // A gate review recorded while the step ran is on disk only: merge it in before a finished outcome answers it. So is
   // what another write on this machine closed or mapped in the finding index. The write takes in the rest another
   // command recorded meanwhile, such as a pass `aidrian pr attest` recorded (state.mjs writeState), never mapping again
@@ -293,12 +294,30 @@ function settle({ project, root, repo, n, state, deletes }, result) {
   // The outcome is set from the very read the write merges (state.mjs writeState): a pass result or an extension check
   // another command recorded while the step ran is one the step decided without, so its outcome is not saved, and the
   // step asks to run again, which decides from the record with it.
+  // So is a `received` whose passes block again once the write normalizes the record (findings.mjs normalizeFindings):
+  // a security mark merged in from the posted copy (mergePosted), from this machine's record (mergeIndex above, or
+  // takeRecorded), or kept in a record a clean merge carries, can make a finding it accepted block, and raise its pass's
+  // `open` count. Both merge gates trust a finished outcome, so the step saves the retry, whose next step decides on
+  // the marked record.
   const decide = (taken) => {
     if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
+    else if (result.status === 'received') {
+      const holding = blockingPasses(s, state);
+      if (holding.length) retryInstead(result, holding);
+    }
     noteOutcome(state, result, (a, b) => isAncestor(root, a, b), repo);
   };
   writeLocalState(project, state, { repo, removed, decide, settleExtensions: true });
   return result;
+}
+
+// The ids of the passes that count for this head whose result holds a finding that blocks: the step's own plan when it
+// planned one (`passes`, read through `resultFor`), else the record's noted plan, or every pass it holds, as the clean
+// merge's carry check reads them (step.mjs).
+function blockingPasses(s, state) {
+  if (Array.isArray(s.passes) && typeof s.resultFor === 'function') return s.passes.filter((pass) => s.resultFor(pass)?.open > 0).map((pass) => pass.id);
+  const planned = notedPlan(state)?.map((pass) => pass.id) ?? Object.keys(state.passes ?? {});
+  return planned.filter((id) => state.passes?.[id]?.open > 0);
 }
 
 // The statuses the step returns without deciding on the passes' results: nothing recorded meanwhile changes them.

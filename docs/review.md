@@ -2740,6 +2740,11 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   returns `incomplete` with `retry_recommended` and `recorded_meanwhile` (the passes, and `extensions`), so no merge
   counts it as finished and no owed review is answered by it, and the next step decides from the record with them,
   reading the checks again from it.
+  A `received` outcome is checked once more against the passes' counts after the write normalizes the record: a
+  security mark merged in from the posted copy or from this machine's record, on a reviewed head or a clean merge
+  that carries a review, can make a finding the step accepted block again and raise its pass's `open` count. When a
+  pass that counts for the head then holds a blocking finding, the step saves the same retry, with those passes as
+  `recorded_meanwhile`, never `received` beside an open finding.
   Limits stay, each failing closed. The round evidence the step derived before its save (a round's open findings
   and the cap's cause) is saved beside that retry until the next step on that head derives it again. A finding the
   step closed as not reported while a concurrent `aidrian pr attest` reported it again keeps its closed index entry

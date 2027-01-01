@@ -347,8 +347,9 @@ export async function prepareStep(s) {
       max_rounds: roundCap({ baseline: opts.maxRounds ?? cap, granted: grantedRounds(state, 'plan', policy, null, closing) }).maxRounds,
       plan: { depth: 'none', reasons: [`a clean merge from ${info.baseRefName}: the review of ${reviewedHead.slice(0, 7)} carries to this head`], flows: [], stages: [] },
     });
-    // Published as the review step publishes, so another machine's merge guard reads the same record.
-    const summaryError = onPr ? publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, n, body), edit: (id, body) => forge.editComment(repo, id, body), viewer }, 'received', post()) : null;
+    // Published as the review step publishes, so another machine's merge guard reads the same record, with the status
+    // settle saved: the retry, when the write's normalization made a pass block again (run.mjs blockingPasses).
+    const summaryError = onPr ? publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, n, body), edit: (id, body) => forge.editComment(repo, id, body), viewer }, carried.status, post()) : null;
     return summaryError ? { ...carried, summary_error: summaryError } : carried;
   }
   // A head at the round cap that only caught up with the base branch since the last round's head (diff.mjs

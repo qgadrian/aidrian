@@ -702,6 +702,7 @@ test('pr-write`s own create, as its skill issues it, records its head branch thr
 test('a branch that shares its name with a tag is recorded by its own name, as gh reads it', async () => {
   const dir = checkout('tagged', { origin: 'https://github.com/acme/notes.git' }, 'release');
   sh(dir, 'git -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m one && git tag release');
+  // process-proof: only real git shows that it shortens this branch to heads/release, the ambiguous ref the case is about.
   assert.equal(spawnSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: dir, env: ENV, encoding: 'utf8' }).stdout.trim(), 'heads/release', 'git shortens it so');
   assert.deepEqual(await rows('gh pr create --title x --body y', { cwd: dir }), [createdHead('acme/notes', 'release', dir)]);
 });

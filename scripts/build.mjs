@@ -28,6 +28,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml } from 'yaml';
+import { HOOK_COMMAND, HOOK_EVENTS } from '../plugins/aidrian/lib/hook-result.mjs';
 import { checkGuards } from './opencode-evidence.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -390,9 +391,6 @@ export function compareGenerated(provider, expected = renderAgents(provider), di
   return problems;
 }
 
-// The one hooks.json command form a bridge can run without a shell: node on a script in scripts/, then literal flags.
-const HOOK_COMMAND = /^node "\$CLAUDE_PLUGIN_ROOT\/scripts\/([a-z0-9-]+\.mjs)"((?: --[a-z][a-z0-9-]*)*)$/;
-
 // The events whose matcher is tested on a tool name. Claude Code runs a group of one of these with no matcher on every
 // tool, which a null route matcher would never fire on, so such a group must say "*".
 const TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied']);
@@ -435,6 +433,7 @@ export function renderRoutes(hooksFile = HOOKS_FILE) {
   const { hooks } = JSON.parse(readFileSync(hooksFile, 'utf8'));
   if (!isPlainObject(hooks)) throw new Error(`${where}: "hooks" must be an object of events`);
   const routes = Object.entries(hooks).flatMap(([event, groups]) => {
+    if (!HOOK_EVENTS.has(event)) throw new Error(`${where}: ${JSON.stringify(event)} is no hook event this plugin knows (lib/hook-result.mjs HOOK_EVENTS)`);
     if (!Array.isArray(groups)) throw new Error(`${where}: ${event} must be a list of hook groups`);
     return groups.flatMap((group) => {
       if (!isPlainObject(group) || !Array.isArray(group.hooks)) throw new Error(`${where}: ${event}: a group needs a "hooks" list`);

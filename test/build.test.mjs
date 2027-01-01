@@ -386,6 +386,15 @@ test('a tool event group with no matcher fails the route build, naming its event
   }
 });
 
+// The event set is the one `aidrian check` reads the inventory by (lib/hook-result.mjs HOOK_EVENTS), so a misspelled key
+// fails the build here rather than being dropped by the check's list.
+test('an event this plugin does not know fails the route build, naming it', (t) => {
+  for (const event of ['PreTooluse', 'Pre\nToolUse']) {
+    const file = scratchHooks(t, { [event]: [{ matcher: '*', hooks: [hook(NODE('hook-x'))] }] });
+    assert.throws(() => renderRoutes(file), (error) => error.message.includes(`${JSON.stringify(event)} is no hook event this plugin knows`), event);
+  }
+});
+
 test('a matcher with a lookaround or a backreference fails the route build, as Codex\'s Rust regex rejects it', (t) => {
   for (const matcher of ['^Bash(?=$)', 'Bash(?!x)', '(?<=mcp__)x', '(?<!a)Bash', '(a)\\1', '(?<n>a)\\k<n>']) {
     assert.throws(() => routeMatcher(matcher), /holds a lookaround or a backreference, which Codex's Rust regex, that reads hooks\.json too, rejects/, matcher);

@@ -16,7 +16,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { nameMatches } from './agent-gates.mjs';
-import { canBlock } from './hook-result.mjs';
+import { quoteName } from './fs.mjs';
+import { canBlock, HOOK_COMMAND, HOOK_EVENTS } from './hook-result.mjs';
 import { detectHost, HOSTS, probedSetUp, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
 import { trackerOfEndpoint } from './tracker-guard.mjs';
 import { serversOn, TRACKERS, trackerById, trackerOfTools } from './trackers/index.mjs';
@@ -145,19 +146,23 @@ function guardsAsked(host, ask) {
 export const HOOKS_MANIFEST = fileURLToPath(new URL('../hooks/hooks.json', import.meta.url));
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-const SCRIPT = /\/scripts\/([\w-]+\.mjs)(?:["'\s]|$)/u;
 
-// What is wrong with the event map of a hooks.json, `hooks`, or null: an object of events, each a list of groups, each
-// group an object with a list of hooks, and each hook of a blocking event a command that names its script. Only what
-// the list below reads is checked, so a shape it would read wrong is named and never taken for an empty inventory.
+// What is wrong with the event map of a hooks.json, `hooks`, or null. The shape rule is the one the build writes
+// OpenCode's routes by (scripts/build.mjs renderRoutes), from the same leaf: an object whose every key is a hook event
+// this plugin knows (HOOK_EVENTS), each a list of groups, each group an object with a list of handlers, and every handler
+// of type "command" whose command is exactly the one form a bridge runs (HOOK_COMMAND). Anything else is named, never
+// read as a shorter inventory. Every event name it prints is quoted (quoteName), so a key cannot write into the output.
 function manifestProblem(hooks) {
   if (!isObject(hooks)) return 'its "hooks" is no object of events';
   for (const [event, groups] of Object.entries(hooks)) {
-    if (!Array.isArray(groups) || !groups.every((group) => isObject(group) && Array.isArray(group.hooks) && group.hooks.every(isObject))) {
-      return `its ${event} entry is no list of groups that each list hooks`;
+    const name = quoteName(event);
+    if (!HOOK_EVENTS.has(event)) return `its event ${name} is no hook event this plugin knows`;
+    if (!Array.isArray(groups) || !groups.every((group) => isObject(group) && Array.isArray(group.hooks))) {
+      return `its ${name} entry is no list of groups that each list hooks`;
     }
-    if (canBlock(event) && !groups.every((group) => group.hooks.every((hook) => typeof hook.command === 'string' && SCRIPT.test(hook.command)))) {
-      return `a ${event} hook has no command that names a script`;
+    const handlers = groups.flatMap((group) => group.hooks);
+    if (!handlers.every((hook) => isObject(hook) && hook.type === 'command' && typeof hook.command === 'string' && HOOK_COMMAND.test(hook.command))) {
+      return `a ${name} hook is no command handler that runs a script in the one form the bridge runs`;
     }
   }
   return null;
@@ -177,7 +182,7 @@ function blockingScripts(manifest) {
   const why = manifestProblem(hooks);
   if (why) return { why };
   return { scripts: Object.entries(hooks).filter(([event]) => canBlock(event)).flatMap(([event, groups]) =>
-    groups.flatMap((group) => group.hooks.map((hook) => ({ event, script: SCRIPT.exec(hook.command)[1] })))) };
+    groups.flatMap((group) => group.hooks.map((hook) => ({ event, script: HOOK_COMMAND.exec(hook.command)[1] })))) };
 }
 
 // The blocking scripts of hooks.json no route of `host` runs on an install in `state`, in hooks.json's order, each

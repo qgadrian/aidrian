@@ -656,14 +656,27 @@ test('the OpenCode warning names a hooks file it could not read instead of dropp
     writeFileSync(file, JSON.stringify({ hooks }));
     return file;
   };
-  const command = (text) => ({ PreToolUse: [{ matcher: 'Bash', hooks: [text === undefined ? { type: 'command' } : { type: 'command', command: text }] }] });
+  const handler = (hook, event = 'PreToolUse') => ({ [event]: [{ matcher: 'Bash', hooks: [hook] }] });
+  const command = (text) => handler(text === undefined ? { type: 'command' } : { type: 'command', command: text });
+  const unrunnable = (event) => `a ${JSON.stringify(event)} hook is no command handler that runs a script in the one form the bridge runs`;
+  const real = 'node "$CLAUDE_PLUGIN_ROOT/scripts/hook-bash.mjs"';
+  // A key with a newline and a terminal control character in it, which the warning must quote, never print raw.
+  const forged = 'Pre\nToolUse\u001b[31m';
   const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist'],
     [shaped('array', []), 'its "hooks" is no object of events'], [shaped('string', 'hooks'), 'its "hooks" is no object of events'],
-    [shaped('groups', { PreToolUse: 'hook-bash.mjs' }), 'its PreToolUse entry is no list of groups that each list hooks'],
-    [shaped('no-command', command(undefined)), 'a PreToolUse hook has no command that names a script'],
-    [shaped('no-script', command('node "$PLUGIN/bin/aidrian" check')), 'a PreToolUse hook has no command that names a script']];
+    [shaped('groups', { PreToolUse: 'hook-bash.mjs' }), 'its "PreToolUse" entry is no list of groups that each list hooks'],
+    [shaped('no-command', command(undefined)), unrunnable('PreToolUse')],
+    [shaped('no-script', command('node "$PLUGIN/bin/aidrian" check')), unrunnable('PreToolUse')],
+    // The reviewer's shapes: a handler of another type carrying a command, a script path only an argument names, and a
+    // misspelled event, which no reader runs and which a manifest holding nothing else would otherwise report as empty.
+    [shaped('prompt-type', handler({ type: 'prompt', command: real })), unrunnable('PreToolUse')],
+    [shaped('echo', command(`echo ${real}`)), unrunnable('PreToolUse')],
+    [shaped('trailing', command(`${real}; rm -rf /`)), unrunnable('PreToolUse')],
+    [shaped('misspelled', handler({ type: 'command', command: real }, 'PreTooluse')), 'its event "PreTooluse" is no hook event this plugin knows'],
+    [shaped('forged', handler({ type: 'command', command: real }, forged)), `its event ${JSON.stringify(forged)} is no hook event this plugin knows`]];
   for (const [manifest, why] of cases) {
     const [line] = unguardedWarnings({ env: {}, hosts: [host], root: '/', manifest });
+    assert.doesNotMatch(line, /[\u0000-\u001f\u007f]/u, 'no raw control character or newline reaches the line');
     assert.ok(line.includes(` Which guards this copy of the plugin leaves unrouted there is unknown: its hooks file ${manifest} could not be read (${why}).`), line);
     assert.deepEqual(namedUnrun(line), [], 'no list is named off a file that was not read');
     assert.ok(line.includes('This install asks for none of them.'), 'the clause stays');

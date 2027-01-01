@@ -37,6 +37,7 @@ import {
   reviewedCommit,
   isCleanReceipt,
   cardState,
+  lastBotRoundOpen,
 } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { appendRow } from '../plugins/aidrian/lib/jsonl.mjs';
@@ -1055,9 +1056,9 @@ function roundsProject(t) {
   const { config } = loadConfig(project);
   assert.equal(inboxPath(project, config), path.join(root, 'state/lessons/inbox.jsonl'));
   const log = t.mock.method(console, 'log', () => {});
-  const run = ({ reviews = 3, args = [], settings = config, proj = project } = {}) => {
+  const run = ({ reviews = 3, args = [], settings = config, proj = project, issueComments = [] } = {}) => {
     const rounds = Array.from({ length: reviews }, (_, i) => ({ id: i + 1, user: BOT, submitted_at: T(1), commit_id: 'aaa', state: 'COMMENTED' }));
-    return runAwaitReview(['42', '--request', ...args], settings, proj, { forge: fakeForge([{ reviews: rounds }], { head: 'bbb' }), ...clock() });
+    return runAwaitReview(['42', '--request', ...args], settings, proj, { forge: fakeForge([{ reviews: rounds, issueComments }], { head: 'bbb' }), ...clock() });
   };
   return { project, config, log, run, all: () => lessons(inboxPath(project, config)) };
 }
@@ -1297,6 +1298,16 @@ test('raising --max-rounds past the config cap needs the Human override, whateve
 // machine state says the code review of the head left nothing unresolved. Its two flags can differ.
 const RECEIPT_BODY = (sha) => `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Breezy!\n\n**Reviewed commit:** \`${sha.slice(0, 10)}\`\n\n<details> <summary>About Codex in GitHub</summary>\n</details>`;
 const STATE_CARD_BODY = (sha, unresolved, any = unresolved) => `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${sha}","has_any_findings":${any},"has_unresolved_findings":${unresolved},"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: Completed</summary>\n</details>`;
+
+test('runAwaitReview: a round limit after a clean last bot round records no lesson', async (t) => {
+  const { log, run, all } = roundsProject(t);
+  const receipt = { id: 90, user: BOT, created_at: T(2), body: RECEIPT_BODY('3871361bfb9f6e701a03438b1e300b0e921b909b') };
+  assert.equal(await run({ issueComments: [receipt] }), 4);
+  const printed = JSON.parse(log.mock.calls[0].arguments[0]);
+  assert.deepEqual([printed.status, printed.signal?.clean], ['round_limit', true], 'the cap stands as before, on a clean last answer');
+  assert.deepEqual(all(), [], 'the clean last round leaves the inbox empty');
+  assert.deepEqual([lastBotRoundOpen(null), lastBotRoundOpen({ kind: 'review' }), lastBotRoundOpen({ kind: 'comment', clean: true })], [true, true, false]);
+});
 
 test('latestBotSignal: a draft`s clean receipt, or a card with nothing unresolved on its commit, is a clean comment; other comments are not', () => {
   const head = '3871361bfb9f6e701a03438b1e300b0e921b909b';

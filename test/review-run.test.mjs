@@ -12,7 +12,8 @@ import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { blocksOf, citationProblem, flowState, invariantsOf, parseVerdicts, sectionOf } from '../plugins/aidrian/lib/review/flows.mjs';
 import { cleanOutput, resolveEngine, reviewPrompt, runExec, unreleasedBrief } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { harnessSignoff, ownChange } from '../plugins/aidrian/lib/review/step.mjs';
-import { EXIT, recordAccept, recordOverrule, recordPass, recordSignoff, remoteState, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
+import { inboxPath, lessons } from '../plugins/aidrian/lib/lesson-inbox.mjs';
+import { capStillOpen, EXIT, recordAccept, recordOverrule, recordPass, recordSignoff, remoteState, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import { countedFor, humanMerge } from '../plugins/aidrian/lib/review/settled-bot.mjs';
@@ -573,6 +574,36 @@ test('the round cap with extraRounds off: the last round goes to the final stage
   const unreviewed = readLocalState(r.project, 7).outcome.cap;
   assert.deepEqual([unreviewed.head, unreviewed.reviewed, unreviewed.counted, unreviewed.itemized, unreviewed.unsigned], [pushed, capped.head, 1, false, ['booking']]);
   assert.match(capProblem(readLocalState(r.project, 7), pushed) ?? '', /flow booking has an invariant violated/u);
+});
+
+test('a round limit after a clean last round records no review-rounds lesson; one with open findings or failing evidence does', async (t) => {
+  const roundsLessons = (r) => lessons(inboxPath(r.project, loadConfig(r.project).config)).filter((each) => each.key === 'review-rounds');
+  const at = async (findings) => {
+    const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 1, extraRounds: 'off' }, review: { flows: { booking: { files: ['src/booking/**'] } } } }, change: (write) => write('src/booking/a.js', '1\n') });
+    const first = await r.step({ exec: clean });
+    assert.equal(first.status, 'dispatch');
+    recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'code-reviewer', findings, fixed: 0 });
+    // A fix pushed after the one round: no round is left to review it, so the cap stands on the last round's cause.
+    r.write('src/booking/a.js', '2\n');
+    r.commit();
+    const printed = await r.cli({ exec: clean });
+    return { r, printed, cap: readLocalState(r.project, 7).outcome.cap };
+  };
+  const quiet = await at(0);
+  assert.deepEqual([quiet.printed.code, quiet.printed.out.status, quiet.cap.counted, quiet.cap.checks_failing, quiet.cap.tests_removed], [4, 'round_limit', 0, 0, []]);
+  assert.deepEqual(roundsLessons(quiet.r), [], 'a clean last round is no review-rounds lesson');
+  const open = await at(1);
+  assert.deepEqual([open.printed.code, open.printed.out.status, open.cap.counted], [4, 'round_limit', 1]);
+  assert.equal(roundsLessons(open.r).length, 1, 'an open finding at the cap is one lesson');
+  // The other causes, from the cause alone: failing checks, removed tests, an unknown count, no cause, and the bot.
+  const none = { counted: 0, checks_failing: 0, tests_removed: [], bot: false };
+  assert.equal(capStillOpen({ cap: none }), false);
+  assert.equal(capStillOpen({ cap: { ...none, checks_failing: 1 } }), true, 'failing checks');
+  assert.equal(capStillOpen({ cap: { ...none, tests_removed: ['booking'] } }), true, 'removed tests');
+  assert.equal(capStillOpen({ cap: { ...none, counted: null } }), true, 'an unknown count');
+  assert.equal(capStillOpen({}), true, 'no cause');
+  assert.equal(capStillOpen({ cap: { ...none, bot: true }, bot: { signal: { kind: 'review' } } }), true, 'the bot stopped on an answer that is not clean');
+  assert.equal(capStillOpen({ cap: { ...none, bot: true }, bot: { signal: { kind: 'comment', clean: true } } }), false, 'the bot`s last answer was clean');
 });
 
 // A pull request at its round cap on head `capped`, one open finding on its agent pass, its flow unsigned.

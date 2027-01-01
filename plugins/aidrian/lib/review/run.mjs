@@ -36,6 +36,7 @@ import { isObject } from '../fs.mjs';
 import { forgeFor } from '../forges/index.mjs';
 import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
+import { lastBotRoundOpen } from '../pr-await-review.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
 import { blocks, isFindingId, isOutside, LATE_ACCEPTED, recordingId, TABLE_ACCEPTED } from './findings.mjs';
@@ -463,6 +464,11 @@ function finish(s, status, extra, flows = extra.flows) {
   return result;
 }
 
+// Whether a round_limit's cap cause (capCause) still shows work, so the review-rounds lesson is worth recording: no cause
+// or an unknown count is open, and only a last round with nothing counted, failing, removed, or an unclean bot goes quiet.
+export const capStillOpen = ({ cap, bot } = {}) => !isObject(cap) || cap.counted !== 0 || cap.checks_failing > 0
+  || (cap.tests_removed?.length ?? 0) > 0 || (cap.bot === true && lastBotRoundOpen(bot?.signal));
+
 // The CLI body of `aidrian pr review [PR] [--with-bot] [--max-rounds N] [--timeout-sec S] [--quota-fallback agent:NAME|human] [--repo OWNER/NAME]`:
 // prints the step's JSON, returns its exit code. `--repo` names the repository of PR, which then must be given, in place
 // of the forge's default: a checkout whose remotes name several repositories needs it for an approved raise.
@@ -507,7 +513,7 @@ export async function runReview(args, config, project, deps = {}) {
       const { offerLand } = await import('./extension.mjs');
       offerLand(result, offerWaiver(result, project, config, { ...(deps.forge ? { forge: deps.forge } : {}), ...(deps.gate ?? {}) }), repoFlag(project, result.repo));
     }
-    if (result.status === 'round_limit') {
+    if (result.status === 'round_limit' && capStillOpen(result)) {
       const { recordSignal, roundLimitSignal } = await import('../lesson-signals.mjs');
       recordSignal(project, roundLimitSignal({ repo: result.repo, pr: result.pr, maxRounds: result.max_rounds, rounds: result.round, ...sessionIdentity(deps.env ?? process.env) }), { config });
     }

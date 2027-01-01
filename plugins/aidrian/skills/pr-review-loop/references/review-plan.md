@@ -85,8 +85,9 @@ crosses them.
   `signals` holds `converging`, `looping`, `drifting`, and `bloating`, each true, false, or null, beside `unknown`,
   `reasons`, and `evidence`. `raised` names the two § Proportion stops on: `bloating`, and `looping` only for a finding
   back at a spot an earlier round found fixed, which `evidence.returned` lists with its two rounds, file, and line.
-  When `raised` is not empty, act on § Proportion before the next fix pass. Under full autonomy, `stop` is there:
-  fix its `fix` ids and `unnamed` findings, leave its `overflow` ids unfixed, and push, with no question.
+  When `raised` is not empty, act on § Proportion before the next fix pass. Under full autonomy or the team's
+  auto-merge consent, `stop` is there: fix its `fix` ids and `unnamed` findings, leave its `overflow` ids unfixed, and
+  push, with no question. With `stop.unfiled`, every finding is in `fix`: the filing could not take the overflow.
   Without `stop`, make § Proportion's `scope` decision.
 - `findings_merged[]` (split reviews): each mistake once, with the passes that reported it in `sources`.
 - `open[]`: passes with findings still open: `findings` lists them for a local model; the bot's are on the pull request.
@@ -234,7 +235,7 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
   the stop, so the Human does not merge it as reviewed.
   With `proportion_stop`, the stop came before the cap: § Proportion's stop, with only its `overflow` ids open. It
   names no `extension` and no `raise`, and no judge's waiver takes it. Ask the gate as below: `file-findings` files the
-  overflow. With no `route`, report the stop with the gate's reason for the Human. A push opens the next round.
+  overflow, under full autonomy or the team's auto-merge consent. With no `route`, report the stop with the gate's reason for the Human. A push opens the next round.
   Before the cap question, in every loop, run `aidrian pr auto-merge <n> --check --json`, while the pull request is still a draft too,
   and take the next step from its `route` alone, never from the words of `why`, which can quote the branch:
   on `file-residuals`, read § Full autonomy files the residuals first, then ask the gate again;

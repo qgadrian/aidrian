@@ -61,6 +61,7 @@ import { boundedReads, holdToBase } from './in-force.mjs';
 import { JUDGE_AGENT, NO_JUDGE } from './publish.mjs';
 import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblems, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
+import { unsignedTakeovers } from './quota.mjs';
 import { heldWaiver } from './settled.mjs';
 import { heldMessage, mergePending, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, unchangedReview, writeLocalState } from './state.mjs';
 
@@ -252,6 +253,7 @@ export function* capCauses(state, head) {
   if (cause.past_cap === true) return yield 'a step past the cap judged this head by attested results alone, before its flow checks: it needs a review round, the Human\'s extra round, before any waiver';
   if (cause.reconstructed === true) return yield 'the cause of the round cap was rebuilt from an older plugin\'s record, which keeps no flow check or review bot result of that round: it needs a review round, the Human\'s extra round, before any waiver';
   if (cause.bot === true) yield 'the review bot reached its own round limit, and a verdict never stands in for the bot';
+  for (const stage of new Set([...unsignedTakeovers(state, head), ...(Array.isArray(cause.takeover) ? cause.takeover : [])])) yield `the Human took over the ${shown(stage, PASS_NAME, 'unnamed')} stage from an out-of-quota reviewer and has not signed it off, which a verdict never stands in for`;
   const listOf = (value) => (Array.isArray(value) ? value : null);
   if (listOf(cause.unsigned) === null) yield 'the round the record kept for the cap names no flows it left unsigned, so whether one was cannot be told';
   for (const flow of [...(listOf(cause.flows) ?? []), ...(listOf(cause.unsigned) ?? [])]) yield `flow ${shown(flow, FLOW_NAME, 'with no readable name')} has an invariant violated, unverified, or unsigned, which a fix or the Human settles, never a verdict`;

@@ -26,6 +26,21 @@ export function changedFiles(root, from, to) {
   return fileList(words.slice(at).join('\0'), [...names, ''].join('\0'));
 }
 
+// The renames git finds from `from` to `to`, as [old, new] path pairs, for the proportion stop (proportion.mjs
+// overflowBase), which keeps a file the pull request first changed in its first files under its new path too.
+export function renamedPaths(root, from, to) {
+  const words = git(root, ['diff', '--relative', '--name-status', '-z', '-M', '--no-ext-diff', '--no-textconv', from, to]).split('\0');
+  const pairs = [];
+  for (let at = 0; at < words.length && words[at] !== '';) {
+    const status = words[at];
+    if (/^[RC]\d*$/u.test(status)) {
+      pairs.push([words[at + 1], words[at + 2]]);
+      at += 3;
+    } else at += 2;
+  }
+  return pairs;
+}
+
 // The file list of one `--numstat -z` and one `--name-status -z` output of the same diff. A record is
 // `<added>\t<removed>\t<path>`, and the path is git's raw bytes, which may hold a tab or start with one: only the first
 // two tabs separate.

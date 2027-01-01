@@ -97,6 +97,23 @@ export function proportionOf(s, history = null) {
   };
 }
 
+// The files a finding must sit outside to be overflow, from the round history (buildHistory): every file the pull
+// request changed at its first round, the files review.ignore lists included, with both paths of every rename git
+// finds from that head to now that touches one of them, so a first file moved later stays a first file. Null, so the
+// stop files nothing, when git cannot tell any of it, or when the first head was not the whole change: the files the
+// pull request changes now outside that set outnumber the set, as when round 1 reviewed a part of the change and the
+// rest was pushed after. The stop bounds what the fixes added, never the change's own first scope.
+export function overflowBase({ firstAll = null, nowAll = null, moved = null } = {}) {
+  if (!Array.isArray(firstAll) || !firstAll.length || !Array.isArray(nowAll) || !Array.isArray(moved)) return null;
+  const base = new Set(firstAll);
+  for (const pair of moved) {
+    if (!Array.isArray(pair) || pair.length !== 2) return null;
+    if (base.has(pair[0]) || base.has(pair[1])) pair.forEach((file) => base.add(file));
+  }
+  const outside = nowAll.filter((file) => !base.has(file)).length;
+  return outside > firstAll.length ? null : [...base];
+}
+
 // A round's open work, `open` as a `fix_required` result lists it ({ pass, reviewer, open, findings, holds_finding,
 // threads_open, floor }), split for the proportion stop: { overflow, fix, unnamed }. `overflow` holds the ids of the
 // findings the stop may file, `fix` the ids of those it may not, and `unnamed` the count of open findings of `fix` with no

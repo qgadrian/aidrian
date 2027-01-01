@@ -91,6 +91,13 @@ export function applyChoices(plan, stops, head, finished = () => false) {
   return applied;
 }
 
+// The stages on `head` the Human chose to review in place of an out-of-quota reviewer and has not signed off, each once,
+// read from the record's stops as applyChoices reads them. The review step holds such a stage until the Human signs
+// it off, and the cap's cause (run.mjs capCause) and the round cap's floors (delegation.mjs openAtCap) refuse while one
+// is left.
+export const unsignedTakeovers = (state, head) => [...new Set((Array.isArray(state?.quotaStops) ? state.quotaStops : [])
+  .filter((stop) => stop !== null && typeof stop === 'object' && stop.head === head && stop.choice === HUMAN && !stop.signoff).map((stop) => String(stop.stage)))];
+
 // One plain sentence on what a stop led to, for the summary comment and the step's result.
 export function describe(stop) {
   const who = owner(stop.reviewer);

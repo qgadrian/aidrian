@@ -30,13 +30,15 @@
 
 import { appendEvent, stamp } from '../dispatch-log.mjs';
 import { forgeFor } from '../forges/index.mjs';
-import { resolveFullAutonomy } from '../full-autonomy.mjs';
+import { residualConsent, resolveFullAutonomy } from '../full-autonomy.mjs';
 import { knownPrefix, runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
+// A cycle (pr-auto-merge.mjs → … → this file), benign while neither uses the other's exports as it loads.
+import { branchPolicies } from '../pr-auto-merge.mjs';
 import { givenRepo, hostOf, repoFlag, repoName } from '../remotes.mjs';
 import { readGate, asLanded } from './waiver-stand.mjs';
 import { appendVerdict, JUDGE_ID, unreadRepo, urlRef, USAGE, VERDICT_UNREAD, verdictNext, waiverGate } from './waiver.mjs';
-import { changedFiles, diffLines, mergeBase, resolve } from './diff.mjs';
+import { changedFiles, diffLines, mergeBase, renamedPaths, resolve } from './diff.mjs';
 import { holdToBase } from './in-force.mjs';
 import { classify } from './plan.mjs';
 import { postContext, readReading, shellQuote } from './dispatch.mjs';
@@ -89,6 +91,25 @@ const isClosing = (entry) => entry.by === 'closing';
 export function closingSwitch({ project, committed, forge, repo, url, base }) {
   let on = null;
   return () => (on ??= committed?.autonomy?.full?.allow === true && resolveFullAutonomy({ project, forge, repo, host: hostOf(url), base }).on);
+}
+
+// The proportion stop's consent (proportion.mjs, docs/config.md#the-proportion-stop), read once a step asks it and
+// then kept: the residual floor's (full-autonomy.mjs residualConsent), full autonomy on, or the team's
+// github.autoMerge.allow committed true on the default branch and on `base`, both read from the forge, never the
+// working copy. A read that fails is no consent.
+export function stopConsent({ project, forge, repo, url, base }) {
+  let on = null;
+  return () => (on ??= (() => {
+    try {
+      const host = hostOf(url);
+      const prefix = knownPrefix(project.root);
+      if (!repo || !host || prefix === null) return false;
+      const policies = branchPolicies(forge, { repo, host, base }, prefix);
+      return residualConsent({ autonomy: resolveFullAutonomy({ project, policies, base }), policies, base }).on;
+    } catch {
+      return false;
+    }
+  })());
 }
 
 // Grants the closing round on `entry`, the check at the cap, for `head`: only where no round reviewed `head` and the cap
@@ -248,6 +269,13 @@ export function buildHistory({ root, rounds, baseTip, head, review = {} }) {
   const original = first && tip ? attempt(() => kept(changedFiles(root, mergeBase(root, tip, first), first))) : null;
   const proseFiles = new Set(original ? classify(original, review).nonBehaviour : []);
   const current = now && tip ? attempt(() => kept(changedFiles(root, mergeBase(root, tip, now), now))) : null;
+  // What the proportion stop reads (proportion.mjs overflowBase), each null when git cannot tell: every file the pull
+  // request changed at its first round and changes now, the files review.ignore lists included, and the renames git
+  // finds from that first head to now.
+  const names = (ref) => (ref && tip ? attempt(() => changedFiles(root, mergeBase(root, tip, ref), ref).map((change) => change.file)) : null);
+  const firstAll = names(first);
+  const nowAll = names(now);
+  const moved = first && now ? attempt(() => renamedPaths(root, first, now)) : null;
   // The pull request's own added lines at one head, per file.
   const own = new Map();
   const ownAdded = (sha) => {
@@ -278,6 +306,9 @@ export function buildHistory({ root, rounds, baseTip, head, review = {} }) {
     originalAdded: original ? sum(original) : null,
     originalCodeAdded: original ? sum(original.filter((change) => !proseFiles.has(change.file))) : null,
     files: current ? current.map((change) => change.file) : null,
+    firstAll,
+    nowAll,
+    moved,
   };
 }
 

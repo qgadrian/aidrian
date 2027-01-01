@@ -67,8 +67,10 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
 // team's `github.autoMerge.allow`, committed true on the default branch and on `base` as `policies` (branchPolicies' or
 // the trail's) read them, with both branches' pointer files reading strictly (pointerProblem) and both config.json files
 // parsing (`policies.unread`, named as a failed read, never as the team's refusal), is the other, `by`
-// "auto-merge": the same switch the gate's own `allow` reads, so no new opt-in and no machine file. Only these two stand-ins
-// read it; the round cap's stand-in, the unattended waiver, and a decision domain's pause still ask for full autonomy.
+// "auto-merge": the same switch the gate's own `allow` reads, so no new opt-in and no machine file. These two stand-ins
+// read it, and the round cap's stand-in at the proportion stop alone (review/round-cap-filed.mjs capConsent), as the
+// review step's stop does (review/extension.mjs stopConsent); the round cap's stand-in at the round cap, the unattended
+// waiver, the closing round, and a decision domain's pause still ask for full autonomy.
 // `why` says which consent holds, or why neither does.
 export function residualConsent({ autonomy, policies, base = null }) {
   if (autonomy?.on) return { on: true, by: 'autonomy', why: autonomy.why };

@@ -1516,16 +1516,17 @@ conditions the round meets:
 record keeps no note of them, and the [merge guard](hooks.md#merge-guard) reads the head as it always did. With full
 autonomy off, acting on them is the session's: § Proportion's `scope` decision, made with `aidrian decisions resolve` as
 the review rules say, before the next fix pass. A session that ignores a raised signal can keep fixing until the round
-cap, which, with its extra rounds, is unchanged. Under full autonomy, [the proportion stop](#the-proportion-stop) acts
-on them instead.
+cap, which, with its extra rounds, is unchanged. Under full autonomy or the team's auto-merge consent,
+[the proportion stop](#the-proportion-stop) acts on them instead.
 
 ### The proportion stop
 
 Three pull requests stopped at § Proportion and asked the Human for a scope call that nobody was there to answer. A
-decide quorum ruled that the stop files its overflow instead, and the pull request finishes. Under full autonomy
-([config.md](config.md#full-autonomy)), read by the review step as the [closing round](#the-closing-round) reads it, a
-`fix_required` round from round 2 on that raised `bloating` or `looping` carries `proportion.stop`. It splits the
-round's open work (`lib/review/proportion.mjs` `overflowSplit`):
+decide quorum ruled that the stop files its overflow instead, and the pull request finishes. Its consent is the
+residual floor's ([config.md](config.md#the-consent-of-the-residual-and-security-floors)): full autonomy, or the team's
+`github.autoMerge.allow` committed true on the default branch and the base, read from GitHub, a failed read being no
+consent. Under it, a `fix_required` round from round 2 on that raised `bloating` or `looping` carries
+`proportion.stop`. It splits the round's open work (`lib/review/proportion.mjs` `overflowSplit`):
 
 - **`overflow`**: the ids of findings the stop may file. Each is listed with its id and sits in a file outside the
   files the pull request first changed. Each is `medium` or lower, with every copy on record at `medium` or lower too,
@@ -1536,20 +1537,32 @@ round's open work (`lib/review/proportion.mjs` `overflowSplit`):
   it sits. It is also every finding of the review bot's, of a bot answer that holds a finding of its own or leaves
   threads open, and of a pass counted and not listed. This line is fixed: no setting moves it.
 
+The first files are every file the pull request changed at its first reviewed head, the files `review.ignore` lists
+included, with both paths of every rename git finds from that head to the current one, so a first file a fix moved
+stays a first file (`overflowBase`). When round 1 reviewed only part of the change, the rest pushed after it is no
+overflow: if the files the pull request changes now outside the first files outnumber the first files, nothing is
+overflow. A git read that fails splits nothing either.
+
 The session fixes `fix` and `unnamed`, leaves `overflow`, and pushes. A stage whose every open finding is overflow is
-passed on to the next, so every pass reviews the head, the review bot's included. When every stage passed but the
-overflow, the step ends with `round_limit` on that head before `github.maxReviewRounds`. Its result carries
+passed on to the next, so every pass reviews the head, the review bot's included. A stage the Human chose to review in
+place of an [out-of-quota](#out-of-quota) reviewer is never passed on before their sign-off. Each later stage that
+stops rebuilds the split over every finding open so far. When every stage passed but the overflow, the step first
+reads the record it would leave as `aidrian pr file-findings` reads it. Where that command could not file it, as when
+a slice and the cross-cutting pass name one mistake by two ids, or the cause cannot list every finding, the round stays
+`fix_required` with every finding in `fix` and `proportion.stop.unfiled` saying why. Otherwise the step ends with
+`round_limit` on that head before `github.maxReviewRounds`. Its result carries
 `proportion_stop` (`raised`, `reasons`, `overflow`), and the outcome's cap cause carries `proportion: true`. The
-round's kept cause stays unmarked, so no later cap inherits it. No extra-round check runs and no `raise` is asked. No
-judge's [waiver](config.md#unattended-waiver) takes it, since `capProblem` refuses a proportion cap. From there
-[the round cap floor](config.md#the-round-cap-floor) files the overflow with `aidrian pr file-findings`, with every
-check it makes at the cap: full autonomy, the review bot's pass of the exact head, no sign-off the Human owes, and the
-follow-up issue. What it refuses waits for the Human, as at the cap. A push after the stop opens the next round.
+round's kept cause stays unmarked, so no later cap inherits it. No extra-round check runs, no `raise` is asked, and no
+round-limit lesson is recorded, since no round limit was reached. No judge's [waiver](config.md#unattended-waiver)
+takes it, since `capProblem` refuses a proportion cap. From there [the round cap floor](config.md#the-round-cap-floor)
+files the overflow with `aidrian pr file-findings`, with every check it makes at the cap, the stop's consent in place
+of full autonomy: the review bot's pass of the exact head, no sign-off the Human owes, no stage the Human took over
+left unsigned, and the follow-up issue. What it refuses waits for the Human, as at the cap. A push after the stop opens the next round.
 The last round is never stopped this way: its cap files what it left, as before.
 
 The stop bounds the cost by filing, not by the claim that fixes inside the first files stay small. `bloating` counts
 every fix line in any file, and `looping` can fire inside the first files. So the fixes after the stop stay under the
-round cap like any other. With full autonomy off, nothing here runs: the result carries no `stop`, and
+round cap like any other. With neither consent, nothing here runs: the result carries no `stop`, and
 § Proportion's `scope` decision stands.
 
 ### Earlier heads of the branch
@@ -1822,7 +1835,8 @@ It applies to `aidrian pr review` and to `aidrian pr await-review --request`, wh
 Before the cap, the cost stop of the [review rules](../plugins/aidrian/skills/orchestration/references/review-rules.md#proportion) asks it earlier.
 The session stops before the next pass when the fixes since round 1 pass half of what the pull request first added,
 or a finding comes back at a spot already fixed.
-Under full autonomy, [the proportion stop](#the-proportion-stop) files the overflow and asks no one. Otherwise,
+Under full autonomy or the team's auto-merge consent, [the proportion stop](#the-proportion-stop) files the overflow
+and asks no one. Otherwise,
 whether the rest is worth its cost is a `scope` decision.
 Its options: fix the open findings within the round cap,
 record the open findings whose disposition is `accepted_residual` as accepted residuals; any other follows its own disposition action;

@@ -314,6 +314,8 @@ export async function runStages(s) {
     if (runOnly) continue;
     const open = stage.passes.map((pass) => [pass, resultFor(pass)]).filter(([, result]) => result?.open > 0);
     const unsigned = plan.flows.filter((flow) => stage.passes.some((pass) => (pass.flows ?? []).includes(flow.id))).map((flow) => [flow, flowStatus(flow)]).filter(([, status]) => !status.signed);
+    // A stage the Human chose to review in place of an out-of-quota reviewer waits for their sign-off before the next.
+    const unsignedStage = fallbacks.find((stop) => stop.stage === stage.name && stop.choice === quota.HUMAN && !stop.signoff);
     if (open.length || unsigned.length) {
       const extra = {
         stage: stage.name,
@@ -323,14 +325,13 @@ export async function runStages(s) {
         flows: unsigned.map(([flow, status]) => flowEntry(s, flow, status)),
       };
       // The proportion stop (lib/review/proportion.mjs): a stage whose every open finding is overflow the stop files is
-      // passed on, so every later stage reviews the head too. Never in the last round, whose cap files them as before.
-      if (!lastRound && await s.proportionStop(extra)) continue;
+      // passed on, so every later stage reviews the head too. Never in the last round, whose cap files them as before,
+      // and never past a stage the Human took over and has not signed off: that sign-off comes first.
+      if (!lastRound && await s.proportionStop(extra, { advance: !unsignedStage })) continue;
       // A fix needs a new head, and in the last round there is none left: that is the cap, with the work named.
       return (lastRound ? capReached : (more) => finish('fix_required', more))(carried(extra));
     }
-    // A stage the Human chose to review in place of an out-of-quota reviewer waits for their sign-off before the next.
-    const unsignedStage = fallbacks.find((stop) => stop.stage === stage.name && stop.choice === quota.HUMAN && !stop.signoff);
-    if (unsignedStage) return finish('human_required', { stage: stage.name, flows: [], command: [quota.signoffCommand(n, unsignedStage, repoArg)] });
+    if (unsignedStage) return finish('human_required', carried({ stage: stage.name, flows: [], command: [quota.signoffCommand(n, unsignedStage, repoArg)] }));
   }
   // Evidence beyond the reviewers: no flow test deleted without the Human's word, and the required checks of the
   // flows the change touches passed on this head.

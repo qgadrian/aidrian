@@ -43,7 +43,7 @@
 import { loadConfig } from '../config.mjs';
 import { forgeFor } from '../forges/index.mjs';
 import { isObject } from '../fs.mjs';
-import { resolveFullAutonomy } from '../full-autonomy.mjs';
+import { residualConsent, resolveFullAutonomy } from '../full-autonomy.mjs';
 import { knownPrefix, runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle (pr-auto-merge.mjs → merge-review.mjs → this file), benign while neither uses the other's exports as it loads.
@@ -100,6 +100,16 @@ export function ceilingProblem(state, id, ceiling = FILED_CEILING, { secured = f
   return !secured && isSecurityFinding(state, id) ? `finding ${id} is a security finding, which only the Human lets merge` : null;
 }
 
+// Whether the review of `head` stopped at the proportion stop (run.mjs proportionCap), before its round limit: its
+// outcome's cause on that head is marked `proportion`.
+export const proportionStopped = (state, head) => isObject(state?.outcome?.cap) && state.outcome.cap.proportion === true && typeof state.outcome.head === 'string' && sameCommit(state.outcome.head, head);
+
+// The consent a filing for `head` rests on in place of full autonomy, or null where full autonomy itself is asked: at
+// the proportion stop, the residual floor's consent (full-autonomy.mjs residualConsent), full autonomy or the team's
+// github.autoMerge.allow on the default branch and `base` as `policies` read them (docs/config.md#the-proportion-stop);
+// at the round cap none, so the round cap's stand-in asks for full autonomy as before.
+export const capConsent = ({ state, head, autonomy, policies, base }) => (proportionStopped(state, head) ? residualConsent({ autonomy, policies, base }) : null);
+
 // Whether the review of `head` stopped at its round limit on open findings the stand-in may file: { ok: true, ids } or
 // { ok: false, why }. See the file's head for what it reads. `covered`, what full autonomy's residual and
 // security stand-ins stood for on `head` (residual-filed.mjs standInsCover), lets those through: no other. A security
@@ -153,11 +163,12 @@ export const botOf = (policies, trail, head) => (unsetBot(policies) ? { kind: 'u
 // owed on that head, recomputed now from the trail's changed files and both branches' policies (waiver.mjs
 // signoffOwed), since the stand-in decides the round cap alone and never a sign-off. `signoffs` replaces the sign-off
 // store in tests. A read that fails is a problem too, never a throw. `consent`, given by the residual and security
-// stand-ins alone (full-autonomy.mjs residualConsent), takes full autonomy's place in that check; the round cap's
-// stand-in gives none, so it asks for full autonomy itself.
+// stand-ins (full-autonomy.mjs residualConsent), takes full autonomy's place in that check; the round cap's stand-in
+// gives none, so it asks for full autonomy itself, but at the proportion stop, where capConsent gives the same consent.
 export function standInProblem({ state, head, base, autonomy, consent = null, policies, trail, forge, repo, host, pr, prefix, signoffs = null }) {
   const moved = baseMovedProblem(trail, base);
   if (moved) return { problem: moved };
+  consent ??= capConsent({ state, head, autonomy, policies, base });
   if (consent) {
     if (!consent.on) return { problem: consent.why };
   } else if (!autonomy?.on) return { problem: `full autonomy is off (${autonomy?.why ?? 'it was not read'})` };
@@ -261,14 +272,23 @@ export function filedStands({ state, head, base, autonomy, policies, trail, forg
     return unread ? { problem: firstLine(error) } : refile(firstLine(error));
   }
   if (!issue.labels.includes(SUBSTITUTE_LABEL)) return refile(`issue ${issue.ref} does not carry the ${SUBSTITUTE_LABEL} label`);
-  const posted = ids && typeof entry.issue === 'string' ? commentBody({ head, issue: entry.issue, url: typeof entry.url === 'string' ? entry.url : null, ids }) : null;
+  const posted = ids && typeof entry.issue === 'string' ? commentBody({ head, issue: entry.issue, url: typeof entry.url === 'string' ? entry.url : null, ids, proportion: proportionStopped(state, head) }) : null;
   const comment = commentProblem({ trail, entry, posted, forge, repo, host: host ?? (typeof url === 'string' ? hostOf(url) : null), pr });
   if (comment) return comment.unread ? { problem: comment.problem } : refile(comment.problem);
   return { substitute: { kind: ROUND_CAP_FILED, head: entry.head, issue: issue.ref, findings: fileable.ids } };
 }
 
 // The comment the writer posts: the marker, then what stood in for the Human, for which head, the issue, and the ids.
-export function commentBody({ head, issue, url, ids }) {
+// `proportion` words it for the proportion stop (proportionStopped), which the merge reads from the same record.
+export function commentBody({ head, issue, url, ids, proportion = false }) {
+  if (proportion) {
+    return [
+      commentMarker(head),
+      `**Proportion stop: the overflow is filed, in place of the Human's answer** (\`${ROUND_CAP_FILED}\`, proportion stop)`,
+      '',
+      `The review of \`${short(head)}\` stopped at the proportion stop, before its round limit. Under the team's auto-merge consent or full autonomy, its open ${ids.length === 1 ? 'finding' : 'findings'} outside the files the pull request first changed, ${ids.join(', ')}, ${ids.length === 1 ? 'is' : 'are'} filed as ${issue}${url ? ` (${url})` : ''}, and this head may merge with no answer of the Human at the stop. A new head voids this.`,
+    ].join('\n');
+  }
   return [
     commentMarker(head),
     `**Round cap: the open findings are filed, in place of the Human's answer** (\`${ROUND_CAP_FILED}\`, full autonomy)`,
@@ -302,7 +322,10 @@ export async function runFileFindings(args, project, config, deps = {}) {
   if (moved) throw new Error(moved);
   const policies = trailPolicies(trail, { repo, base: view.baseRefName }, prefix) ?? branchPolicies(forge, { repo, host, base: view.baseRefName }, prefix);
   const autonomy = deps.autonomy ? deps.autonomy(policies, view.baseRefName) : resolveFullAutonomy({ project, policies, base: view.baseRefName });
-  if (!autonomy.on) throw new Error(`full autonomy is off (${autonomy.why}): the Human decides at the cap, as the merge guard's denial says`);
+  // At the proportion stop the team's auto-merge consent backs the filing too (capConsent); at the round cap, full autonomy alone.
+  const consent = capConsent({ state, head: current, autonomy, policies, base: view.baseRefName });
+  if (consent && !consent.on) throw new Error(`${consent.why}: the Human decides at the proportion stop, as the merge guard's denial says`);
+  if (!consent && !autonomy.on) throw new Error(`full autonomy is off (${autonomy.why}): the Human decides at the cap, as the merge guard's denial says`);
   const bot = botOf(policies, trail, current);
   if (bot) throw new Error(`no stand-in counts without the review bot's pass of head ${short(current)}: ${bot.why}`);
   // A sign-off the Human owes on the head, which the stand-in never decides: the merge would refuse the filing.
@@ -327,7 +350,7 @@ export async function runFileFindings(args, project, config, deps = {}) {
   }
   let posted;
   try {
-    posted = forge.postComment(repo, pr, commentBody({ head: current, issue: issue.ref, url: issue.url, ids: fileable.ids }), { host });
+    posted = forge.postComment(repo, pr, commentBody({ head: current, issue: issue.ref, url: issue.url, ids: fileable.ids, proportion: proportionStopped(state, current) }), { host });
   } catch (error) {
     throw new Error(`could not post the comment that names the stand-in (${String(error?.message ?? error).split('\n')[0]}): nothing is recorded, and the merge waits`);
   }
@@ -377,18 +400,20 @@ export function guardFiled(args) {
 
 // The command that records the stand-in, `flag` its ` --repo` (remotes.mjs repoFlag) or ''.
 export const fileCommand = ({ pr, head, flag = '' }) => `aidrian pr file-findings ${pr} --issue <issue> --head ${head}${flag}`;
+// The consent a route names: full autonomy at the round cap, and at the proportion stop either consent (capConsent).
+const consentWords = (proportion) => (proportion ? 'Under the team\'s auto-merge consent or full autonomy (docs/config.md#the-proportion-stop)' : 'Under full autonomy (docs/config.md#full-autonomy)');
 // The route to record the stand-in, a new one when `again`, with the issue's whole text when `fixed` gives it (capIssue).
-const fileRoute = ({ pr, head, ids, flag = '', again = false, fixed = null }) => ` Under full autonomy (docs/config.md#full-autonomy), no answer of the Human is needed: file what the review left open as one ${again ? 'new ' : ''}open follow-up issue that names pull request #${pr} and every open finding's id (${ids.join(', ')})${issueAsk(fixed)}, run \`${fileCommand({ pr, head, flag })}\` as its own command, and merge naming that head; it refuses, and records nothing, where full autonomy is off.`;
+const fileRoute = ({ pr, head, ids, flag = '', again = false, fixed = null, proportion = false }) => ` ${consentWords(proportion)}, no answer of the Human is needed: file what the review left open as one ${again ? 'new ' : ''}open follow-up issue that names pull request #${pr} and every open finding's id (${ids.join(', ')})${issueAsk(fixed)}, run \`${fileCommand({ pr, head, flag })}\` as its own command, and merge naming that head; it refuses, and records nothing, where ${proportion ? 'neither is on' : 'full autonomy is off'}.`;
 // The phrase a refusal carries while the review bot's pass of the head is pending. The skills read the gate's `route`
 // (pr-auto-merge.mjs), never this text, to wait for the bot and ask again.
 export const BOT_WAIT = 'wait for the review bot\'s pass of head';
 // The route while the review bot's pass of the head is pending: no filing stands without that pass, so the session waits
 // for it. A bot that is unset, or whose review of the head did not pass, gets no route: no wait brings that pass.
 export const waits = (blocked) => blocked?.bot?.kind === 'pending';
-export const waitRoute = ({ head, why }) => ` Under full autonomy (docs/config.md#full-autonomy), the open findings may be filed in place of the Human's answer only once the review bot passed this head, and ${why}: ${BOT_WAIT} ${short(head)}, then ask again.`;
+export const waitRoute = ({ head, why, proportion = false }) => ` ${consentWords(proportion)}, the open findings may be filed in place of the Human's answer only once the review bot passed this head, and ${why}: ${BOT_WAIT} ${short(head)}, then ask again.`;
 // The route a cap the stand-in may file gets from standInProblem's answer `blocked`, or none. `held`, an acceptance on
 // record the body no longer holds (acceptanceProblem), names none: the writer refuses that filing, and the merge too.
-const routeOf = ({ blocked, held = null, pr, head, ids, flag, fixed }) => (held ? '' : blocked ? (waits(blocked) ? waitRoute({ head, why: blocked.bot.why }) : '') : fileRoute({ pr, head, ids, flag: flag(), fixed: fixed() }));
+const routeOf = ({ blocked, held = null, pr, head, ids, flag, fixed, proportion = false }) => (held ? '' : blocked ? (waits(blocked) ? waitRoute({ head, why: blocked.bot.why, proportion }) : '') : fileRoute({ pr, head, ids, flag: flag(), fixed: fixed(), proportion }));
 
 // The local half of solo (full-autonomy.mjs resolveFullAutonomy's `localSolo`) for a hook, each git read within `limit`
 // (in-force.mjs boundedReads): null while this machine sets autonomy.full itself, so nothing is read, and false when a
@@ -434,7 +459,11 @@ export function readMerge({ project, pr, repo, view, forge, startedAt, now, memo
 function readFiled({ project, state, pr, head, named = false, repo = null, view = null, forge = null, startedAt, now = Date.now, memo = null, destination = null, unattended = false, shared = null }) {
   const none = { allow: false, route: '' };
   const local = project.localFullAutonomy;
-  if (local !== 'on' && local !== 'unset') return none;
+  // At the proportion stop the team's auto-merge consent backs the filing with no machine switch (capConsent), so this
+  // machine's autonomy.full gates nothing there; standInProblem reads the consent below.
+  const proportion = proportionStopped(state, head);
+  const machine = proportion || local === 'on';
+  if (!proportion && local !== 'on' && local !== 'unset') return none;
   // A residual or security stand-in recorded for the head (residual-filed.mjs) may cover what holds the cap: the ids it
   // claims decide whether anything is read, and it covers them only once it stood, read below with the rest.
   const fileable = fileableAtCap(state, head, { covered: claimedFor(state, head) });
@@ -443,19 +472,20 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
   const merge = { project, pr, repo, view, forge, startedAt, now, memo, destination, shared, deadline };
   const limit = boundedReads(deadline, now);
   const coverOf = (read, autonomy) => standInsCover({ project, state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, url: read.seen.url, pr, host: read.host, prefix: read.prefix, limit });
-  // Named only where this machine turned full autonomy on itself, so a denial elsewhere reads as before, and only once
-  // what the writer checks before filing holds: a filing the merge would refuse is never routed to.
+  // Named only where this machine turned full autonomy on itself, or at the proportion stop, whose consent needs no
+  // machine switch, so a denial elsewhere reads as before, and only once what the writer checks before filing holds: a
+  // filing the merge would refuse is never routed to.
   if (!entry) {
-    if (!fileable.ok || local !== 'on') return none;
+    if (!fileable.ok || !machine) return none;
     const read = readMerge(merge);
     if (!read || read.wrong) return none;
-    const autonomy = resolveFullAutonomy({ project, policies: read.policies, base: read.base });
+    const autonomy = resolveFullAutonomy({ project, policies: read.policies, base: read.base, ...(proportion ? { localSolo: boundedSolo(project, limit) } : {}) });
     const { covered = null } = coverOf(read, autonomy);
     const cap = fileableAtCap(state, head, { covered });
     if (!cap.ok) return none;
     const blocked = standInProblem({ state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, host: read.host, pr, prefix: read.prefix });
     const held = !blocked || waits(blocked) ? acceptanceProblem(state, head, trailAccepts(read.trail, read.policies), covered) : null;
-    return { allow: false, route: routeOf({ blocked, held, pr, head, ids: cap.ids, flag: () => repoFlag(project, read.home, limit()), fixed: () => capIssue(covered, { forge: read.reads, repo: read.home, host: read.host, pr, ids: cap.ids }) }) };
+    return { allow: false, route: routeOf({ blocked, held, pr, head, ids: cap.ids, flag: () => repoFlag(project, read.home, limit()), fixed: () => capIssue(covered, { forge: read.reads, repo: read.home, host: read.host, pr, ids: cap.ids }), proportion }) };
   }
   const cannot = (why) => ({ allow: false, route: ` The follow-up issue recorded for this head cannot stand in for the Human at the round cap: ${why}.` });
   if (!fileable.ok) return cannot(fileable.why);
@@ -464,7 +494,8 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
   const localSolo = boundedSolo(project, limit);
   if (localSolo !== null) {
     if (shared) shared.localSolo = localSolo;
-    if (!localSolo) return cannot(`full autonomy is off on this machine (autonomy.full in ${project.paths.local} is unset, and the project does not run solo here)`);
+    // At the proportion stop the team's auto-merge consent may still back it (capConsent): full autonomy then reads off.
+    if (!localSolo && !proportion) return cannot(`full autonomy is off on this machine (autonomy.full in ${project.paths.local} is unset, and the project does not run solo here)`);
   }
   const read = readMerge(merge);
   if (!read) return { allow: false, route: UNREAD };
@@ -477,9 +508,9 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
   if (stands.problem) {
     const denied = cannot(stands.problem);
     // `refile` comes only once standInProblem held, so a new filing may stand.
-    if (!stands.refile || local !== 'on') return denied;
+    if (!stands.refile || !machine) return denied;
     const fixed = capIssue(cover.covered, { forge: reads, repo: home, host, pr, ids: fileable.ids });
-    return { ...denied, route: `${denied.route}${fileRoute({ pr, head, ids: fileable.ids, flag: repoFlag(project, home, limit()), again: true, fixed })}` };
+    return { ...denied, route: `${denied.route}${fileRoute({ pr, head, ids: fileable.ids, flag: repoFlag(project, home, limit()), again: true, fixed, proportion })}` };
   }
   if (!memo || memo.run === undefined) return { allow: true, route: '' };
   const late = () => now() > deadline;

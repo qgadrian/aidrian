@@ -845,13 +845,25 @@ A finding may add `"cites"`, the written project rule it breaks, which turns a `
 checks it ([Finding ids](#finding-ids)), and a mint mark in the file is never read.
 
 A `fix_now` finding recorded `accepted` stops blocking only while the pull request body accepts it too.
+So does a `low` finding the table gives `drop_unless_cited` that cites no rule, recorded `open` or `accepted`, an exec
+reviewer's included, whose disposition is the table's reading on its own axes: it blocks until round N
+([Small gaps](#small-gaps)) unless a line of the body accepts it.
+A low finding that cites a written rule, from any reviewer, an exec reviewer's `cites` included, is never cleared as a dropped low:
+its citation makes it `fix_now`, so a body line clears it only as any `fix_now` finding, once its reviewer recorded it `accepted`.
+An exec reviewer's finding carries no such record, so a body line never clears its cited low.
 Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
 while an item of the Accepted residuals section (`github.pullRequest.residuals.section`) names it, every item read.
-An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`.
+An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`,
+with the engine's exact title.
 The step takes the mark off once no item names it, and the finding blocks again.
+An exec finding is marked on the step after the one that first records it, which reuses the result on the same head,
+so the step that finds it returns `fix_required`, and the next one, once the body names it, `received`.
+An exec result recorded before the step tagged it `exec` takes no mark until the pass runs again, which a step on the same
+head never makes it do, as it reuses the result: the body line clears it only after the pass reruns on a new head.
 Only a finding of `medium` or `low` severity with no security mark, on a pull request from inside the team, takes the mark.
 A `high` or `critical` finding, one flagged `security`, and a twin of a security finding never do, nor does a `needs_axis`
-one, which is classified first. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
+one, or an exec finding with no `likelihood` or `affects`, which is classified first. A security finding of any severity, low
+included, or a `fix_now` finding not recorded `accepted`, still needs a fix. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
 cannot give it, and the blocking test checks severity and security again whatever the record says.
 The summary's findings table shows such a finding as `accepted by a residual line of the body`.
 While the record holds a `medium` one accepted that way, `aidrian pr auto-merge` refuses, and the merge waits for the Human,
@@ -859,7 +871,8 @@ as for a [waiver above low](#reviewers), and no judge's waiver at the round cap 
 A `low` one lets auto-merge through, waived at the cap or not, only while the body at the head, which the gate reads once,
 still names it: a line dropped after the step keeps the merge off until the next step.
 A security mark a twin brings later makes the finding block on the write that brings it: the pass's `open` count follows,
-and its index entry opens.
+and its index entry opens. So does a marked finding that lost `likelihood` or `affects`, as in a posted copy whose text
+check withheld the word, and both hold the merge for the Human, whatever their severity.
 The mark stays until the next step takes it off, so on a write outside a step, such as `aidrian pr attest`,
 auto-merge and a judge's waiver at the round cap keep holding the finding.
 An attest that raises the count notes a finished outcome as `incomplete` (**An attest after a finished review** below).
@@ -1042,8 +1055,9 @@ A project adds its own in `review.reviewers`:
   it with `git --literal-pathspecs diff <from> <earlierBase> -- <file>`, the reverse of its own change at `from`;
   `--literal-pathspecs` reads a file name such as `*` or `:(exclude)x` as a name, never a pathspec, and each name is
   passed as one argument, quoted for the shell, as `-- 'name'`, never pasted unquoted)
-  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security }], "verdicts": [...] }`;
-  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, and `cost` may be left out.
+  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security, cites }], "verdicts": [...] }`;
+  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, `cost`, and `cites` may be left out.
+  `cites` is empty or the written project rule the finding breaks, which keeps a body line from clearing it.
   `likelihood`, `affects`, and `cost` are the reviewer's own rating of the worst realistic case, in the
   [disposition table](../plugins/aidrian/lib/finding-disposition.json)'s words, which `aidrian pr disposition --vocab`
   lists, and the step hands them to the table ([The reviewer's axes](#the-reviewers-axes)). A value that is not one of
@@ -1530,7 +1544,12 @@ in any round, with `cost` `bounded` when it is left out:
   the hold into a waiver of the residual.
 - `acceptable_as_is`: recorded the same way, with no row in `residuals`, since it needs no body line. Today's table
   gives it to no finding that carries both axes.
-- Any other, `fix_now` or `drop_unless_cited`: the finding blocks, as one with no axes does.
+- `fix_now`: the finding blocks, as one with no axes does, and needs a fix.
+- `drop_unless_cited`: the finding blocks until round N, unless a residual line of the body,
+  `<title> (<file>): <why>` with the engine's title, names it ([Findings one by one](#findings-one-by-one)).
+  A security finding of any severity, low included, still needs a fix, and no body line names it. So does a `fix_now`
+  finding from an exec reviewer or with no reviewer's `accepted`; an itemized one its reviewer recorded `accepted`
+  clears by a body line.
 
 The table rules this way only on a finding of `medium` severity or lower that is no security finding: not `critical` or
 `high`, no `security` flag, and on no pass the head's plan holds to the security reviewer, the rule a residual line of
@@ -1598,7 +1617,11 @@ readers or revenue, needs a contrived setup, or costs a structural change. It is
 project rule or documented anti-pattern, which `aidrian pr disposition --cites <doc>#<section>` and a manifest finding's
 `cites` record: the table then gives `fix_now`. The late-round rule above is the bound: from round N a low bot
 finding is a residual, cited or not. An exec reviewer's low finding the table gives `drop_unless_cited` on its own axes
-still blocks until round N ([The reviewer's axes](#the-reviewers-axes)).
+blocks until round N, or until a residual line of the body names it ([The reviewer's axes](#the-reviewers-axes),
+[Findings one by one](#findings-one-by-one)); one that cites a written rule is `fix_now`, and never clears that way.
+A security finding of any severity, low included, still needs a fix, and no body line names it. So does a `fix_now`
+finding, a cited low included, from an exec reviewer or with no reviewer's `accepted`; an itemized one its reviewer
+recorded `accepted` clears by a body line ([Findings one by one](#findings-one-by-one)).
 
 Two routes still keep a small gap out of the pull request: the `pr-review` skill's `pre_existing`, for a failure that also
 happens at the base, and the `issue-implement` skill's new issue, for work found outside the issue's scope.
@@ -2818,6 +2841,15 @@ which the review step alone writes, are kept from the comment.
   pull request altogether.
   A dispute's `support` receipt posts whole and unchanged or not at all: any nested key, member or value removed by
   filtering omits the entire receipt, even if the remaining object would look valid.
+  A finding's `cites` whose text a check withholds posts as `"withheld"`, and the copy that is not private always posts
+  that word: each copy says a finding cites a rule, never which, so a machine that builds on it never reads a cited low
+  as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)). Only a finding's own `cites` key,
+  and a pass result's `exec` tag, skip the text checks that read a key as a name; the same word elsewhere, such as a
+  flow named `cites` or `exec` under `signoffs`, is checked as any other name.
+  The same goes for values: a finding's own `accepted_by`, `state`, and `from` skip the text checks when they hold
+  one of the words the engine writes there (such as `residual`), so a text rule never strips the mark that made a
+  pass's open count 0. The same word in a title, a body, a path, or any other field is still checked, and so are the
+  words a project's disposition table names.
 - **Not private.** The copy holds only the engine's own keys, each value only when it has the shape of its key (a SHA,
   a date, a count, a word the engine defines, a defined name, a tracked path): no title, body, evidence, reason, note,
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra

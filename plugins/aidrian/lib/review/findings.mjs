@@ -78,8 +78,8 @@ export function settledMatch(finding, value, settled) {
   return { entry: null, note: `names an accepted residual, which settles only a ${RESIDUAL_CAP} finding ${quoted}` };
 }
 
-// The `accepted_by` of a fix_now finding a reviewer recorded as accepted that a residual line of the pull request body
-// names: only the review step sets it, from the body it reads (settled.mjs acceptByBody), and clears it once the body
+// The `accepted_by` of a finding a residual line of the pull request body names and may accept (bodyAcceptable): a
+// fix_now one a reviewer recorded as accepted, or an uncited dropped low (droppedLow). Only the review step sets it, from the body it reads (settled.mjs acceptByBody), and clears it once the body
 // drops the line. A findings file or a reviewer's output never gives it.
 export const BODY_ACCEPTED = 'residual';
 
@@ -94,12 +94,22 @@ export const TABLE_ACCEPTED = 'table';
 export const waivable = (finding) => isObject(finding) && severityOf(finding.severity) !== null && noHigher(finding.severity, PRIOR_CAP)
   && !securitySeverity(finding.severity) && !flagged(finding.security);
 
-// Whether a finding is one a body's residual line may accept: recorded as accepted by its reviewer, rated fix_now by the
-// table, and waivable. A finding with no axes yet (needs_axis) is classified first; a high, critical, or security one is fixed.
-export const bodyAcceptable = (finding) => isObject(finding) && finding.state === 'accepted' && finding.disposition === 'fix_now' && waivable(finding);
+// Whether a finding is an uncited dropped low: of low severity, citing no rule, not fixed, and given drop_unless_cited
+// by its stored disposition (a findings file's, which folds in `cites` and the round), or else by the table on its
+// reviewer's own axes (an exec reviewer's, tableReading, read with no round). One with no axes has no reading, so it is none.
+export const droppedLow = (finding) => isObject(finding) && severityOf(finding.severity) === 'low'
+  && !(typeof finding.cites === 'string' && finding.cites.trim() !== '') && finding.state !== 'fixed'
+  && (typeof finding.disposition === 'string' ? finding.disposition : tableReading(finding)) === 'drop_unless_cited';
+
+// Whether a finding is one a body's residual line may accept, when waivable: one its reviewer recorded as accepted that
+// the table rates fix_now, or an uncited dropped low (droppedLow), open or accepted, an exec reviewer's included. A
+// finding with no axes yet (needs_axis) is classified first; a high, critical, or security one, and an open fix_now, is fixed.
+export const bodyAcceptable = (finding) => isObject(finding) && waivable(finding)
+  && ((finding.state === 'accepted' && finding.disposition === 'fix_now') || droppedLow(finding));
 
 // The dispositions of the table that close an exec reviewer's finding on its own axes with no fix. drop_unless_cited is
-// not one: it is a low finding's, which blocks until the late-round rule takes it, as one with no axes does.
+// not one: it is a low finding's, which blocks until the late-round rule takes it, or a residual line of the body names
+// it (bodyAcceptable), as one with no axes does until it is classified.
 const TABLE_ACCEPTS = new Set(['accepted_residual', 'acceptable_as_is']);
 
 // The disposition the table gives a finding on its reviewer's own likelihood, affects, and cost, read as a bot finding of
@@ -461,14 +471,21 @@ export function recordedFindings(state) {
   return [...passes, ...rounds, ...index].filter(isObject);
 }
 
-// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not, and each
-// one above low an attest kept in `carried` (recordResult). Only the passes count: the step sets and clears the mark in
-// their lists on each step (settled.mjs acceptByBody), while a round's copy, or the index entry of a finding a later
-// result left out, keeps the mark it had.
+// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not, not fixed
+// (isBodyAccepted), and each one above low an attest kept in
+// `carried` (recordResult). Only the passes count: the step sets and clears the mark in their lists on each step
+// (settled.mjs acceptByBody), while a round's copy, or the index entry of a finding a later result left out, keeps the
+// mark it had.
 export function bodyAccepted(state) {
   return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject).flatMap((result) => [...listOf(result.list), ...listOf(result.carried)])
-    .filter((finding) => isObject(finding) && finding.state === 'accepted' && finding.accepted_by === BODY_ACCEPTED);
+    .filter(isBodyAccepted);
 }
+// Whether a finding carries a residual line's acceptance the gates read: marked BODY_ACCEPTED and not fixed, whether it
+// still qualifies or not, as holdUnacceptable reads the mark: one that lost an axis or gained a security mark since, such
+// as in a shared copy whose text check withheld `affects`, holds for the Human (heldForHuman) until the next step takes
+// the mark off. bodyAccepted and holdsMerge both read this one predicate, so what a gate holds for the Human an attest
+// that replaces the result carries too.
+const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && finding.state !== 'fixed';
 
 // The first of those above low severity, or that no longer qualifies (bodyAcceptable), such as one a security twin
 // marked since, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` and a judge's
@@ -504,7 +521,7 @@ const stepHeld = (finding) => finding.ended !== true
     || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security)));
 // Whether a pass's entry holds the merge for the Human: the step accepted it (stepAcceptedHeld), or a residual line of
 // the body did (bodyAcceptedHeld).
-export const holdsMerge = (finding) => stepHeld(finding) || (finding.accepted_by === BODY_ACCEPTED && finding.state === 'accepted' && heldForHuman(finding));
+export const holdsMerge = (finding) => stepHeld(finding) || (isBodyAccepted(finding) && heldForHuman(finding));
 // The id of the finding a hold is for: the one it names, or its own. And a filter that passes each such finding once, by
 // that id, or by title and file where it has none.
 export const heldId = (finding) => [finding?.ruled_id, finding?.id].find(isFindingId);
@@ -540,12 +557,14 @@ const indexOf = (state) => {
 
 // The state an index entry takes from a finding recorded in a pass result's `group`: a listing as fixed closes it, a
 // ruling or a carried ruling is accepted, and a listing is accepted only when it reads as accepted and no longer blocks,
+// when a residual line of the body accepts it (BODY_ACCEPTED) and it no longer blocks, whatever its state,
 // or lies outside the pull request's own change (isOutside): accepted is no closed state, so a later write of the
 // finding without the flag, or with the security mark, opens the entry again.
 function entryState(finding, group) {
   if (group !== 'list') return 'accepted';
   if (finding.state === 'fixed') return 'fixed';
   if (isOutside(finding)) return 'accepted';
+  if (finding.accepted_by === BODY_ACCEPTED && !blocks(finding)) return 'accepted';
   return finding.state === 'accepted' && !blocks(finding) ? 'accepted' : 'open';
 }
 
@@ -804,7 +823,7 @@ function holdBotFinding(state) {
 
 // Counts every finding of `state` a residual line of the body accepted (BODY_ACCEPTED) that no longer qualifies for it
 // (bodyAcceptable), such as one a security twin marked after its line accepted it, as blocking: each result recorded one
-// by one that holds one sets its `open` count, and the finding's index entry opens. The mark stays, so bodyAcceptedHeld
+// by one (`itemized`, or an exec reviewer's, `exec`) that holds one sets its `open` count, and the finding's index entry opens. The mark stays, so bodyAcceptedHeld
 // keeps auto-merge and a judge's waiver held on every write outside a step, until the next step's acceptByBody takes it
 // off and the outcome is computed again. The count stays raised after the mark comes off, so a clean merge from the base
 // branch after such a write carries no `received` review (step.mjs): a pass with `open` above 0 refuses the carry.
@@ -816,7 +835,7 @@ function holdUnacceptable(state) {
   for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
     if (!isObject(result)) continue;
     const list = listOf(result.list);
-    if ((result.itemized === true && list.some(bodyEnded)) || list.some(tableEnded)) result.open = list.filter(isObject).filter(blocks).length;
+    if (((result.itemized === true || result.exec === true) && list.some(bodyEnded)) || list.some(tableEnded)) result.open = list.filter(isObject).filter(blocks).length;
   }
   for (const entry of Object.values(indexOf(state))) {
     if ((bodyEnded(entry) || tableEnded(entry)) && entry.state === 'accepted') entry.state = 'open';

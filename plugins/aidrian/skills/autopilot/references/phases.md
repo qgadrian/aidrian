@@ -82,6 +82,9 @@ Up to config.json `github.maxReviewRounds` rounds, or the number the Human set a
    Reply on its thread with the reason, in the `pr-review-loop` skill's reply shapes. Resolve a bot's thread;
    a person's thread stays open for its author.
    An `accepted_residual` also goes in the pull request body through the `pr-write` skill, with a code comment.
+   So does a `drop_unless_cited` finding with no security mark that `aidrian pr review` lists in `open`, with no code comment:
+   its body line `<title> (<file>): <why>` clears it on the next step.
+   A security-marked finding is fixed and never named in the body: the summary withholds its text and place.
    A comment that does not apply at all is not one of these: its thread stays open with the evidence, as the loop says.
 5. **Push.** The agent that made each fix commits and pushes it. Confirm the remote has the new head with
    `git ls-remote --heads origin <branch>`, then checkpoint as `SKILL.md` § Checkpoints allows.

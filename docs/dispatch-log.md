@@ -415,14 +415,19 @@ send-back the transcript path would not.
 
 **How the stop reads it.** `lib/dispatch-owed.mjs` `handBackActions` reads it over the same bounded window the other
 readers share, so a stop still reads the log once. It keeps rows of the stopping session's main thread, a day at most,
-later than the session's watermark, and drops a row whole when any action has a wrong shape: a route's fields become a
+past the session's watermark, and drops a row whole when any action has a wrong shape: a route's fields become a
 command the send-back recommends, so each is held to the grammar the gate's reader gives it. The stop hands the actions
-to the check in log order. The settled stop that runs the check then writes the time of the newest row it read as the
-watermark, in the [continuation object](hooks.md#the-continuation-object)'s `handback-<session>.json`, whatever the
-check answered, so a row is judged once whether its report handed the refusal over or the stop sent it back. The
-watermark is a row's time, not the stop's clock: an earlier check of the stop can read the window first, and a row
-appended after that read is stamped before the stop yet missing from the window, so it is judged at the next settled
-stop. A row stamped in the same millisecond as the newest row read, and missing from the window, is judged as read. The watermark retires the
+to the check in log order. The settled stop that runs the check then writes where its read of the log stopped as the
+watermark, the log file by its device, inode and birth time and the byte offset the read ended at, in the
+[continuation object](hooks.md#the-continuation-object)'s `handback-<session>.json`, whatever the check answered, so a
+row is judged once whether its report handed the refusal over or the stop sent it back. A row is past the watermark
+when it begins at or after that offset of that file, so the watermark follows the order rows were appended in, never
+their stamps: the Bash hook stamps a row before it appends it, so a shell call paused in between can append a row
+after the stop read the log with a time before, equal to or after any row that read held, and it is judged at the next
+settled stop all the same. A watermark of another file, the log having rotated or been replaced since, or one past the
+end of this file, holds nothing of the log read, so every row of the window is past it. A file that reuses the inode
+the watermark names, on a filesystem that records no birth time, reads as the same file: that needs the log to rotate
+twice between two stops of the session, and rows below the offset are then taken as judged. The watermark retires the
 whole batch, whatever the check reported. Every path refusal the report left out goes back in one reason, so none of
 those is dropped. A filing route goes back only when no path refusal is missing, and then only the first, so any other
 route in the batch is dropped unreported: with three routes outstanding, the stop reports the first and retires the

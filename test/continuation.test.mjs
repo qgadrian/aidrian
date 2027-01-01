@@ -315,14 +315,15 @@ test('the sweep removes a draft note past its day, and its leftover temporary fi
 });
 
 // The merge hand-back watermark lives a day as the rows it retires do, so the same sweep removes it past its day.
-test('the handback watermark note reads back its time, refuses a wrong shape, and the sweep removes it past its day', (t) => {
+test('the handback watermark note reads back its cursor, refuses a wrong shape, and the sweep removes it past its day', (t) => {
   const state = base(t, 'aidrian-continuation-handback-');
   const now = Date.now();
-  assert.ok(noteHandBack(store(state), 'ses_old', now - 1000, { now }));
-  assert.ok(noteHandBack(store(state), 'ses_new', now, { now }));
-  assert.deepEqual(readHandBackNote(store(state), 'ses_new'), { through: now, at: now });
-  assert.equal(noteHandBack(store(state), 'ses_bad', 'soon'), null, 'a watermark that is no time');
-  writeFileSync(noteFile(state, 'handback-ses_bad.json'), `${JSON.stringify({ through: now, at: now, extra: 1 })}\n`);
+  const cursor = { file: '16777232:123456:1700000000000000000', offset: 4096 };
+  assert.ok(noteHandBack(store(state), 'ses_old', { ...cursor, offset: 10 }, { now }));
+  assert.ok(noteHandBack(store(state), 'ses_new', cursor, { now }));
+  assert.deepEqual(readHandBackNote(store(state), 'ses_new'), { ...cursor, at: now });
+  assert.equal(noteHandBack(store(state), 'ses_bad', { file: cursor.file, offset: -1 }), null, 'a watermark that is no cursor');
+  writeFileSync(noteFile(state, 'handback-ses_bad.json'), `${JSON.stringify({ ...cursor, at: now, extra: 1 })}\n`);
   assert.equal(readHandBackNote(store(state), 'ses_bad'), null, 'a note with another field');
   const old = new Date(now - 25 * 60 * 60 * 1000);
   utimesSync(noteFile(state, 'handback-ses_old.json'), old, old);

@@ -368,17 +368,20 @@ export function noteDraft(store, session, seen, { now = Date.now() } = {}) {
   return isDraftNote(value) ? writeMarker(store, sessionFile('draft', session), value) : null;
 }
 
-// The merge hand-back watermark of `session`, in `handback-<session>.json`, as { through, at }: `through` is the time of
-// the newest `call_actions` row the last settled stop that judged the session's rows read, on a host that reads no
-// transcript (lib/dispatch-owed.mjs handBackActions `newest`), so no row at or before it is judged twice. It lives a day, as the rows do.
-// A note that cannot be read is null, which judges again, once, what the day still holds.
-const isHandBackNote = (value) => isObject(value) && Object.keys(value).length === 2
-  && Number.isFinite(value.through) && Number.isFinite(value.at);
+// The merge hand-back watermark of `session`, in `handback-<session>.json`, as { file, offset, at }: the log file and
+// the byte offset where the read of the last settled stop that judged the session's rows stopped, on a host that reads
+// no transcript (lib/dispatch-owed.mjs handBackActions `cursor`), so no row that began before it is judged twice. It
+// lives a day, as the rows do. A note that cannot be read is null, which judges again, once, what the day still holds.
+export const isHandBackCursor = (value) => isObject(value) && Object.keys(value).length === 2
+  && typeof value.file === 'string' && /^\d+:\d+:\d+$/u.test(value.file) && Number.isSafeInteger(value.offset) && value.offset >= 0;
+const isHandBackNote = (value) => isObject(value) && Object.keys(value).length === 3 && Number.isFinite(value.at)
+  && isHandBackCursor({ file: value.file, offset: value.offset });
 export const readHandBackNote = (store, session, { now = Date.now() } = {}) =>
   readMarker(store, sessionFile('handback', session), { now, field: 'at', shape: isHandBackNote });
 
-export function noteHandBack(store, session, through, { now = Date.now() } = {}) {
-  const value = { through, at: now };
+export function noteHandBack(store, session, cursor, { now = Date.now() } = {}) {
+  if (!isHandBackCursor(cursor)) return null;
+  const value = { file: cursor.file, offset: cursor.offset, at: now };
   return isHandBackNote(value) ? writeMarker(store, sessionFile('handback', session), value) : null;
 }
 

@@ -3454,9 +3454,10 @@ On a host whose adapter declares no transcript, today Codex and OpenCode, it rea
 [`call_actions`](dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check) rows instead: the
 Bash hook writes one for each shell call of the main session, in the project of the call's folder, with the same
 actions the fold would give that call, and both the path refusal and the filing route are read from them. The turn
-there is every row since the last settled stop that ran this check, which writes the time of the newest row it read
-as a watermark, never its own clock, so a row appended after the stop read the log, though stamped before the stop,
-waits for the next settled stop; each batch is judged once, whether the report handed it over or the stop sent it
+there is every row appended since the last settled stop that ran this check read the log: that stop writes where its
+read stopped, the log file and the byte offset, as a watermark, never a time, so a row appended after the read waits for
+the next settled stop whatever it is stamped, before, equal to or after the rows the read held, since the Bash hook
+stamps a row before it appends it; each batch is judged once, whether the report handed it over or the stop sent it
 back; a row a stop never judged, because an earlier check sent it back first, a hook caused it, or a background task
 held it, is judged at the next settled stop.
 A filing or a push is credited as on the transcript path: only when the host reports the call's exit as zero and the

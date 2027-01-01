@@ -76,7 +76,7 @@ const NOTES = Object.freeze({
   review: { read: readReviewNote, write: noteReview },
   judge: { read: readJudgeNote, write: noteJudge },
   draft: { read: readDraftNote, write: noteDraft },
-  // Not an obligation note: the merge hand-back watermark, { through, at }, read and written only by its own two below.
+  // Not an obligation note: the merge hand-back watermark, { file, offset, at }, read and written only by its own two below.
   handback: { read: readHandBackNote, write: noteHandBack },
 });
 
@@ -185,17 +185,20 @@ export function recordDraftObligation(store, session, evidence, { now = Date.now
 export const draftObligationsHeld = (store, session, { now = Date.now(), open } = {}) =>
   seenIn('draft', store, session, now).filter(stillOpen(open)).length;
 
-// The merge hand-back watermark of `session` on a host that reads no transcript: the time of the newest `call_actions`
-// row the last settled stop that judged its rows read (lib/dispatch-owed.mjs handBackActions `newest`), 0 when the note is missing or cannot be read,
-// which judges the day's rows again, once. It holds no obligation, so it reads none of the rules above.
-export const handBackThrough = (store, session, { now = Date.now() } = {}) =>
-  NOTES.handback.read(store, session, { now })?.through ?? 0;
+// The merge hand-back watermark of `session` on a host that reads no transcript, as `{ file, offset }`: the log file and
+// the byte offset where the read of the last settled stop that judged its rows stopped (lib/dispatch-owed.mjs
+// handBackActions `cursor`), null when the note is missing or cannot be read, which judges the day's rows again, once.
+// It holds no obligation, so it reads none of the rules above.
+export function handBackAfter(store, session, { now = Date.now() } = {}) {
+  const note = NOTES.handback.read(store, session, { now });
+  return note ? { file: note.file, offset: note.offset } : null;
+}
 
-// Records `through` as that watermark, or null when the store or the disk refuses it: a missed retirement, which the
-// rows' own day bounds.
-export function recordHandBack(store, session, through, { now = Date.now() } = {}) {
+// Records `cursor` as that watermark, or null when the store or the disk refuses it, or it is no cursor: a missed
+// retirement, which the rows' own day bounds.
+export function recordHandBack(store, session, cursor, { now = Date.now() } = {}) {
   try {
-    return NOTES.handback.write(store, session, through, { now });
+    return NOTES.handback.write(store, session, cursor, { now });
   } catch {
     return null;
   }

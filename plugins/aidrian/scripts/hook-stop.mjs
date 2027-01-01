@@ -488,24 +488,26 @@ async function draftStep(project, config, input, shared) {
 
 // The merge hand-back actions of the session's `call_actions` rows that no settled stop has judged, on a host whose
 // transcript this hook does not read, as `{ actions, retire }`, or null where there are none (lib/dispatch-owed.mjs
-// handBackActions). `retire` writes the time of the newest row the read took as the session's watermark
-// (lib/continuation.mjs recordHandBack), so the rows the check judged now are judged no second time, whether the report
-// handed them over or the stop sent them back; the check calls it only once it has judged them. The watermark is that
-// row's time, never this stop's clock: the window may have been read, by an earlier check, before `now`, and a row
-// appended since is stamped before `now` yet absent from it, so a clock watermark would skip it for good. The window is read before the store is opened, so a stop
-// with no row pays for no git call. `unread` is ignored knowingly, as the owed read's is: the only channel this hook has
-// is the log the read could not read. An unreadable watermark reads as 0, which judges the day's rows again, once.
+// handBackActions). `retire` writes the cursor of the window the check read, the log file and the byte offset where
+// that read stopped, as the session's watermark (lib/continuation.mjs recordHandBack), so the rows the check judged now
+// are judged no second time, whether the report handed them over or the stop sent them back; the check calls it only
+// once it has judged them. The watermark is where the read stopped, never a time: a writer stamps a row before it
+// appends it, so a row appended after the read, by this stop's clock or by another row's stamp, may hold a time before
+// or equal to one the read held, and any time watermark would skip it for good. The window is read before the store is
+// opened, so a stop with no row pays for no git call. `unread` is ignored knowingly, as the owed read's is: the only
+// channel this hook has is the log the read could not read. An unreadable watermark reads as none, which judges the
+// day's rows again, once.
 async function handBackStep(project, config, input, shared) {
   if (!shared?.handBackDue) return null;
   try {
     const now = Date.now();
     const { handBackActions } = await import('../lib/dispatch-owed.mjs');
     const window = await shared.window();
-    const read = (through) => handBackActions(project, config, input.session_id, { now, window, through });
-    if (read(0).actions.length === 0) return null;
-    const { handBackThrough, recordHandBack } = shared.continuation;
-    const { actions, newest } = read(handBackThrough(shared.store(), input.session_id, { now }));
-    return actions.length ? { actions, retire: () => recordHandBack(shared.store(), input.session_id, newest, { now }) } : null;
+    const read = (after) => handBackActions(project, config, input.session_id, { now, window, after });
+    if (read(null).actions.length === 0) return null;
+    const { handBackAfter, recordHandBack } = shared.continuation;
+    const { actions, cursor } = read(handBackAfter(shared.store(), input.session_id, { now }));
+    return actions.length ? { actions, retire: () => recordHandBack(shared.store(), input.session_id, cursor, { now }) } : null;
   } catch {
     return null;
   }

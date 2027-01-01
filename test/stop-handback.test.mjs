@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,7 +15,7 @@ import { turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { handle, noHumanReads } from '../plugins/aidrian/scripts/hook-stop.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { handBackThrough, recordHandBack } from '../plugins/aidrian/lib/continuation.mjs';
+import { handBackAfter, recordHandBack } from '../plugins/aidrian/lib/continuation.mjs';
 import * as owed from '../plugins/aidrian/lib/dispatch-owed.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { hookCall } from './hook-call.mjs';
@@ -768,7 +768,7 @@ function noTranscriptProject(t, { config = {} } = {}) {
     opencode: { version: '2.7.0' }, session_id: session, cwd: dir, stop_hook_active: false, last_assistant_message: message, ...fields }) });
   const read = (session, options = {}) => {
     const found = findProject(dir);
-    // The reader's `newest` cursor is checked through the watermark the stop writes from it, in its own case below.
+    // The reader's `cursor` is checked through the watermark the stop writes from it, in its own cases below.
     const { actions, unread } = owed.handBackActions(found, loadConfig(found).config, session, options);
     return { actions, unread };
   };
@@ -874,7 +874,10 @@ test('the hand-back reader keeps fresh main-thread rows of the session past the 
   const row = (fields) => appendFileSync(p.log, `${JSON.stringify({ event: 'call_actions', ts: new Date().toISOString(), session_id: 'ses_read', main_thread: true, ...fields })}\n`);
   await p.gate('ses_read');
   assert.deepEqual(p.read('ses_read'), { actions: [gate], unread: null });
-  assert.deepEqual(p.read('ses_read', { through: Date.now() + 1000 }), { actions: [], unread: null }, 'at or before the watermark');
+  const { end } = owed.logWindow(findProject(p.dir), loadConfig(findProject(p.dir)).config);
+  assert.deepEqual(p.read('ses_read', { after: end }), { actions: [], unread: null }, 'begun before the watermark');
+  assert.deepEqual(p.read('ses_read', { after: { ...end, file: '1:2:3' } }), { actions: [gate], unread: null }, 'a watermark of another log file');
+  assert.deepEqual(p.read('ses_read', { after: { ...end, offset: end.offset + 1 } }), { actions: [gate], unread: null }, 'a watermark past the log`s end');
   assert.deepEqual(p.read('ses_read', { now: Date.now() + owed.OWED_WINDOW_MS + 60_000 }), { actions: [], unread: null }, 'past its day');
   assert.deepEqual(p.read('ses_none'), { actions: [], unread: null }, 'another session');
   row({ main_thread: false, actions: [{ kind: 'merge', pr: 7 }] });
@@ -903,33 +906,38 @@ test('an unreadable watermark judges the day`s rows again once, and the note rou
   const p = noTranscriptProject(t);
   await p.gate('ses_note');
   assert.match((await p.idle('ses_note')).stderr, SENT_401);
-  const through = JSON.parse(readFileSync(p.note('ses_note'), 'utf8')).through;
+  const { file, offset } = JSON.parse(readFileSync(p.note('ses_note'), 'utf8'));
   const { projectStore } = await import('../plugins/aidrian/lib/handoff-continue.mjs');
   const found = findProject(p.dir);
   const store = projectStore(found, loadConfig(found).config);
-  assert.equal(handBackThrough(store, 'ses_note'), through);
-  writeFileSync(p.note('ses_note'), '{"through": "soon"}\n');
-  assert.equal(handBackThrough(store, 'ses_note'), 0, 'a note it cannot read is 0');
+  assert.deepEqual(handBackAfter(store, 'ses_note'), { file, offset });
+  writeFileSync(p.note('ses_note'), '{"file": "soon", "offset": 0, "at": 0}\n');
+  assert.equal(handBackAfter(store, 'ses_note'), null, 'a note it cannot read is none');
   assert.match((await p.idle('ses_note')).stderr, SENT_401, 'so the rows are judged again');
   assert.deepEqual(await p.idle('ses_note'), QUIET_STOP, 'once');
-  assert.equal(handBackThrough(store, 'ses_bad'), 0);
-  assert.equal(recordHandBack(store, 'ses_bad', 'soon'), null, 'a watermark that is no time is refused');
-  assert.equal(recordHandBack({ refused: true }, 'ses_bad', 1), null, 'a refused store records nothing');
+  assert.equal(handBackAfter(store, 'ses_bad'), null);
+  assert.equal(recordHandBack(store, 'ses_bad', 'soon'), null, 'a watermark that is no cursor is refused');
+  assert.equal(recordHandBack({ refused: true }, 'ses_bad', { file: '1:2:3', offset: 0 }), null, 'a refused store records nothing');
 });
 
-test('the watermark is the newest row the stop read, so a row stamped before the stop but missing from its window is judged at the next settled stop', async (t) => {
+// A writer stamps a row before it appends it (scripts/hook-bash-post.mjs), so a shell call paused between the two lands
+// its row after the stop read the log, stamped before, at, or after the newest row that read held. The watermark is
+// where the read stopped in the log, so each is judged at the next settled stop, and once. One project holds the three
+// in turn, each appended after the stop that judged the rows before it.
+test('a row appended after the stop read the log, stamped before, equal to, or after the newest row that read held, is judged at the next settled stop', async (t) => {
   const p = noTranscriptProject(t);
-  await p.gate('ses_race');
+  const session = 'ses_race';
+  await p.gate(session);
   const [first] = readFileSync(p.log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.event === 'call_actions');
-  await new Promise((resolve) => { setTimeout(resolve, 5); });
-  // A row another shell call appended after the stop read its window, though stamped before the stop began.
-  const between = new Date(Date.parse(first.ts) + 2).toISOString();
-  assert.match((await p.idle('ses_race')).stderr, SENT_401);
-  assert.equal(JSON.parse(readFileSync(p.note('ses_race'), 'utf8')).through, Date.parse(first.ts), 'the watermark is the row read, not the stop`s clock');
-  appendFileSync(p.log, `${JSON.stringify({ event: 'call_actions', ts: between, session_id: 'ses_race', main_thread: true,
-    actions: [{ kind: 'gate', pr: 402, path: KILL, plain: true }] })}\n`);
-  assert.match((await p.idle('ses_race')).stderr, /refused #402 at its path check/u, 'the late row is judged at the next settled stop');
-  assert.deepEqual(await p.idle('ses_race'), QUIET_STOP, 'once');
+  assert.match((await p.idle(session)).stderr, SENT_401);
+  const note = JSON.parse(readFileSync(p.note(session), 'utf8'));
+  assert.ok(note.offset > 0 && note.offset <= statSync(p.log).size && !('through' in note), 'the watermark is a place in the log, not a time');
+  for (const [shift, pr, stamped] of [[-5, 402, 'before'], [0, 403, 'equal to'], [2, 404, 'after']]) {
+    appendFileSync(p.log, `${JSON.stringify({ event: 'call_actions', ts: new Date(Date.parse(first.ts) + shift).toISOString(), session_id: session,
+      main_thread: true, actions: [{ kind: 'gate', pr, path: KILL, plain: true }] })}\n`);
+    assert.match((await p.idle(session)).stderr, new RegExp(`refused #${pr} at its path check`, 'u'), `a late row stamped ${stamped} the judged one is judged`);
+    assert.deepEqual(await p.idle(session), QUIET_STOP, `once, stamped ${stamped}`);
+  }
 });
 
 test('a host whose transcript the Stop hook folds reads no call_actions row, even when its fold finds no refusal', async (t) => {

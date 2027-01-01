@@ -496,10 +496,11 @@ async function draftStep(project, config, input, shared) {
 // or equal to one the read held, and any time watermark would skip it for good. The window is read before the store is
 // opened, so a stop with no row pays for no git call. A watermark a later stop of the session wrote past this read's end
 // gives no actions, so this stop writes nothing older (handBackActions), when that watermark is already written as this
-// stop reads the note: one written between this stop's read of the note and its write is overwritten, so the rows
+// stop reads the note and names the file this stop read (after a rotation or a truncation between the two reads it can
+// still be overwritten): one written between this stop's read of the note and its write is overwritten, so the rows
 // between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. The read is of
 // the active log alone and of its last 512 KiB, so a row rotated out, or pushed out of that tail, before any stop read it
-// is never judged. `unread` is ignored knowingly, as the owed read's is: the only
+// is never judged, and a row that begins exactly at that tail's first byte is dropped as if cut. `unread` is ignored knowingly, as the owed read's is: the only
 // channel this hook has is the log the read could not read. An unreadable watermark reads as none, which judges the
 // day's rows again, once.
 export async function handBackStep(project, config, input, shared) {
@@ -516,6 +517,8 @@ export async function handBackStep(project, config, input, shared) {
     const { handBackNote, recordHandBack } = shared.continuation;
     // Read against the time of this read of the note, never the window's: a newer stop of the session that wrote its
     // watermark since is then read as written, not as future-dated and so as none.
+    // Accepted residual: a note written between this clock and the open of the note still reads as future-dated, so the
+    // rows are judged again and that watermark can be overwritten, a repeated send-back.
     const note = handBackNote(shared.store(), input.session_id, { now: Date.now() });
     const { actions, cursor } = read(note?.after ?? null, note?.written ?? null);
     return actions.length ? { actions, retire: () => recordHandBack(shared.store(), input.session_id, cursor, { now }) } : null;

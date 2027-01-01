@@ -92,7 +92,7 @@ const logging = (config) => Boolean(config?.telemetry?.enabled);
 // read opened the log, and `end`, the cursor of the read, `{ file, offset }`: the log file it read, by identity, and the
 // offset where the read stopped, which the merge hand-back watermark is (handBackActions). Like every read here it is of
 // the active log alone and of its last TAIL_BYTES, so a row rotated out, or pushed out of the tail, before a stop read it
-// is never judged.
+// is never judged, and a row that begins exactly at the tail's first byte is dropped as if cut (parseWindow).
 export function logWindow(project, config, { tail = TAIL_BYTES } = {}) {
   try {
     if (!logging(config)) return { rows: null, unread: 'telemetry' };
@@ -362,14 +362,15 @@ const isAction = (action) => typeof action === 'object' && action !== null && !A
 // offset of that same file, so the cursor follows the order rows were appended in and never their stamps: a writer
 // stamps a row before it appends it (scripts/hook-bash-post.mjs), so a row appended after the stop's read can hold a time
 // before, or equal to, a row the read held, and is judged at the next stop all the same, while it is still in the active
-// log and in its last TAIL_BYTES: a row no stop read before the log rotated is in the rotated part, and one pushed out
-// of the tail is past the read, and neither is ever judged. A cursor of another file, the log having rotated or been
+// log and in its last TAIL_BYTES, past its first row: a row no stop read before the log rotated is in the rotated part,
+// and one pushed out of the tail is past the read, and neither is ever judged. A cursor of another file, the log having rotated or been
 // replaced since, holds nothing of this log, so every row of the window is past it. A cursor past the end of this read,
-// in the same file, is a later stop's of the same session when `written`, the time its note was written, is after `at`,
-// the time this read began: this read judges nothing and keeps it, so an overlapping older stop does not move the
+// in the same file, is taken as a later stop's of the same session when `written`, the time its note was written, is
+// at or after `at`, the time this read began, which a stop's clock taken late can also meet: this read judges nothing and keeps it, so an overlapping older stop does not move the
 // watermark back when the newer one is written before it reads the note (the stop's own write can still overwrite one
 // written after that read: scripts/hook-stop.mjs handBackStep). Both are this read's own, never the file as it is now,
-// so a rotation after both reads, or a truncated file that grew back, decides nothing. A cursor past this read's end
+// so a rotation after both reads, or a truncated file that grew back, decides nothing; a rotation or truncation between
+// the two reads can still let this stop overwrite a newer watermark. A cursor past this read's end
 // written before the read began, or of no known time, is a file truncated since: every row of the window is past it.
 // SHORTCUT: a file is told by its device, inode and birth time; a file that reuses the inode of the
 // one the cursor names, on a filesystem that records no birth time, needs the log to rotate twice between two stops.
@@ -382,6 +383,8 @@ export function handBackActions(project, config, session, { now = Date.now(), ta
     const same = after !== null && after.file === end.file;
     // Written after this read began, by a later stop of the session that read further into this same file: this read is
     // older than the watermark, so it judges nothing and keeps the watermark, rather than reading it as a reset.
+    // Accepted residuals: a newer watermark of another file, rotated or truncated between the two reads, is read as a
+    // reset, and a pre-truncation note whose stop took its clock late, or in this read's millisecond, is read as newer.
     if (same && after.offset > end.offset && Number.isFinite(written) && Number.isFinite(at) && written >= at) {
       return { actions: [], unread: null, cursor: after };
     }
@@ -405,7 +408,8 @@ export function handBackActions(project, config, session, { now = Date.now(), ta
 // non-blocking, read as a regular file only on the descriptor the read itself uses (lib/fs.mjs readRegularFile): a
 // named pipe, or any other entry that is no regular file, throws ENOTREG at once rather than making the read wait.
 function tailOf(file, tail) {
-  // Taken before the open, so every note written after this read saw a later time, and none written before it a later one.
+  // Taken before the open, so a note written after this read began holds a time at or after it; a note's time is its stop's
+  // clock, taken after that stop's own read, so a note of an earlier read can hold one too (handBackActions).
   const at = Date.now();
   let fd;
   try {
@@ -444,6 +448,7 @@ function parseWindow({ bytes, partial, from }) {
   const starts = [];
   let next = 0;
   if (partial) {
+    // Accepted residual: a tail that begins exactly at a row's first byte drops that whole row too.
     const cut = bytes.indexOf(NEWLINE);
     next = cut === -1 ? bytes.length : cut + 1;
   }

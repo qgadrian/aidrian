@@ -194,7 +194,7 @@ export function handBackAfter(store, session, { now = Date.now() } = {}) {
 }
 
 // The same watermark with the time its note was written, as `{ after, written }`, or null: handBackActions tells a
-// newer stop's watermark from a truncated file's by that time.
+// newer stop's watermark from a truncated file's by that time, which is that stop's clock after its read, so mostly.
 export function handBackNote(store, session, { now = Date.now() } = {}) {
   const note = NOTES.handback.read(store, session, { now });
   return note ? { after: { file: note.file, offset: note.offset }, written: note.at } : null;

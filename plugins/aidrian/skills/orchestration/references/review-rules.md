@@ -218,7 +218,8 @@ A `high`, `critical`, or security finding, or the twin of one, is fixed: no line
 A `medium` one on its line, or a finding above low or marked security left open, can make `aidrian pr auto-merge` refuse,
 unless a stand-in filed for it holds. When the gate refuses for such findings, the session owns the refusal: fix each finding
 and run another review round, or take the `route` the gate's `--check --json` gives, as `pr-review-loop`'s
-`references/review-plan.md` says: `file-residuals` by § Full autonomy files the residuals, `file-findings` by
+`references/review-plan.md` says: `file-residuals` by § Full autonomy files the residuals, which the team's
+`github.autoMerge.allow` also backs with full autonomy off, `file-findings` by
 § At the cap: full autonomy files the findings, and `await-bot` by running `route.command`,
 which asks the review bot when no request covers the head and waits for it, then asking the gate again.
 Hand the merge to the Human only as the last resort, when none of these can clear it, and say why.

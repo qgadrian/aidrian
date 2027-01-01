@@ -569,7 +569,8 @@ While the machine's switch is on, `aidrian check` prints one `note:` line that s
 with nobody watching and names the file to delete, and `aidrian project preflight` prints the same sentence as
 `note auto-merge:`. Neither is a warning and neither fails: an absent or `"enabled": false` switch says nothing, so
 silence on those surfaces means no consent.
-`aidrian check` warns when the machine opts in and the team does not allow it.
+`aidrian check` warns when the machine opts in and the team does not allow it, and not when `config.json` was not
+read, whose own error it prints instead.
 It fails when git tracks `.aidrian.local.json`, in any case, and the switch then reads `"off"`: [Setting up](project-folder.md#setting-up-and-checking).
 The switch counts only in the main checkout's file: a task worktree's own copy never turns it on or off, though its other keys apply as usual.
 Read from a worktree, the main checkout's file gets every check it gets when read there, and its errors are reported the same:
@@ -728,8 +729,8 @@ no further read of GitHub. A check that refuses several things gives each its ow
 - `closes` and `trust`: each other issue the merge would close, and, in a session no Human attends, each flow whose sign-off is still owed.
   In every session, `trust` also names a [settled bot answer](review.md#rounds) the record holds for the head.
 
-On a refusal of the review check that full autonomy may answer in the Human's place, `--json` adds `route`, what a run
-does next: `{ "kind", "command" }`, with `kind` one of `file-residuals` ([The residual floor](#the-residual-floor), and with
+On a refusal of the review check that full autonomy, or for `file-residuals` [its consent](#the-consent-of-the-residual-and-security-floors),
+may answer in the Human's place, `--json` adds `route`, what a run does next: `{ "kind", "command" }`, with `kind` one of `file-residuals` ([The residual floor](#the-residual-floor), and with
 `--security` in its command [the security floor](#the-security-floor)),
 `file-findings` ([The round cap floor](#the-round-cap-floor)), and `await-bot`, while the review bot's pass of the head is
 pending. `command` is the command to run, with `--repo` when a remote of the checkout names another repository; the one of
@@ -748,7 +749,7 @@ with each rename's old path.
 
 | `reason` | What must hold |
 | --- | --- |
-| `team` | `github.autoMerge.allow` is true on both the repository's default branch and the pull request's base. Both are read from GitHub as each branch commits them now, never from the checkout. So a branch cannot raise it, and the pull request that turns it on does not merge itself. For a [merge from another project](review.md#a-merge-from-another-project), both also list the run's repository in `github.autoMerge.fromProjects`, from regular files with no link above them in each branch's git tree, the repository is on the run's host, and the default branch sets no `state.dir`. A session no Human attends that takes no such route is off here for a pull request of another repository than the one it works in, and any session no Human attends is off here when the pull request's base requires a merge queue, or the forge cannot tell whether it does ([merge trust](review.md#merge-trust)). |
+| `team` | `github.autoMerge.allow` is true on both the repository's default branch and the pull request's base. Both are read from GitHub as each branch commits them now, never from the checkout. So a branch cannot raise it, and the pull request that turns it on does not merge itself. A `config.json` that does not parse reads as off, and `why` names that failed read, never the team's refusal, as the merge guard's denial does. For a [merge from another project](review.md#a-merge-from-another-project), both also list the run's repository in `github.autoMerge.fromProjects`, and a `config.json` that does not parse is named as the failed read of that list, before the list's refusal, which names only a branch that was read, from regular files with no link above them in each branch's git tree, the repository is on the run's host, and the default branch sets no `state.dir`. A session no Human attends that takes no such route is off here for a pull request of another repository than the one it works in, and any session no Human attends is off here when the pull request's base requires a merge queue, or the forge cannot tell whether it does ([merge trust](review.md#merge-trust)). |
 | `checks` | The default branch names `github.requiredChecks`: a named check that has not reported is pending, and a draft none of them passed on is `unproven`, so a draft's partial set of checks cannot read as ready. This checkout's `requiredChecks`, `conditionalChecks`, and `ignoreCancelledChecks` equal the default branch's as sets, committed or not: `aidrian pr checks` reads this checkout, so a branch cannot relax the lists, and a branch that changes workflows stays off (`paths`) whatever `github.autoMerge.includeGuardedPaths` says, since no key lifts a workflow or an action. This checkout's `state.dir` equals the default branch's, since the review record is read from it. A working-copy config that cannot be read, or has errors, is off too. |
 | `paths` | gh lists every changed file with its `changeType`: `gh pr view` lists at most 100, and gives no old path of a rename, so past that, or when it lists a rename, the gate reads the whole list, and maps each REST `status` to its `changeType` (`unchanged` reads as `MODIFIED`). For that it reads GitHub's comparison of the two commits the view gave, the head and the base commit GitHub keeps for the pull request, so no push or retarget changes what it lists, and then the pull request's head, base branch, and base commit again. A pull request of more than 300 files, the most that comparison lists, is off with no list read: GitHub's paged list names no commit, so no read ties it to the commits judged, and the Human merges it. A list whose count is not `changedFiles`, that fails, holds an entry with no path or no known status, lists a path twice, leaves out a file the view gave, or was read while the head, the base branch, or that base commit moved keeps it off, with that reason. A rename is judged as a deletion of its old path, the comparison's `previous_filename`, and an addition of its new one, by every rule of this row, of the `none_needed` route, and of [merge trust](review.md#merge-trust), and the merge guard judges it the same way. A rename with no old path, or one that only one of the two lists gives as a rename, keeps it off, with that reason. Every `changeType` is `ADDED`, `MODIFIED`, `DELETED`, `CHANGED`, or `COPIED` then: any other, or none, keeps it off. No file is on this fixed list, unless `github.autoMerge.includeGuardedPaths` is true on both the default branch and the base (see the end of this row): `SKILL.md`, `CODEOWNERS`, OpenCode's `opencode.json` and `opencode.jsonc`, `.aidrian.json`, `.aidrian.local.json`, and `.banned-terms.local` at any depth, and `.claude`, `.codex`, `.aidrian`, `.github/workflows`, or `.github/actions` at the repository root or the project root, or anything under them. Every AI host's instruction files are on it too, not one host's: by name at any depth and in any case, `AGENT`, `AGENTS`, `CLAUDE`, `GEMINI`, `QWEN`, `WARP`, `CRUSH`, or `CONVENTIONS` then `.md`, with any infix, such as `AGENTS.override.md` or `CLAUDE.local.md`; `.cursor/`, `.windsurf/`, `.clinerules`, OpenCode's `.opencode`, and `.agents`, which OpenCode's adapter holds whole and where Codex keeps its plugin marketplace, each a file or a folder, and `.cursorrules` and `.windsurfrules`, at any depth; and `.github/copilot-instructions.md` and `.github/instructions/` at the repository root or the project root. These instruct AI sessions or decide CI, and a review of the change may not read them as behavior. So do the knowledge docs the start hook loads into every session, which differ per project: the gate reads the default branch's knowledge folder beside the `config.json` it located, and each `.json` index in it, by the knowledge reader's own rules. It refuses each bucket's `always` docs, compared ignoring case and Unicode form, as every guarded path and policy file is, and any file in that knowledge folder, since its indexes decide what loads, and a changed path that is that folder itself or holds it or such a doc, which can only be a link, a file, or a submodule in its place. A bucket's other docs are not refused, since the start hook does not load them. No knowledge folder on the default branch means no docs; a folder or index the gate cannot read, or an index the reader rejects, keeps it off, naming it. The plugin's own code that decides auto-merge is on the list too, so with that key off the gate never approves a change to itself. Under `plugins/aidrian/`: `bin/`, `scripts/`, `hooks/`, `lib/forges/`, `lib/rules/`, `lib/review/`, `lib/hosts/`, `lib/trackers/`, and every other module in `lib/` loaded by the module each `bin/` script starts, by `aidrian pr`, by the gate, by its review, or by a hook, such as `cli.mjs`, `knowledge-cli.mjs`, `pr.mjs`, `pr-auto-merge.mjs`, `project.mjs`, `config.mjs`, `hook-io.mjs`, `usage.mjs`, and `transcript.mjs`, with the `.json` table of the same name, such as `finding-disposition.json` (`GUARDED_PATHS` in `lib/project.mjs` lists them all). The agents that review are on it too, generated and as sources: `agents/`, `codex/`, `agents-src/`, `providers/`, and `agent-addons/`. So is `skills/`, whole, since a `SKILL.md` sends a session to its `references/` and `steps/` files. So are the OpenCode bridge, `opencode/`, and the package manifest that names it, `package.json` at the plugin folder's top. So are the plugin manifests `plugin.json` and `.claude-plugin/plugin.json`, and the marketplace manifests `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json` at the repository root. So is the optional `aidrian-mod` plugin's folder, `plugins/aidrian-claude-mod/`, whole, since it picks and runs the `aidrian` binary. In the plugin's own repository alone, `scripts/version.mjs` at the repository root keeps it off too, since that release script runs in the release job that holds the write token; another project's file at that path is its own, and is not refused. A test walks from the module each `bin/` script starts (`cli.mjs` and `knowledge-cli.mjs`), `pr.mjs`, the gate, its review, and the scripts in `hooks.json`, and fails on a file off the list or a load it cannot follow, so a new import, `bin/` script, or hook cannot fall outside it; a second walk from every module on the list fails on a file one of them loads that is off it, as `project-preflight.mjs`, which `project-run-cli.mjs` loads. The modules behind the other `aidrian` subcommands, such as `check.mjs`, `lint.mjs`, `worktree.mjs`, and `report-*.mjs`, are not on the list, but `project-run.mjs`, `project-run-cli.mjs`, and `project-stops.mjs` are: they decide which session may start a [project run](#project-run), which issue it starts, and what an issue whose merge stopped does, so a pull request that auto-merged itself cannot change them. For a project below the repository root, the setting is read from its own folder, and no file may be outside that folder, since [its review does not cover those](review.md#paths). With `github.autoMerge.includeGuardedPaths` true on both the default branch and the base, read from GitHub like `allow`, the fixed-list refusal and the start hook's knowledge refusal are skipped, but never for `.github/workflows` or `.github/actions`, at the repository root or the project root, or anything under them, which are refused first and by their own reason, whatever the keys say, since the check conclusions this row's verdict rests on are emitted by those files; and never for a policy file: `.aidrian/config.json` at any depth, `.aidrian.json`, `.aidrian.local.json`, and the `.aidrian` entry itself stay off, with their own reason. The count, change-type, and project-folder refusals of this row stay too, and those of a rename whose old path cannot be told. With the key on or off, no file is one of the files the gate reads its policy from, including a folder `.aidrian.json` names: the pointer file and the `config.json` it located, on the default branch and on the base, compared ignoring case. The one exception: with [`github.autoMerge.includePolicyFiles`](#auto-merge) true on both branches too, neither the policy files nor the files the gate read its policy from are refused. Then the gate and the merge guard refuse, in this order: a change to the pointer file `.aidrian.json` at the project root; a head that is behind its base, by the forge's compare of the base's tip by its SHA with the head, or that the forge cannot compare, since the merged config would not be the one checked; and a head whose own config, read from GitHub at exactly the head, sits elsewhere than the default branch's, does not keep its `github.requiredChecks`, `conditionalChecks`, and `ignoreCancelledChecks`, as sets, its `state.dir`, and the base's [ceiling keys](#ceiling-keys), or cannot be read whole. The head's pointer is read strictly, so one that does not parse, holds a key other than `dir`, or names no usable folder refuses rather than falling back to the default folder. The pointer and the config must each be a regular file at the head, by its mode, `100644` or `100755`, in the head's git tree, read one folder at a time from the root, where a link has its own mode and is never followed. The head may hold no pointer. A link, a submodule, or any other mode refuses, and so does a link or submodule above the file, and a tree read that fails, is truncated, or lists a malformed entry or a name twice. The `checks` row compares only the checkout, which may be the unchanged base. Turn on "Require branches to be up to date before merging" with the key, since the base can move between the compare and the merge. |
 | `host` | The session's host delivers the [merge guard](review.md#merge-trust), by its adapter's `capabilities.mergeGuard`: a merge the gate allows is run by the session, and the guard is what judges that command. A host that declares none, such as OpenCode ([its limits](providers/opencode.md#limits)), is off, and the answer carries no merge command. A process no adapter claims is off too, and says so: its host variables may simply have been unset, which the session itself controls, so it cannot be told from an agent, and the gate reads it as a session no Human attends (`trust` below) rather than as a Human at a terminal. A caller that is no agent session says so with `--standalone`. That flag authorizes no merge and lifts no refusal: such a caller proves no session id either, so this row still refuses it, and the flag only changes the sentence it reads. The refusal names no command: a stop that needs the Human is asked in the session, and this gate has no such question of its own, so it says what is missing and stops ([the rule](review.md#merge-trust)). Its sentence describes the answer and nothing about what ran. The same sentence is read as the verdict's `why`, among `others` when another row is the primary reason, after a host refusal that the `checks` or `paths` row then replaced as the primary reason, and in the plain answer, which prints no field names at all: so it points at the refusal the answer opens with, which is the one that stopped the merge in each of those readings. It says the additional refusals it lists are refusals and not results - a claim scoped to that list, not to the answer, which also carries the strategy, the head and the paths a lift let through - so an entry's absence there is no evidence a check ran or did not: a check that ran and found nothing is absent, as the review record is on a passing record, and a check that cannot tell is left out too, which is why the list says of itself that it may not be all (`othersComplete: false` in the JSON, "which may not be all" in the plain answer). Every listed refusal can be resolved while an outsider's comment is unread or the review of that head is incomplete, so whoever merges confirms the merge's conditions, and the head, independently of this answer. The checks that need the session's own hold, [merge trust](review.md#merge-trust) among them, are not reached for such a caller: it is refused before them, which is the strictest answer, and the answer lists that consequence among its other refusals. A local grant that would let a person's own shell merge through the gate does not exist yet. |
@@ -898,6 +899,7 @@ The team value is read from GitHub, never from the working copy, so a pull reque
 A pointer file `.aidrian.json` on either branch that does not parse, holds a key other than `dir`, names no usable
 folder, or names one with no `config.json` keeps the waiver off, and the refusal names that branch: the waiver never
 falls back to the default folder's config, so a stale `allow` or `solo` there turns nothing on.
+A `config.json` that does not parse keeps it off too, and the refusal names that failed read, never the team's refusal.
 The machine switch reads off when git tracks the local file or the file has any error, even with `enabled: true`,
 read from a task worktree too: there the main checkout's file gets every check, whatever the worktree's own copy holds.
 A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
@@ -1095,6 +1097,9 @@ Full autonomy is one opt-in, with two switches, for a project that runs with no 
 With both on, a recorded check stands in for the Human at each floor in the table below that reads it, each
 substitute recorded and decided by code from records, never by a model's word alone.
 The table says which floors read it; every other floor waits on the Human as it does with full autonomy off.
+Two of them, [the residual floor](#the-residual-floor) and [the security floor](#the-security-floor), also take the
+team's `github.autoMerge.allow` as their consent while full autonomy is off
+([The consent of the residual and security floors](#the-consent-of-the-residual-and-security-floors)).
 
 ### Turn on full autonomy
 
@@ -1115,6 +1120,7 @@ The team value is policy, read as [`github.unattendedWaiver.allow`](#unattended-
 branch and on a pull request's base, never from the working copy. A read that fails turns full autonomy off,
 and so does a pointer file `.aidrian.json` on either branch that does not parse, holds a key other than `dir`, names no
 usable folder, or names one with no `config.json`: this opt-in never falls back to the default folder's config.
+A `config.json` that does not parse turns it off too, as a failed read (`reason` `unread`), never as the team's refusal.
 `autonomy.full.allow` is a [ceiling key](#ceiling-keys), so the pull request that adds it never merges by itself,
 even under `includePolicyFiles`: the Human merges it.
 The machine switch reads off when git tracks the local file or the file has any error, even with `enabled: true`,
@@ -1138,8 +1144,8 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 
 | Floor | What stands in for the Human |
 | --- | --- |
-| A security finding at the merge gate or the round cap, in this release | Each `medium` or lower at its peak and in no file of a security flow, filed as a follow-up issue labelled `security`, and a fresh `security-engineer` judge's word that it is acceptable, with a citation the command finds in the head's code, that `aidrian pr file-residuals --security` records, then the merge ([below](#the-security-floor)). No verdict calls a finding fixed, and a high or critical one still waits. |
-| A table acceptance above `low`, in this release | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high or critical finding still waits, and a security finding is the row above's. |
+| A security finding at the merge gate or the round cap, in this release; at the merge gate, also with full autonomy off under the team's `github.autoMerge.allow` | Each `medium` or lower at its peak and in no file of a security flow, filed as a follow-up issue labelled `security`, and a fresh `security-engineer` judge's word that it is acceptable, with a citation the command finds in the head's code, that `aidrian pr file-residuals --security` records, then the merge ([below](#the-security-floor)). No verdict calls a finding fixed, and a high or critical one still waits. |
+| A table acceptance above `low`, in this release; also with full autonomy off under the team's `github.autoMerge.allow` | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high or critical finding still waits, and a security finding is the row above's. |
 | The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high or critical finding still waits, and so does a security finding the row of security findings does not cover. |
 | A fix pushed past the round cap, in this release | None: one closing round reviews it, with no question ([below](#the-closing-round)). What that round leaves open meets the rows above. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
@@ -1299,7 +1305,8 @@ and [the round cap floor](#the-round-cap-floor), [the residual floor](#the-resid
 ### The residual floor
 
 A finding above `low` that the review step's disposition table accepted on its reviewer's own axes holds the merge for
-the Human ([Findings one by one](review.md#findings-one-by-one)). With full autonomy on, `lib/review/residual-filed.mjs`
+the Human ([Findings one by one](review.md#findings-one-by-one)). With full autonomy on, or with it off under the team's
+`github.autoMerge.allow` ([its consent](#the-consent-of-the-residual-and-security-floors)), `lib/review/residual-filed.mjs`
 stands in for that answer when the session that owns the pull request files those residuals as one follow-up issue and
 a fresh `product-manager` judge accepts each of them. Two runs of `aidrian pr file-residuals <PR>` record it:
 
@@ -1347,7 +1354,8 @@ The second run records the stand-in only when all of these hold on the pull requ
   the merge, security findings aside, is a table acceptance with an id, a title, a file, and a description, `medium` at
   its peak. Every `high` or `critical` stays the Human's. A security finding, marked, of a security pass, the security
   reviewer's, or a late `low` marked security, is [the security floor](#the-security-floor)'s;
-- full autonomy is on, the review bot is set on both branches and passed the exact head on GitHub, the Human owes
+- full autonomy is on, or [its consent](#the-consent-of-the-residual-and-security-floors) holds, the review bot is set
+  on both branches and passed the exact head on GitHub, the Human owes
   no sign-off on the head, as for [the round cap](#the-round-cap-floor), and no other acceptance holds the merge, one
   the security floor may stand for aside;
 - the pull request changes no decision record: none of the base commit's, and none that holds a marker at the head, so
@@ -1375,13 +1383,13 @@ verdict_sha256, judge, comment, by, session, at }` entry in the review record's 
 comment that fails records nothing. A subagent never runs either form ([Bash rules](hooks.md#bash-rules)).
 
 `aidrian pr auto-merge --check` takes the entry only for its head, and only after reading all of it again: the
-residuals and the record's hash, recomputed; full autonomy, the bot's pass, the sign-offs, and every other acceptance
+residuals and the record's hash, recomputed; the consent, full autonomy or the team's auto-merge, the bot's pass, the sign-offs, and every other acceptance
 under both branches' policies as the review trail gives them; the brief; the base's decision records when the base
 moved; the judge's recorded answer; the dispatch log with the verdict the entry holds; the issue and its label; and the comment. Its line names
 `residual-filed` and `--json` gives it in `substitutes`. The merge guard reads it the same way at the round cap, where
 it covers the table acceptances it names so [the round cap's stand-in](#the-round-cap-floor) may file the rest, and on
 a `received` head for a session no Human attends, which waits for the Human while the step holds any finding for them
-that no standing entry covers, a missing or stale one included. A new head voids it. With full autonomy off it stands
+that no standing entry covers, a missing or stale one included. A new head voids it. With neither consent on it stands
 for nothing. With none recorded, no brief of the head printed or reserved by another session, and the residuals qualifying, the gate's refusal names
 `aidrian pr file-residuals <PR> --brief` only once what the writer checks first holds, as the `route` `file-residuals`,
 and while the bot's pass of the head is pending the `route` is `await-bot` instead, on a `received` head as at the cap.
@@ -1390,10 +1398,45 @@ A project run takes at most 3 merges on it, counted under the ledger's lock from
 `residual-filed`, a budget of its own beside the waiver's 3 waived merges; a merge past it refuses. At the round cap,
 its row and the cap's are written in one locked write, so a ledger with room for one writes neither.
 
+### The consent of the residual and security floors
+
+[The residual floor](#the-residual-floor) and [the security floor](#the-security-floor) stand in for the Human's answer
+on a finding the review already accepted or a security engineer will rule on, filed as a follow-up issue, so a merge of
+a clean pull request does not wait on the Human for it. Either of two consents backs them:
+
+- full autonomy, on as [above](#turn-on-full-autonomy); or
+- with full autonomy off, the team's `github.autoMerge.allow`, committed true on the default branch and on the pull
+  request's base, read on GitHub as the gate's own `allow` is, with each branch's pointer file reading strictly and
+  each `config.json` parsing. It is the switch a team already sets to let the gate merge at all, so no other opt-in is
+  read, and no machine file. A read that fails, a `config.json` that does not parse included, says so: it is never
+  reported as the team's refusal, by this consent or by the gate's `team` row.
+
+`residualConsent` in `lib/full-autonomy.mjs` is the one reader, `{ on, by, why }`, `by` `autonomy` or `auto-merge`.
+What the second consent lets through differs by who attends the session. With no Human attending, the merge still
+needs this machine's own `github.autoMerge` `"on"` in `.aidrian.local.json`. With a Human attending, a machine with no
+local setting follows the team's [`github.autoMerge.default`](#auto-merge): under `"on"` such a machine takes this
+route, though it never opted in to auto-merge or to full autonomy. A machine keeps these holds for the Human by setting
+its local `github.autoMerge` to `"off"`, since its `autonomy.full` `"off"` no longer does while the team allows auto-merge.
+Under either, every check of both floors holds as written: every `high` or `critical` finding stays the Human's, and no
+setting moves that line; for the security floor, no finding in a file of a security flow; one fresh judge, a `product-manager` or a
+`security-engineer`, never an agent that reviewed or wrote the change; the review bot's pass of the exact head; the
+follow-up issue; and a security finding no security engineer ruled on still holds. Nothing else full autonomy backs
+reads this consent: [the round cap floor](#the-round-cap-floor), a security finding open at the round cap, the
+[closing round](#the-closing-round), and a decision domain's pause still ask for full autonomy. The
+[unattended waiver](#unattended-waiver) reads neither: it has its own consent, `github.unattendedWaiver.allow` on both
+branches and this machine's `github.unattendedWaiver`, so turning `autonomy.full` off does not stop it. So under the
+team's auto-merge consent alone, a review stopped at the round cap on the head, a check at the cap included, spends no
+judge and names no route, whatever the cap lists: a finding left open, an acceptance a security twin reopened, a finding
+with no id, no open finding on record, empty or unknown, and every finding accepted alike. Only full autonomy's round
+cap stand-in clears a cap that holds an acceptance, since the unattended waiver refuses one, so filing the accepted
+findings would leave the cap waiting for the Human anyway. The comment the stand-in posts names no consent; one posted by an earlier release, which named
+full autonomy, still stands for the entry recorded then.
+
 ### The security floor
 
-A security finding no fix closed holds the merge for the Human whatever its severity. With full autonomy on, the same
-command with `--security` stands in for that answer: `aidrian pr file-residuals <PR> --security --brief`, then
+A security finding no fix closed holds the merge for the Human whatever its severity. With full autonomy on, or with it
+off under the team's `github.autoMerge.allow` ([its consent](#the-consent-of-the-residual-and-security-floors)), the
+same command with `--security` stands in for that answer: `aidrian pr file-residuals <PR> --security --brief`, then
 `aidrian pr file-residuals <PR> --security --issue <issue> --judge <agent id> --verdict-file <file>`. It works as
 [the residual floor](#the-residual-floor) does, each step, check, and refusal of it, with these differences:
 
@@ -1402,7 +1445,8 @@ command with `--security` stands in for that answer: `aidrian pr file-residuals 
   line of the body that was marked security since, on a review that received its result; and one still open at the round
   cap. A finding rated `high` or `critical` in any round, or with a severity of no known word, stays the Human's. So does
   a body acceptance marked since on a head at the round cap. At the cap it spends no judge while [the round
-  cap's stand-in](#the-round-cap-floor) could not file the rest.
+  cap's stand-in](#the-round-cap-floor) could not file the rest, and under the team's auto-merge consent alone it
+  spends none on a head at the cap at all, whatever the cap lists: only full autonomy files a cap.
 - It takes none in a file a security flow selects, under the config of the default branch or of the pull request's base,
   each read on GitHub, never the branch's copy: a flow whose sign-off class is security, whoever signs it. Where the
   files alone cannot tell, because a flow selects by added lines, a plan command may select one, or the pull request
@@ -1429,9 +1473,10 @@ command with `--security` stands in for that answer: `aidrian pr file-residuals 
 Its entry in the review record's `substitutes` is `security-filed`, and its `residualBriefs` and `residualVerdicts`
 entries name that kind, so one head takes one judge of each kind. Each entry covers only the findings it names. A head
 that holds both kinds merges only once both stand: the gate's `route` names the security one first, then the residuals',
-and at the round cap `file-findings` last, which then takes every open finding. The merge reads all of it again, the citations, both labels,
-and the flows included, and the merge guard holds a session no Human attends to it. A project run takes at most 3 merges
-on it, a budget of its own beside the residuals' 3.
+and at the round cap `file-findings` last, which then takes every open finding, under full autonomy alone: with only
+the team's auto-merge consent, a head at the round cap offers neither route, whatever the cap lists.
+The merge reads all of it again, the citations, both labels, and the flows included, and the merge guard holds a session no Human attends to it.
+A project run takes at most 3 merges on it, a budget of its own beside the residuals' 3.
 
 It never stands in for a security pass: a finding a later head fixed stays open in the record until such a pass closes
 it, and at the round cap that still waits for the Human.

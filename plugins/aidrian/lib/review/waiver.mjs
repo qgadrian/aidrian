@@ -471,6 +471,8 @@ export function waiverGate({ project, forge, repo, host, base, prefix, localSolo
   const pointer = pointerProblem(policies, base);
   if (pointer) return { on: false, reason: 'unread', refusing: [], why: `the team's github.unattendedWaiver could not be read (${pointer})` };
   const refusing = refusingBranches(policies, base, 'unattendedWaiver');
+  // A config.json that does not parse reads as the defaults: the read failed, and that is never the team's refusal.
+  if (refusing.length && policies.unread) return { on: false, reason: 'unread', refusing, why: `the team's github.unattendedWaiver could not be read (${policies.unread})` };
   const allow = refusing.length === 0;
   const machine = allow ? machineSwitch(local, () => soloOn(policies, base) && (localSolo ?? localRefSolo(project)), project, localSolo ?? undefined) : local;
   const { effective, reason } = resolveUnattendedWaiver({ unattendedWaiver: { allow } }, machine);

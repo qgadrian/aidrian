@@ -275,10 +275,8 @@ const resolvedInbox = (hoursAgo, ...keys) => fold(keys.flatMap((key, i) => [
   { event: 'add', id: `cccc000${i}`, at: at(24 * 20), tier: 'P2', note: `Seen as ${key}`, key },
   { event: 'resolve', id: `cccc000${i}`, at: at(hoursAgo), outcome: 'mechanism', link: 'abc1234' },
 ])).lessons;
-// The read of a project that defines no agent of its own (lesson-signals.mjs definedAgents).
-const NONE = Object.freeze({ ids: new Set(), problem: null });
-const sentBackOf = (rows, lessons, { sinceMs = SINCE, pluginLessons, definedAgents = NONE } = {}) => summarizeHealth({
-  rows, sinceMs, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, lessons, pluginLessons, definedAgents, config: configWith(),
+const sentBackOf = (rows, lessons, { sinceMs = SINCE, pluginLessons } = {}) => summarizeHealth({
+  rows, sinceMs, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, lessons, pluginLessons, config: configWith(),
 }).problems.filter((item) => item.kind === 'sent-back');
 const byKey = (problems) => Object.fromEntries(problems.map((item) => [item.lesson.key, item]));
 const RESOLVED = 24 * 5;
@@ -301,35 +299,15 @@ test('summarizeHealth qualifies and ranks a sent-back problem by its own cause`s
   assert.equal(found[1].summary, 'planner: the stop hook sent back 3 of 10 runs (30%); the leading cause, in 2 runs (20%), over 10%: missing file, from the delivery check.');
 });
 
-// Codex and OpenCode spell this plugin's agents `aidrian-<name>`: their problems take the plugin's inbox, and a lesson an
-// earlier plugin filed for one in the project's inbox still holds its problem there.
-test('summarizeHealth gives a plugin agent`s problems the plugin`s inbox in every host`s spelling, and finds a lesson filed in the project`s before', () => {
-  const rows = (agent) => [...runsAt(agent, BEFORE, ['missing_file', 'missing_file', false, false, false]), ...runsAt(agent, AFTER, ['missing_file', false, false, false, false])];
-  for (const agent of ['aidrian:code-reviewer', 'aidrian-code-reviewer']) {
-    const [problem] = sentBackOf(rows(agent), []);
-    assert.deepEqual([problem.lesson.target, problem.lesson.key], ['plugin', `sent-back:missing_file:${agent}`], agent);
-  }
-  assert.equal(sentBackOf(rows('aidrian-my-helper'), [])[0].lesson.target, 'project', 'a project agent that only starts like a plugin one');
-  const legacy = resolvedInbox(RESOLVED, 'delivery-check:aidrian-code-reviewer');
-  const [kept] = sentBackOf(rows('aidrian-code-reviewer'), legacy, { pluginLessons: [] });
-  assert.deepEqual([kept.lesson.target, kept.lesson.key, kept.resolved?.id], ['project', 'delivery-check:aidrian-code-reviewer', 'cccc0000']);
-  assert.deepEqual(kept.since_resolution, { n: 5, status: 'problem' });
-  const [claude] = sentBackOf(rows('aidrian:code-reviewer'), resolvedInbox(RESOLVED, 'delivery-check:aidrian:code-reviewer'), { pluginLessons: [] });
-  assert.deepEqual([claude.lesson.target, claude.resolved], ['plugin', null], 'a Claude Code plugin agent`s lesson was always the plugin`s');
-});
-
-// A project may define an agent under a packaged ID, which its host then loads in place of the plugin's: its problems'
-// lessons stay in the project's inbox, as they do when the project's definitions could not be read or none were given.
-test('summarizeHealth keeps the lessons of a packaged ID the project defines itself in the project`s inbox', () => {
-  const rows = [...runsAt('aidrian-explorer', AFTER, ['missing_file', 'missing_file', false, false, false]),
-    ...['r1', 'r1', 'r1', 'r1', 'r2', 'r2', 'r2', 'r2', 'r3', 'r4'].flatMap((task) => run('aidrian-explorer', 'rd', task))];
-  const targets = (definedAgents) => summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, definedAgents, config: configWith() })
+// Only Claude Code's `aidrian:` namespace proves an agent is this plugin's: a Codex or OpenCode `aidrian-<name>` is a
+// plain ID a project may define, so its problems' lessons stay in the project's inbox.
+test('summarizeHealth gives only an aidrian: agent`s problems the plugin`s inbox; a plain aidrian- ID keeps the project`s', () => {
+  const rows = (agent) => [...runsAt(agent, AFTER, ['missing_file', 'missing_file', false, false, false]),
+    ...['r1', 'r1', 'r1', 'r1', 'r2', 'r2', 'r2', 'r2', 'r3', 'r4'].flatMap((task) => run(agent, `rd-${agent}`, task))];
+  const targets = (agent) => summarizeHealth({ rows: rows(agent), sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() })
     .problems.filter((item) => ['sent-back', 'redispatch'].includes(item.kind)).map((item) => [item.kind, item.lesson.target]);
-  assert.deepEqual(targets(NONE), [['redispatch', 'plugin'], ['sent-back', 'plugin']]);
-  const own = [['redispatch', 'project'], ['sent-back', 'project']];
-  assert.deepEqual(targets({ ids: new Set(['aidrian-explorer']), problem: null }), own, 'the project defines it');
-  assert.deepEqual(targets({ ids: new Set(), problem: 'opencode.json: invalid JSON' }), own, 'a read that failed');
-  assert.deepEqual(targets(undefined), own, 'no read given');
+  assert.deepEqual(targets('aidrian:code-reviewer'), [['redispatch', 'plugin'], ['sent-back', 'plugin']]);
+  assert.deepEqual(targets('aidrian-code-reviewer'), [['redispatch', 'project'], ['sent-back', 'project']]);
 });
 
 // Two rates that round to the same display value still rank by what they are: 7 of 23 is over 3 of 10.

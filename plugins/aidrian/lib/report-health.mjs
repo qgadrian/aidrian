@@ -12,7 +12,7 @@ import { endedSessions, latestRows } from './jsonl.mjs';
 import { priceTables } from './hosts/index.mjs';
 import { SEND_BACK_CAUSES, sendBackCauses, sendBackStates } from './dispatch-log.mjs';
 import { lessonStats } from './lesson-inbox.mjs';
-import { agentOwner, denialSignal, formerInbox, heldLesson, keyCauses, roundLimitSignal, sendBackLesson } from './lesson-signals.mjs';
+import { agentOwner, denialSignal, heldKey, keyCauses, roundLimitSignal, sendBackLesson } from './lesson-signals.mjs';
 import { priceFor, rowCostUsd, STALE_DAYS, staleTables, unpricedModels } from './model-prices.mjs';
 import { summarizeSessions } from './report-sessions.mjs';
 
@@ -87,14 +87,14 @@ export function summarizeHealth(input) {
 }
 
 // Every signal over the rows since `sinceMs`, and the problems they found, unranked.
-function judge({ rows, sinceMs = 0, now = Date.now(), knowledge, reviews, lessons = [], config, prices = priceTables(), pluginRepository = false, definedAgents = null }) {
+function judge({ rows, sinceMs = 0, now = Date.now(), knowledge, reviews, lessons = [], config, prices = priceTables(), pluginRepository = false }) {
   const limits = config.telemetry.health;
   const problems = [];
   const add = (kind, fields) => problems.push({ kind, fix: FIXES[kind], subject: null, lesson: null, ...fields });
   const signals = {
     budget: budgetSignal(knowledge, config.knowledge.budgets, add),
     docs: docsSignal(rows, sinceMs, knowledge, limits, add),
-    agents: agentsSignal(rows, sinceMs, limits, add, { defined: definedAgents }),
+    agents: agentsSignal(rows, sinceMs, limits, add),
     reviews: reviewsSignal(reviews, limits, add),
     drafts: draftsSignal(rows, sinceMs, add),
     denies: deniesSignal(rows, sinceMs, limits, config.telemetry.hookDenies, add),
@@ -122,24 +122,18 @@ const lastResolution = (holder) => (holder?.status === 'resolved' ? holder.resol
 // Sets each problem's `resolved` and `since_resolution`, both null unless a resolved lesson holds its lesson key, and
 // returns the problems kept. `resolved` is that lesson's { id, at, outcome }. `since_resolution` is { n, status }: the
 // same problem judged on the rows dated after the resolution alone, so that capturing it reopens the fix only on
-// evidence the fix could have changed, never on the failures that led to it. A problem first takes the inbox and key
-// that hold its lesson (heldLesson: a sent-back problem's cause's own key, or the old one a lesson holds; for an agent's
-// lesson, the inbox an earlier plugin filed it in, formerInbox, while only that one holds it), so a capture joins that lesson, and a later sent-back problem of the same
-// agent whose key an earlier one carries is dropped: one a key.
+// evidence the fix could have changed, never on the failures that led to it. A sent-back problem first takes the key
+// that holds its cause's lesson (heldKey: the cause's own, or the old one a lesson holds), so a capture joins that
+// lesson, and a later sent-back problem of the same agent whose key an earlier one carries is dropped: one a key.
 function sinceResolution(problems, input) {
   const inboxes = inboxesOf(input);
   const later = new Map();
   const carried = new Set();
   const kept = [];
   for (const problem of problems) {
-    if (problem.lesson) {
-      const owners = { defined: input.definedAgents ?? null };
-      const { old = null, was = null } = problem.kind === 'sent-back' ? sendBackLesson(problem.cause, problem.subject, owners)
-        : problem.kind === 'redispatch' ? formerInbox(problem.subject, owners) : {};
-      Object.assign(problem.lesson, heldLesson(inboxes, { ...problem.lesson, old, was }));
-    }
     const lessons = inboxFor(inboxes, problem.lesson?.target);
     if (problem.kind === 'sent-back') {
+      problem.lesson.key = heldKey(lessons, sendBackLesson(problem.cause, problem.subject));
       const carries = JSON.stringify([problem.subject, problem.lesson.key]);
       if (carried.has(carries)) continue;
       carried.add(carries);
@@ -198,9 +192,9 @@ function resolvedCauses(problems, signals, input) {
   for (const { agent_type: agent } of signals.agents.agents) {
     const carried = new Set(problems.filter((item) => item.kind === 'sent-back' && item.subject === agent).map((item) => item.lesson.key));
     for (const cause of Object.keys(SEND_BACK_CAUSES).filter((name) => name !== 'unrecorded')) {
-      const lesson = sendBackLesson(cause, agent, { defined: input.definedAgents ?? null });
-      const { target, key } = heldLesson(inboxes, lesson);
-      const lessons = inboxFor(inboxes, target);
+      const lesson = sendBackLesson(cause, agent);
+      const lessons = inboxFor(inboxes, lesson.target);
+      const key = heldKey(lessons, lesson);
       if (carried.has(key)) continue;
       const holder = holderOf(lessons, key);
       const last = lastResolution(holder);
@@ -218,7 +212,7 @@ function resolvedCauses(problems, signals, input) {
         sample: { n: since.n, of: 'runs with a known send-back' },
         summary: `${agent}: since its lesson was resolved on ${last.at.slice(0, 10)}, the stop hook sent back ${since.hit} of ${since.n} runs ` +
           `for ${words} (${percent}%), over ${sentBackPercent}%.`,
-        lesson: { ...labels(lesson), target, key },
+        lesson: { ...labels(lesson), key },
         resolved: { id: holder.id, at: last.at, outcome: last.outcome },
         since_resolution: { n: since.n, status: since.status },
       });
@@ -291,7 +285,7 @@ function docsSignal(rows, sinceMs, { indexed, tags }, { minSample, topDocPercent
 // one, is a problem that names it in `cause` and its summary, takes that cause's lesson (lesson-signals.mjs
 // sendBackLesson), and ranks by that share; the agent's combined share stays on the signal. A run that named a missing file before stop rows recorded `sent_back` is unknown: it leaves
 // the sample as it leaves the rate, and counts in `unknown`. The shares come from the counts, since summarize() rounds its rates.
-function agentsSignal(rows, sinceMs, { minSample, redispatchPercent, sentBackPercent }, add, owners) {
+function agentsSignal(rows, sinceMs, { minSample, redispatchPercent, sentBackPercent }, add) {
   const rate = (n, count, threshold) => {
     const percent = percentOf(count, n);
     const status = n < minSample || percent === null ? NOT_ENOUGH : percent > threshold ? PROBLEM : OK;
@@ -308,7 +302,7 @@ function agentsSignal(rows, sinceMs, { minSample, redispatchPercent, sentBackPer
         subject: agent.agent_type, value: redispatch.percent, rank: percentOf(agent.redispatched, agent.dispatches), threshold: redispatchPercent, sample: { n: redispatch.n, of: 'dispatches' },
         summary: `${agent.agent_type}: ${redispatch.percent}% of ${redispatch.n} dispatches repeated a task already dispatched in the same session, ` +
           `over ${redispatchPercent}%.`,
-        lesson: { tier: 'P2', kind: 'improvement', target: agentOwner(agent.agent_type, owners), key: `health:redispatch:${agent.agent_type}` },
+        lesson: { tier: 'P2', kind: 'improvement', target: agentOwner(agent.agent_type), key: `health:redispatch:${agent.agent_type}` },
       });
     }
     if (sentBack.status === PROBLEM) {
@@ -328,7 +322,7 @@ function agentsSignal(rows, sinceMs, { minSample, redispatchPercent, sentBackPer
               `over ${sentBackPercent}%, while another cause leads.`
             : `${agent.agent_type}: the stop hook sent back ${agent.sent_back} of ${sentBack.n} runs (${sentBack.percent}%); ` +
               `the leading cause, in ${plural(runs, 'run')} (${percent}%), over ${sentBackPercent}%: ${words}${from}.`,
-          lesson: labels(sendBackLesson(cause, agent.agent_type, owners)),
+          lesson: labels(sendBackLesson(cause, agent.agent_type)),
         });
       });
     }

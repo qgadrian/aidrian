@@ -105,8 +105,6 @@ replay the verdicts: the build can check the labels and inputs alone.
 | `sessionId(env)`, `agentName(env)`, `effort(env)`, `runEnv(env)` | What its environment says, null where it says nothing |
 | `subagentEffort({ input, checkouts, models, env })` | The effort a subagent starts at, from its SubagentStart payload `input`, the environment `env`, the project's config.json `models`, or its definition in `checkouts` (its own checkout, then the main one for a linked worktree alone), one of the host's efforts, or null; the start hook's `Agent-Effort:` hint only, never what the commit check reads |
 | `pluginAgentPrefix`, `agentAliases(type)` | How it names this plugin's agents, and the short names a type answers to |
-| `pluginAgentsNamespaced` | Optional: `true` when the host itself names a plugin's agents `<plugin>:<agent>` and no project agent can take such a name (Claude Code). A lesson about a prefixed agent of any other host goes to the plugin's inbox only when the project defines no agent of that ID ([send-back causes](../hooks.md#send-back-causes)) |
-| `projectAgentFiles` | Optional: `{ folders: [{ folder, recursive }], configs: [file] }`, where a project defines agents of its own, read by `lib/hosts/agent-ids.mjs` for their path stems, frontmatter `name`s, and the keys of a config's `agent` and `agents` maps. Omit it only where no project definition can take a packaged ID, as the Codex installer owns every `aidrian-*.toml` |
 | `toolName(name)` | A tool's name in the standard `mcp__<server>__<tool>`. A standard name stays as it is |
 | `rawToolName(standard)` | What a standard tool reaches a hook's matcher as, before any mapping |
 | `nativeToolName(standard)` | What its model calls that tool, for a refusal to name |

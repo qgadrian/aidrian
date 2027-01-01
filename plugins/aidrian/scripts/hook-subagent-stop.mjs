@@ -46,7 +46,7 @@ import { deliverHandoffs, finalReport, writeAuthorized } from '../lib/delivery-c
 import { claimProblem, passClaims, readCheckRuns, unsupportedClaims, validTurnId } from '../lib/check-runs.mjs';
 import { deny, isMain, runHook } from '../lib/hook-io.mjs';
 import { detectHost, isSideAgentStop } from '../lib/hosts/index.mjs';
-import { definedAgents, deliverySignal, idleChildrenSignal, recordSignal } from '../lib/lesson-signals.mjs';
+import { deliverySignal, idleChildrenSignal, recordSignal } from '../lib/lesson-signals.mjs';
 import { findProject, projectCheckouts, stateDir } from '../lib/project.mjs';
 import { sessionFolder } from '../lib/session-folder.mjs';
 import { readText } from '../lib/transcript.mjs';
@@ -190,9 +190,7 @@ export async function handle(input) {
   if (forDelivery) {
     // A path the brief's rejected marker names is never in `missing` (checkDelivery): it is never one to write.
     const { missing, unwritten = [] } = delivery;
-    // The project's own agent IDs decide whether a packaged one is the plugin's (lesson-signals.mjs agentOwner).
-    const defined = config.lessons.auto ? definedAgents(project.root) : null;
-    recordSignal(project, deliverySignal({ agentType: agent.agent_type, agentId, session: agent.session_id, missing, unwritten, defined }), { config });
+    recordSignal(project, deliverySignal({ agentType: agent.agent_type, agentId, session: agent.session_id, missing, unwritten }), { config });
     if (missing.length) {
       reasons.push(
         `Your report names ${missing.map((file) => `\`${file}\``).join(', ')}, which does not exist. ` +

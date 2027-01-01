@@ -20,7 +20,7 @@ import { projectSpecialistId, reservedSpecialist } from '../../opencode/orchestr
 import { frontmatterBlock } from '../frontmatter.mjs';
 import { quoteName } from '../fs.mjs';
 import { mcpToolName, standardToolName } from './opencode-names.mjs';
-import { DISCOVERY_FOLDERS, PROJECT_AGENT_FOLDER } from './opencode.mjs';
+import { PROJECT_AGENT_FOLDER } from './opencode.mjs';
 
 // A name or path a project's own file gave, plain: a frontmatter key, a tool, a file stem, or a path below the project
 // that this output may carry as it stands. Anything else is quoted, and every line is escaped again on its way out
@@ -45,8 +45,14 @@ export const shownLine = (text) => String(text).replace(/[\u0000-\u001f\u007f-\u
 // The folder `aidrian agents sync` generates into: the one the adapter declares as the project's OpenCode agents folder.
 export const TARGET_FOLDER = PROJECT_AGENT_FOLDER;
 
-// Every folder the host reads a project role from, declared by the adapter (lib/hosts/opencode.mjs).
-export { DISCOVERY_FOLDERS };
+// Every folder the host reads a project role from, and whether it reads subfolders of it: what a scan for a definition
+// that already claims an ID must walk before it calls a source unregistered.
+export const DISCOVERY_FOLDERS = Object.freeze([
+  { folder: '.opencode/agent', recursive: true },
+  { folder: '.opencode/agents', recursive: true },
+  { folder: '.opencode/mode', recursive: false },
+  { folder: '.opencode/modes', recursive: false },
+]);
 
 // The first frontmatter line of a generated file, and this command's whole claim to it: a file without it is the
 // project's own, kept as it stands. A generated file's hand edit is overwritten by the next sync, as

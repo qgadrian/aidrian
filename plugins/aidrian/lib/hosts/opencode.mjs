@@ -72,18 +72,6 @@ export function compactSession({ session, sha256, env, run = runCommand, authori
 // config-agent scan on 2.6.7 reads the `agent` spelling of the name too (lib/hosts/opencode-agent-files.mjs).
 export const PROJECT_AGENT_FOLDER = '.opencode/agents';
 
-// Every folder the host reads a project role from, and whether it reads subfolders of it: what a scan for a definition
-// that already claims an ID must walk before it calls a source unregistered (lib/hosts/opencode-agent-files.mjs).
-export const DISCOVERY_FOLDERS = Object.freeze([
-  { folder: '.opencode/agent', recursive: true },
-  { folder: '.opencode/agents', recursive: true },
-  { folder: '.opencode/mode', recursive: false },
-  { folder: '.opencode/modes', recursive: false },
-]);
-
-// Every config file whose `agent` or `agents` map can claim a role's ID for the project.
-export const AGENT_CONFIG_FILES = Object.freeze(['opencode.json', 'opencode.jsonc', '.opencode/opencode.json', '.opencode/opencode.jsonc']);
-
 // The bridge puts the mark at the top level of the payload, where only the host process writes; a tool's own input sits
 // under `tool_input`, so no tool call can add it.
 const payloadMark = (input) => isObject(input?.opencode);
@@ -362,9 +350,6 @@ export default {
   // (lib/handoff-guard.mjs hostServiceDenial).
   localService: { ports: [49374] },
   projectFolders: { agents: PROJECT_AGENT_FOLDER },
-  // Where a project defines a role of its own, which the host loads in place of a packaged one of the same ID
-  // (lib/hosts/agent-ids.mjs).
-  projectAgentFiles: { folders: DISCOVERY_FOLDERS, configs: AGENT_CONFIG_FILES },
   // The host files of a checkout a session no Human attends never writes, from its root: `.opencode/plugins/` loads code
   // into the next session there, either config file can name plugins, and 2.4.0 loads skills from the `skills` folder of
   // `.agents` (its opencode.config.compatibility plugin), held whole (lib/unattended-write.mjs).

@@ -48,10 +48,6 @@ function catalogNames(dir, ext) {
   return { names, unread: false };
 }
 
-// This plugin copy's own agents, by their names without a host's prefix, from every host's catalog that could be read.
-export const pluginAgentNames = (dirs = catalogDirs()) =>
-  new Set(Object.values(dirs.agents).flatMap(({ dir, ext }) => catalogNames(dir, ext).names));
-
 // The readiness of this plugin copy for the project's checked `models`, as
 // { specialists: { <host key>: { names, unread } }, skills: { names, unread }, pins: [{ host, agent, state }] },
 // where a pin's `state` is `ready`, `missing` when that host's catalog does not ship the agent, or `unknown` when the

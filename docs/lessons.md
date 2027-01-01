@@ -237,10 +237,8 @@ A signal with target `plugin` lands in the [plugin's inbox](#the-plugins-inbox).
 
 - **The [delivery check](hooks.md#delivery-check) sends a subagent back.** Key `sent-back:missing_file:<agent type>` when a
   file the agent said it wrote does not exist, with or without an unwritten handoff, else `sent-back:handoff:<agent type>`;
-  P2, `bug`; target `plugin` for one of this plugin's agents in any host's spelling (`aidrian:<name>` in Claude Code,
-  `aidrian-<name>` in Codex and OpenCode), `project` for any other, and for an `aidrian-<name>` ID the project defines
-  itself or whose definitions could not be read ([send-back causes](hooks.md#send-back-causes)). A Codex or OpenCode plugin agent's lesson filed in
-  the project's inbox before that spelling counted keeps receiving its occurrences there while no plugin lesson holds it.
+  P2, `bug`; target `plugin` for an `aidrian:` agent, `project` for any other, a Codex or OpenCode `aidrian-<name>`
+  included, since a project may define an agent under that ID ([send-back causes](hooks.md#send-back-causes)).
   It stays quiet: it fires only when a file the agent said it wrote does not exist, or a handoff file its brief named
   is still unwritten, with no report to write there or a write that failed, once per stop. Its note names which of the two it was.
   Each [send-back cause](hooks.md#send-back-causes) has its own key, so a fix for one is never judged by another.

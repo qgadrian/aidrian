@@ -5,7 +5,6 @@
 import path from 'node:path';
 
 import { plainLine } from '../hidden-text.mjs';
-import { readAgentIds } from './agent-ids.mjs';
 import claudeCode from './claude-code.mjs';
 import codex from './codex.mjs';
 import opencode from './opencode.mjs';
@@ -237,15 +236,6 @@ export const pluginAgentName = (name) => {
   const prefix = HOSTS.map((host) => host.pluginAgentPrefix).find((each) => name.startsWith(each));
   return prefix ? name.slice(prefix.length) : name;
 };
-
-// The agent IDs the project at `root` defines itself, over every host's `projectAgentFiles`: { ids, problem }, `ids`
-// unknown while `problem` names the read that failed (lib/hosts/agent-ids.mjs).
-export const projectAgentIds = (root, hosts = HOSTS) => readAgentIds(root, hosts.map((host) => host.projectAgentFiles).filter(Boolean));
-
-// Whether `type` is in the spelling of a host that namespaces a plugin's agents itself (`pluginAgentsNamespaced`), where
-// no project definition can take the name. Any other host's prefix is a plain ID a project may define.
-export const namespacedPluginAgent = (type) =>
-  HOSTS.some((host) => host.pluginAgentsNamespaced === true && type.startsWith(host.pluginAgentPrefix));
 
 // Every name that `type`, an agent type from a payload, answers to. A host's short form may hold another's, so this repeats
 // until no adapter adds one.

@@ -334,7 +334,7 @@ const cappedWith = (accepted, open) => (state) => {
 // clears a cap and the unattended waiver refuses an acceptance the Human holds. Each row spends no judge, and each fails
 // without the fix: the two reopened ones were offered a brief, and the rest were refused with a sentence that named no cap.
 test('with full autonomy off, every state of a review stopped at the round cap spends no judge', async (t) => {
-  // process-proof: the writer reads the head's tree and the base's decision records from a real checkout's git
+  // process-proof: each capped row runs the writer against a real checkout's git, whose refusal must record no brief there
   const r = repo(t, team({ autonomy: { full: { allow: false } } }));
   const off = optIn(r, false);
   const accepted = tableAccepted('R2-1', 'medium');

@@ -71,9 +71,9 @@ function unlinkedClone(t) {
 // from the guard and not from a project with it off. `unlink()` anchors the same clone on a session with no mark, as a
 // confined session's sandbox reads it: the link is then unconfirmed.
 function linkedClone(t, { before = () => {} } = {}) {
+  // process-proof: a real start makes the clone as every issue session gets it, git folder, hooks folder, and config alike
   const fx = runFixture(t);
   before(fx);
-  // process-proof: a real start makes the clone as every issue session gets it, git folder, hooks folder, and config alike
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0, 'the start made the attempt clone');
   const folder = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
   const work = path.join(folder, 'work');

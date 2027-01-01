@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameS
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import { anchorClones, attemptClone } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { checkoutRoots } from '../plugins/aidrian/lib/git.mjs';
@@ -210,9 +211,16 @@ test('a commit in an attempt clone runs no project git hook, and the commit guar
   const real = realpathSync(main);
   assert.deepEqual(ran(), [['hooks-path', real], ['git-folder', real]], 'each install runs in the main checkout, and neither in the clone');
   // A user-level hooks folder whose hook is the commit guard itself, as a user would install it for every repository.
+  // The guard looks for marks in the account's own home too (unattended-mark.mjs markFolders), which no environment
+  // names, so the hook's node gives the fixture's home as the account's and reads no real state folder.
+  const fixtureHome = path.join(fx.root, 'fixture-home.mjs');
+  writeFileSync(fixtureHome, [
+    "import os from 'node:os';", "import { syncBuiltinESMExports } from 'node:module';", 'const own = os.userInfo;',
+    `os.userInfo = (options) => ({ ...own(options), homedir: ${JSON.stringify(fx.home)} });`, 'syncBuiltinESMExports();', '',
+  ].join('\n'));
   const userHooks = path.join(fx.root, 'user-hooks');
   mkdirSync(userHooks);
-  writeFileSync(path.join(userHooks, 'pre-commit'), `${hookOf('user')}exec ${sh(process.execPath)} ${sh(CLI)} pre-commit\n`, { mode: 0o755 });
+  writeFileSync(path.join(userHooks, 'pre-commit'), `${hookOf('user')}exec ${sh(process.execPath)} --import ${sh(pathToFileURL(fixtureHome).href)} ${sh(CLI)} pre-commit\n`, { mode: 0o755 });
   const global = path.join(fx.root, 'user.gitconfig');
   writeFileSync(global, `[core]\n\thooksPath = "${userHooks.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"\n`);
   // The session git hands the hook is the one the host names in the environment, which anchors the clone's link there.

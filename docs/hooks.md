@@ -3458,7 +3458,10 @@ there is every row appended since the last settled stop that ran this check read
 read stopped, the log file and the byte offset, as a watermark, never a time, so a row appended after the read waits for
 the next settled stop whatever it is stamped, before, equal to or after the rows the read held, since the Bash hook
 stamps a row before it appends it; each batch is judged once, whether the report handed it over or the stop sent it
-back, and an older stop that overlaps a newer one of the session judges nothing and never moves the watermark back; a
+back, and an older stop that overlaps a newer one of the session judges nothing and keeps the newer watermark when that
+watermark is already written as it reads the note; a newer stop that writes its watermark between the older one's read
+of the note and its write is overwritten, so the rows between them are judged once more at the next settled stop, a
+repeated send-back and never a missed one; a
 row a stop never judged, because an earlier check sent it back first, a hook caused it, or a background task held it, is
 judged at the next settled stop while it is still in the active log: the stop never reads the rotated part, so a row the
 log rotated out before any stop read it is never judged.

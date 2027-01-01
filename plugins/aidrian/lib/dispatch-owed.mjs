@@ -364,8 +364,9 @@ const isAction = (action) => typeof action === 'object' && action !== null && !A
 // log: a row no stop read before the log rotated is in the rotated part, which no stop reads, so it is never judged. A
 // cursor of another file, the log having rotated or been replaced since, holds nothing of this log, so every row of the
 // window is past it. A cursor past the end of this read, in the same file, is a later stop's of the same session while
-// the file still reaches it: this read judges nothing and keeps it, so an overlapping older stop never moves the
-// watermark back. Where the file no longer reaches it, truncated, every row of the window is past it. SHORTCUT: a file is told by its device, inode and birth time; a file that reuses the inode of the
+// the file still reaches it: this read judges nothing and keeps it, so an overlapping older stop does not move the
+// watermark back when the newer one is written before it reads the note (the stop's own write can still overwrite one
+// written after that read: scripts/hook-stop.mjs handBackStep). Where the file no longer reaches it, truncated, every row of the window is past it. SHORTCUT: a file is told by its device, inode and birth time; a file that reuses the inode of the
 // one the cursor names, on a filesystem that records no birth time, needs the log to rotate twice between two stops.
 export function handBackActions(project, config, session, { now = Date.now(), tail = TAIL_BYTES, window, after = null } = {}) {
   try {

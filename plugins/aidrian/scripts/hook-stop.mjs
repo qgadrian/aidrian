@@ -51,7 +51,7 @@
 //   check, whose rating it asks for too, so one send-back settles the item. It folds the turn from a Claude Code
 //   transcript; on a host whose transcript it does not read, it reads the `call_actions` rows the Bash hook wrote for
 //   this session's main thread instead (lib/dispatch-owed.mjs handBackActions), each judged once, by the stop that
-//   checks it, through a watermark note (handBackStep).
+//   checks it, through a watermark note (handBackStep), save where two stops of the session overlap (handBackStep).
 // - The hand-back check (lib/stop-handback.mjs): the last message lists items for the Human, under a label such as
 //   "For Adrian", and an item says nothing of how critical it is. The agent is sent back to try each item, keep only
 //   real blocks, and rate each. It comes sixth: like the announce check, it is about the message the Human reads now.
@@ -495,7 +495,9 @@ async function draftStep(project, config, input, shared) {
 // appends it, so a row appended after the read, by this stop's clock or by another row's stamp, may hold a time before
 // or equal to one the read held, and any time watermark would skip it for good. The window is read before the store is
 // opened, so a stop with no row pays for no git call. A watermark a later stop of the session wrote past this read's end
-// gives no actions, so this stop writes nothing older (handBackActions), and the read is of the active log alone, so a
+// gives no actions, so this stop writes nothing older (handBackActions), when that watermark is already written as this
+// stop reads the note: one written between this stop's read of the note and its write is overwritten, so the rows
+// between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. The read is of the active log alone, so a
 // row rotated out before any stop read it is never judged. `unread` is ignored knowingly, as the owed read's is: the only
 // channel this hook has is the log the read could not read. An unreadable watermark reads as none, which judges the
 // day's rows again, once.

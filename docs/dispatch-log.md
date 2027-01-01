@@ -420,7 +420,8 @@ command the send-back recommends, so each is held to the grammar the gate's read
 to the check in log order. The settled stop that runs the check then writes where its read of the log stopped as the
 watermark, the log file by its device, inode and birth time and the byte offset the read ended at, in the
 [continuation object](hooks.md#the-continuation-object)'s `handback-<session>.json`, whatever the check answered, so a
-row is judged once whether its report handed the refusal over or the stop sent it back. A row is past the watermark
+row is judged once whether its report handed the refusal over or the stop sent it back, save where two stops of the
+session overlap, below. A row is past the watermark
 when it begins at or after that offset of that file, so the watermark follows the order rows were appended in, never
 their stamps: the Bash hook stamps a row before it appends it, so a shell call paused in between can append a row
 after the stop read the log with a time before, equal to or after any row that read held, and it is judged at the next
@@ -431,7 +432,9 @@ stop began is not read as future-dated. A watermark of another file, the log hav
 holds nothing of the log read, so every row of the window is past it. A watermark past the end of this stop's read in
 the same file, which the file still reaches, is a later stop's of the same session whose read went further: two stops
 overlapped, and the older one judges nothing and writes no watermark, so it neither repeats those refusals nor moves the
-watermark back. One the file no longer reaches, the log having been truncated, is a reset, and every row of the window is
+watermark back. That catches the older stop only when the newer watermark is already written when it reads the note: a
+newer stop that writes its watermark between the older one's read of the note and its write is overwritten, so the rows
+between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. One the file no longer reaches, the log having been truncated, is a reset, and every row of the window is
 past it. A file that reuses the inode
 the watermark names, on a filesystem that records no birth time, reads as the same file: that needs the log to rotate
 twice between two stops of the session, and rows below the offset are then taken as judged. The watermark retires the

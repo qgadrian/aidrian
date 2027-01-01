@@ -23,10 +23,9 @@ How to apply one:
    write them.
    No recipe sets one in `config.json`, and none opens a project run's sandbox further: a team adds
    `projectRun.registries`, `unverifiedHosts`, `outsideSandbox`, `mcpServers`, or `localBinding` itself, after reading its risk.
-3. Replace `"test"` in `github.requiredChecks` with the names of the project's CI checks. Auto-merge stays off without one,
-   unless the project's CI runs off the forge: then set `github.checks` to `"none"` in its place, leave the key out, and
-   name that CI's command in `testing.fullSuite`, whose recorded run on the head stands in for a check
-   ([No forge checks](config.md#no-forge-checks)).
+3. Replace `"test"` in `github.requiredChecks` with the names of the project's CI checks. Auto-merge stays off without one.
+   A project whose CI runs off the forge, such as a pre-push hook, sets `github.checks` to `"none"` and leaves the key
+   out instead; auto-merge stays off there too, and the Human merges ([No forge checks](config.md#no-forge-checks)).
    In a recipe that merges alone, replace the placeholder in `github.conditionalChecks` with the checks a path filter
    may turn off, and the placeholder screen target too, `src/app/**` at `/`, with the project's
    web screen files and routes. With no web screen, leave out `review.visual`, and with no screen at all, both keys:

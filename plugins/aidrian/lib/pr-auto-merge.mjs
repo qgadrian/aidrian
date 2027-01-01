@@ -8,10 +8,9 @@
 //      the cleanup come from the default branch. For a project run's driver no Human attends, a pull request of another
 //      repository than its run's is a merge from another project (review/from-projects.mjs): `team` also needs both
 //      branches to list the run's repository in `github.autoMerge.fromProjects`, and gateVerdict holds the rest to it.
-//   2. checks: the default branch names `github.requiredChecks`, or it and the base both declare `github.checks` "none"
-//      (declaresNoChecks, read strictly), where no check is expected to register, and a run of the default branch's
-//      `testing.fullSuite` passed on exactly the head's files on this machine's check-run record (headRunProblem); and
-//      the working copy's three check lists, its `github.checks`, and its `state.dir` are the default branch's. A named check that has not registered is pending, and a draft none of them
+//   2. checks: the default branch names `github.requiredChecks`, and the working copy's three check lists, its
+//      `github.checks`, and its `state.dir` are the default branch's. A branch that declares `github.checks` "none"
+//      names none, so it stays off, with a sentence that says so (noRequiredChecks). A named check that has not registered is pending, and a draft none of them
 //      passed on is unproven, so naming them keeps a draft's partial set of checks from reading as ready. `aidrian pr checks` reads the working copy, so equal lists
 //      make its verdict the default branch's policy, and a branch cannot relax the lists that judge its own merge. The
 //      review record is read from `state.dir`, so a branch cannot point it at a record of its own. A working copy config
@@ -141,7 +140,6 @@
 
 import path from 'node:path';
 
-import { readCheckRuns, suiteKeys, suitePassedAt } from './check-runs.mjs';
 import { NO_CHECKS } from './config-schema.mjs';
 import { configFromText, DEFAULTS, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
@@ -151,8 +149,7 @@ import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { grantUntil, mergeConsent } from './merge-consent.mjs';
 import { entryKind, FILE_MODES, noneNeededProblems, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
-import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, isWorkflowPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, projectCheckouts, stateDir, trailPaths } from './project.mjs';
-import { existingSessionFolder, sessionFolderNames } from './session-folder.mjs';
+import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, isWorkflowPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
 import { hostOf, repoFlag } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
@@ -376,7 +373,7 @@ export function branchPolicies(forge, pr, prefix = '') {
   const configFile = seen.at(-1);
   const baseErrors = base === main ? policyErrors : [];
   const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
-  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread, baseBranch: base, prefix };
+  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
 }
 
 // Why one branch's config.json could not be read, or null, for a read that gave `config` from `text`. `configFromText`
@@ -430,7 +427,7 @@ export function trailPolicies(trail, pr, prefix = '') {
     const configFile = seen.at(-1);
     const baseErrors = branch === main.name ? policyErrors : [];
     const basePolicy = branch === main.name ? policy : configOf(base, baseErrors, seen);
-    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread, baseBranch: branch, prefix };
+    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
   } catch (error) {
     if (error instanceof TrailMiss) return null;
     throw error;
@@ -518,80 +515,6 @@ export const soloOn = (policies, base = policies.main) =>
 // commit `github.autoMerge.includeGuardedPaths` true, read as `allow` is, never from the working copy.
 export const includesGuardedPaths = ({ policy, basePolicy }) =>
   policy.github.autoMerge.includeGuardedPaths === true && basePolicy.github.autoMerge.includeGuardedPaths === true;
-
-// Whether the team runs no check on the forge (config.json `github.checks` "none", docs/config.md#no-forge-checks): true
-// only when the default branch and the base both commit it, read as `allow` is, never from the working copy. Then an
-// empty `requiredChecks` is the team's declared answer, not a list nobody filled in, so the checks row passes on it
-// (checksProblems, and the merge guard's policyProblem), once headRunProblem finds the run that proves the head: no
-// check is expected to register, and a check the forge does report is still judged, as every row is.
-// `policies` is branchPolicies' or trailPolicies' answer, and each branch is read again from the texts those reads
-// kept, strictly, as `aidrian pr checks` confirms a base (pr-checks.mjs forgeConfirmer): a pointer that is there and
-// names no config this plugin reads, a config that does not parse or is of another version, and any error in it, the
-// pair of "none" with a non-empty `requiredChecks` among them, is no declaration, rather than a fallback's defaults or a
-// partly read config that says "none". A branch with no config declares nothing.
-export function declaresNoChecks({ texts, main, baseBranch = main, prefix = '' }) {
-  return Array.isArray(texts) && [...new Set([main, baseBranch])].every((branch) => strictlyNone(texts, branch, prefix));
-}
-
-// Whether the texts branchPolicies kept of `branch` hold a config that declares `github.checks` "none" and nothing the
-// config reader refuses. A file those reads did not keep is no declaration.
-function strictlyNone(texts, branch, prefix) {
-  const read = (name) => {
-    const kept = texts.find((each) => each?.branch === branch && each.file === `${prefix}${name}`);
-    if (!kept) throw new Error(`${prefix}${name} was not read on ${branch}`);
-    return kept.text;
-  };
-  try {
-    const file = strictConfigPathIn(read);
-    const text = read(file);
-    if (typeof text !== 'string') return false;
-    // Every error is fatal here, the contradicting pair of "none" and a non-empty `requiredChecks` among them.
-    return strictConfigFromText(text, `${prefix}${file}`, () => true).github.checks === NO_CHECKS;
-  } catch {
-    return false;
-  }
-}
-
-// Why no run proves the head `head` where no check runs on the forge (declaresNoChecks), or null. What stands in for a
-// forge check is a run of one of the default branch's `testing.fullSuite` commands, from `testing`, that passed on
-// exactly the head's files (check-runs.mjs suitePassedAt): the tree `treeSha()` gives, the forge's own tree of that
-// commit. Any session's check-run record of the project `records` on this machine counts, since the session that ran
-// the suite is rarely the one that merges; a merge from another project (`records` null) has none of that repository
-// this gate can place, so it waits for the Human. Those records are written by the hooks and by `aidrian test run`, in the
-// session folders, which no confined session writes by hand (unattended-write.mjs WORK_FOLDERS): no branch, and no
-// session's own words, can make one. A head the forge made, as a branch update does, or one pushed where no one ran
-// the suite, has files no recorded run passed on, so it waits for a run there or for the Human. The suite's command
-// is the default branch's; what it runs, such as a `package.json` script, is the head's, as a forge workflow's run is.
-export function headRunProblem({ records, head, testing, treeSha }) {
-  const short = String(head).slice(0, 7);
-  const keys = suiteKeys(testing);
-  const fix = 'run the suite at exactly that commit, as `aidrian test run -- <command>`, or leave the merge to the Human';
-  if (!records) return `a merge from another project reads no check-run record of that repository, so no recorded run can prove head ${short} where github.checks is "none"`;
-  if (!keys.length) return `the default branch names no testing.fullSuite, so no recorded run can prove head ${short} where github.checks is "none"`;
-  let tree;
-  try {
-    tree = treeSha();
-  } catch (error) {
-    return `the forge could not give the files of head ${short} (${ghError(error)}), so no recorded run can be tied to them`;
-  }
-  if (typeof tree !== 'string' || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(tree)) return `the forge gave no tree for head ${short}, so no recorded run can be tied to its files`;
-  let state;
-  let checkouts;
-  try {
-    state = stateDir(records);
-    checkouts = projectCheckouts(records);
-  } catch {
-    state = null;
-  }
-  const names = state && checkouts ? sessionFolderNames(state, { checkouts }) : null;
-  if (names === null) return `this machine's check-run records could not be read, so no recorded run can prove head ${short}`;
-  const ran = names.some((name) => {
-    const { folder } = existingSessionFolder(state, name, { checkouts });
-    return (readCheckRuns(folder) ?? []).some((run) => suitePassedAt(run, tree, keys));
-  });
-  if (ran) return null;
-  return `no passing run of ${keys.map((key) => `\`${key}\``).join(' or ')} (testing.fullSuite on the default branch) is on this machine's record for the files of head ${short}, and where github.checks is "none" that run is what proves a head: ${fix}`;
-}
 
 // Whether the team lets a policy file through the paths gate too: true only when includesGuardedPaths is, and the default
 // branch and the base both commit `github.autoMerge.includePolicyFiles` true, read as `allow` is. The gate reads its
@@ -1055,28 +978,31 @@ function* bodyProblems(state, head, accepts, covered = null) {
 }
 
 // Why the check policy keeps auto-merge off, or null. `config` is the default branch's config, `working` is loadConfig's
-// answer for the checkout `aidrian pr checks` and the review record read, `where` names the default branch in the
-// message, `policies` is branchPolicies' answer, for declaresNoChecks, and `proof` gives headRunProblem's answer for
-// the head, asked only where that declaration lifts the empty list.
-export const checksProblem = (policy, working, where, policies, proof) => checksProblems(policy, working, where, policies, proof).next().value ?? null;
+// answer for the checkout `aidrian pr checks` and the review record read, and `where` names the default branch in the message.
+export const checksProblem = (policy, working, where) => checksProblems(policy, working, where).next().value ?? null;
+
+// Why an empty `github.requiredChecks` on the default branch, whose config is `github`, keeps auto-merge off, with
+// `where` naming that branch when the sentence may. A team that declares `github.checks` "none" (docs/config.md#no-forge-checks)
+// chose that no check runs on the forge, so its sentence says auto-merge is off by that choice and what turns it on,
+// rather than reading as a list nobody filled in. Both read as the same refusal: nothing stands in for a forge check.
+export function noRequiredChecks(github, where = null) {
+  const on = where ? ` on ${where}` : '';
+  if (github.checks === NO_CHECKS) {
+    return `auto-merge is off because the default branch declares no forge checks (github.checks "none"${on}), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge and names them in github.requiredChecks`;
+  }
+  return `the default branch names no required checks (github.requiredChecks${on}), so a check that has not registered would read as passed`;
+}
 
 // Each of those: an error of the working copy's config has its own, and its lists are compared only when it can be read.
-function* checksProblems(config, working, where, policies, proof) {
-  const { github: policy, state } = config;
-  if (!policy.requiredChecks.length) {
-    if (!declaresNoChecks(policies)) yield `the default branch names no required checks (github.requiredChecks on ${where}), so a check that has not registered would read as passed; a repository whose CI runs off the forge declares github.checks "none" on the default branch and the base instead`;
-    else {
-      const unproven = proof();
-      if (unproven) yield unproven;
-    }
-  }
+function* checksProblems({ github: policy, state }, working, where) {
+  if (!policy.requiredChecks.length) yield noRequiredChecks(policy, where);
   for (const error of working.errors) yield `the working copy's config cannot be read, and aidrian pr checks reads it: ${JSON.stringify(error)}`;
   if (working.errors.length) return;
   if (!working.current) return yield 'the working copy\'s config cannot be read, and aidrian pr checks reads it';
   const same = (a, b) => new Set(a).size === new Set(b).size && a.every((each) => b.includes(each));
   const differing = CHECK_LISTS.filter((key) => !same(policy[key], working.config.github[key]));
   if (differing.length) yield `the working copy's ${differing.map((key) => `github.${key}`).join(' and ')} differ from ${where}, and aidrian pr checks reads the working copy`;
-  // `aidrian pr checks` reads the mode from the working copy too: "expected" there exits 3 on a head with no check row.
+  // `aidrian pr checks` reads the mode from the working copy too: "none" there reads a head with no check row as unchecked.
   if (working.config.github.checks !== policy.checks) yield `the working copy's github.checks is ${JSON.stringify(working.config.github.checks)} and ${where}'s is ${JSON.stringify(policy.checks)}, and aidrian pr checks reads the working copy`;
   const moved = stateDirProblem(working.config, { state }, where);
   if (moved) yield moved;
@@ -1579,13 +1505,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const settledLine = (state) => (state ? humanMerge(countedFor(state, pr.head)) : null);
   let settled;
   const signoffArgs = (state = recordOf()) => signoffInputs(pr, listed, policies, prefix, state);
-  // The run that proves the head where github.checks is "none" on both branches, read once for the row and its others.
-  let headRan;
-  const headRun = () => (headRan ??= { value: headRunProblem({
-    records: from ? null : project, head: pr.head, testing: policy.testing, treeSha: () => forge.tree(pr.repo, pr.head, { host: pr.host })?.sha,
-  }) }).value;
   if (reason !== 'team') {
-    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`, policies, () => headRun());
+    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
     if (problem) [effective, reason, why] = [false, 'checks', problem];
     else {
       listed = prefix === null ? pr : wholeFiles(forge, pr);
@@ -1899,7 +1820,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
-      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`, policies, () => headRun())]],
+      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
       // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
       ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],

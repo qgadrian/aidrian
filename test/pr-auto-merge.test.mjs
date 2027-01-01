@@ -14,9 +14,7 @@ import { mergeConsent } from '../plugins/aidrian/lib/merge-consent.mjs';
 import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
-import { isPolicyPath, projectAt, projectCheckouts, stateDir } from '../plugins/aidrian/lib/project.mjs';
-import { appendCheckRuns, checkRows } from '../plugins/aidrian/lib/check-runs.mjs';
-import { sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
+import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/record.mjs';
@@ -1670,97 +1668,44 @@ test('no required checks named on the default branch is off (checks): a check th
   assert.deepEqual(reasonOf(t, r, { view: { baseRefName: 'feat/stack' }, files: onBase }), [1, 'checks']);
 });
 
-// A run of `command` that ended with `output` at the files `tree`, as the hook files it in session `id`'s folder of the
-// project's state (check-runs.mjs checkRows, appendCheckRuns): the record the "none" lift reads as a head's proof.
-function ranSuite(r, { command = 'npm test', output = 'ℹ pass 12\nℹ fail 0\n', exitZero = true, tree = HEAD, id = 'suite-session', testing = {} } = {}) {
-  const rows = checkRows({ command, cwd: r.dir, output, exitZero, testing, tree: () => ({ tree, trackedTree: tree, untrackedCode: [] }) });
-  assert.equal(rows.length, 1, `${command} is one test run`);
-  assert.ok(appendCheckRuns(sessionFolder(stateDir(r.project), id, { checkouts: projectCheckouts(r.project) }), rows));
-}
+// A repository that declares github.checks "none" runs no check on the forge, and nothing stands in for one yet: the
+// gate keeps it off for an empty requiredChecks, as any repository that names none, with a sentence that says why.
+const NO_FORGE_CHECKS = /auto-merge is off because the default branch declares no forge checks \(github\.checks "none" on acme\/notes main\), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge and names them in github\.requiredChecks/u;
 
-test('checks: an empty requiredChecks passes where the default branch and the base both declare github.checks "none", and neither alone lifts it', (t) => {
+test('checks: a repository that declares github.checks "none" stays off, and the refusal says it declares no forge checks', (t) => {
   const NONE = { checks: 'none' };
-  // The working copy declares it on every case, so only the two committed branches decide.
-  // process-proof: the gate reads the working copy's mode and lists, and the check-run record, from a real checkout and its state folder
+  // process-proof: the gate reads the working copy's mode and lists from a real checkout's committed config
   const r = repo(t, { lists: NONE });
   r.record((state) => finished(state));
-  ranSuite(r);
   const at = (main, base = null) => ({
     ...(base ? { view: { baseRefName: 'feat/stack' } } : {}),
     files: { 'acme/notes@main:.aidrian/config.json': configText(TEAM, main), ...(base ? { 'acme/notes@feat/stack:.aidrian/config.json': configText(TEAM, base) } : {}) },
   });
-  assert.deepEqual(reasonOf(t, r, at(NONE)), [0, null], 'a default branch that is the base and declares none');
-  assert.deepEqual(reasonOf(t, r, at(NONE, NONE)), [0, null], 'a feature base that declares it too');
-  assert.deepEqual(reasonOf(t, r, at(NONE, {})), [1, 'checks'], 'a base that does not declare it keeps it off');
-  assert.deepEqual(reasonOf(t, r, at({}, NONE)), [1, 'checks'], 'a default branch that does not declare it keeps it off');
-  const off = run(t, r, ['7'], at({}));
-  assert.match(off.out[0], /names no required checks .*declares github\.checks "none" on the default branch and the base instead/u);
-});
-
-test('checks: under github.checks "none", only a passing run of the default branch`s full suite on exactly the head`s files proves the head', (t) => {
-  const NONE = { checks: 'none' };
-  const files = { 'acme/notes@main:.aidrian/config.json': configText(TEAM, NONE) };
-  const UNPROVEN = /no passing run of `npm test` or `npm run test` \(testing\.fullSuite on the default branch\) is on this machine's record for the files of head abcdef1/u;
-  const judged = (options = { files }) => {
+  for (const [options, label] of [[at(NONE), 'a default branch that is the base'], [at(NONE, NONE), 'a feature base that declares it too']]) {
     const result = run(t, r, ['7', '--json'], options);
-    return [result.code, json(result).reason, json(result).why];
-  };
-  // Each case adds a row to the one record, and none of them but the last two proves the head.
-  // process-proof: the record is read from the session folders of a real project's state folder, which the gate locates through git
-  const r = repo(t, { lists: NONE });
-  r.record((state) => finished(state));
-  // No run at all: a head pushed where no one ran the suite.
-  const [code, reason, why] = judged();
-  assert.deepEqual([code, reason], [1, 'checks']);
-  assert.match(why, UNPROVEN);
-  // A run on other files, as a head the forge made by bringing the branch up to date has, proves nothing of this head.
-  ranSuite(r, { tree: OLD });
-  assert.deepEqual(judged().slice(0, 2), [1, 'checks'], 'a run on another tree');
-  // A failed run, and a passing run of a command that is not the suite, prove nothing either.
-  ranSuite(r, { output: 'ℹ pass 11\nℹ fail 1\n', exitZero: false });
-  assert.deepEqual(judged().slice(0, 2), [1, 'checks'], 'a failed run of the suite');
-  ranSuite(r, { command: 'node --test test/one.test.mjs' });
-  assert.deepEqual(judged().slice(0, 2), [1, 'checks'], 'a run of one test file');
-  // The suite is the default branch's, so a run of another command counts only where that branch names it.
-  ranSuite(r, { command: 'npm run check', id: 'another-session', testing: { fullSuite: ['npm run check'] } });
-  assert.deepEqual(judged().slice(0, 2), [1, 'checks'], 'a command the default branch does not name');
-  const named = { 'acme/notes@main:.aidrian/config.json': JSON.stringify({ version: 1, state: STATE, testing: { fullSuite: ['npm run check'] }, github: { ...NONE, autoMerge: TEAM } }) };
-  assert.deepEqual(judged({ files: named }).slice(0, 2), [0, null], 'the suite the default branch names, run in another session');
-  // The default suite, passing, on the head's own tree as the forge gives it.
-  ranSuite(r);
-  assert.deepEqual(judged().slice(0, 2), [0, null]);
-  // The forge's tree read fails: no proof.
-  assert.deepEqual(judged({ files, tree: () => notStubbed() }).slice(0, 2), [1, 'checks'], 'a tree the forge cannot give');
-});
-
-test('checks: the "none" lift reads both branches strictly, so a base that is missing, broken, or contradicts itself keeps it off', (t) => {
-  const NONE = { checks: 'none' };
-  // process-proof: the lift is judged beside a real recorded run, so only the branch reads under test can refuse it
-  const r = repo(t, { lists: NONE });
-  r.record((state) => finished(state));
-  ranSuite(r);
-  const main = { 'acme/notes@main:.aidrian/config.json': configText(TEAM, NONE) };
-  const onBase = (extra) => ({ view: { baseRefName: 'release' }, files: { ...main, ...extra } });
-  const RELEASE = 'acme/notes@release:.aidrian/config.json';
-  assert.deepEqual(reasonOf(t, r, onBase({ [RELEASE]: configText(TEAM, NONE) })), [0, null], 'a base that declares it, read whole');
-  // A base with no config, or one that does not parse, allows no auto-merge either, so the team row refuses first.
-  assert.deepEqual(reasonOf(t, r, onBase({})), [1, 'team'], 'a base with no config declares nothing');
-  assert.deepEqual(reasonOf(t, r, onBase({ [RELEASE]: '{ "version": 1, "github": { "checks": "none"' })), [1, 'team'], 'a base config that does not parse');
-  assert.deepEqual(reasonOf(t, r, onBase({ [RELEASE]: configText(TEAM, { checks: 'none', requiredChecks: ['test'] }) })), [1, 'checks'], 'a base that pairs "none" with a required check');
-  // A pointer that does not parse would have the permissive reader fall back to the default folder's "none".
-  assert.deepEqual(reasonOf(t, r, onBase({ [RELEASE]: configText(TEAM, NONE), 'acme/notes@release:.aidrian.json': '{ "dir": ' })), [1, 'checks'], 'a base pointer that does not parse');
-  assert.deepEqual(reasonOf(t, r, { files: { ...main, 'acme/notes@main:.aidrian.json': '{ "dir": ' } }), [1, 'checks'], 'a default-branch pointer that does not parse');
+    assert.deepEqual([result.code, json(result).reason, json(result).effective, userCalls(result.calls)], [1, 'checks', false, []], label);
+    assert.match(json(result).why, NO_FORGE_CHECKS, label);
+  }
+  const human = run(t, r, ['7'], at(NONE));
+  assert.match(human.out[0], /^auto-merge off for #7: auto-merge is off because the default branch declares no forge checks/u);
+  // A default branch that declares nothing keeps the sentence of a list nobody filled in, whatever the base declares.
+  const expected = run(t, r, ['7', '--json'], at({}, NONE));
+  assert.deepEqual([expected.code, json(expected).reason], [1, 'checks']);
+  assert.match(json(expected).why, /^the default branch names no required checks \(github\.requiredChecks on acme\/notes main\)/u);
 });
 
 test('checks: a working copy whose github.checks is not the default branch`s is off, since aidrian pr checks reads the working copy', (t) => {
-  // Both branches adopted "none"; this checkout still says "expected", where `aidrian pr checks` exits 3 on a head with no check row.
+  // The default branch adopted "none"; this checkout still says "expected", where `aidrian pr checks` exits 3 on a head
+  // with no check row. The default branch's empty list refuses first, and the mode is its own refusal beside it.
   // process-proof: the working copy's github.checks is read from a real checkout's committed config
   const r = repo(t, { lists: {} });
   r.record((state) => finished(state));
-  ranSuite(r);
   const result = run(t, r, ['7', '--json'], { files: { 'acme/notes@main:.aidrian/config.json': configText(TEAM, { checks: 'none' }) } });
   assert.deepEqual([result.code, json(result).reason], [1, 'checks']);
-  assert.match(json(result).why, /the working copy's github\.checks is "expected" and acme\/notes main's is "none", and aidrian pr checks reads the working copy/u);
+  assert.match(json(result).why, NO_FORGE_CHECKS);
+  assert.ok(json(result).others.some(({ reason, why }) => reason === 'checks'
+    && why === 'the working copy\'s github.checks is "expected" and acme/notes main\'s is "none", and aidrian pr checks reads the working copy'),
+  JSON.stringify(json(result).others));
 });
 
 test('a working copy that relaxes a check list, committed or uncommitted, is off (checks)', (t) => {

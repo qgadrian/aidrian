@@ -91,7 +91,7 @@ import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.m
 import { isWithin, resolvedPath } from '../../fs.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, changesRequested, declaresNoChecks, headPolicyProblem, headRunProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
+import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, noRequiredChecks, pathsProblem, refusingBranches, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
@@ -993,8 +993,7 @@ export function markProjects(mark) {
 
 // What a merge no Human asks for needs of the team's policy, as `aidrian pr auto-merge` asks it, from the review trail
 // `trail` and the policies read with it, or null: the team's auto-merge on both branches, the machine's switch on in the
-// main checkout `home`, the default branch's required checks named, or `github.checks` "none" on both branches with a
-// passing run of the default branch's suite on exactly the head's files on the record of the project `records`, every changed file through the paths check (with
+// main checkout `home`, the default branch's required checks named, every changed file through the paths check (with
 // `includeGuardedPaths`, `includePolicyFiles`, and the policy files), the pull request the gh user's own, no comment or review by an outsider,
 // no changes requested, not a draft, and every check of exactly the head finished and passed (pr-checks.mjs
 // computeVerdict), so gh merges it at once rather than leave it to auto-merge or a queue.
@@ -1004,7 +1003,7 @@ export function markProjects(mark) {
 // refused even under `includeGuardedPaths`, as the gate's paths check does; and the switch must be set on in the run's
 // main checkout `home`, since an unset one would follow the other repository's default (pr-auto-merge.mjs mergeSwitch).
 // `elsewhere` is a boolean or a reader of one, called at most once and only where the machine's switch refuses.
-export function policyProblem({ trail, head, policies, base, prefix, docs, home, records = null, reads = null, repo = null, host = null, pr = null, from = null, elsewhere = false }) {
+export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, pr = null, from = null, elsewhere = false }) {
   const refusing = refusingBranches(policies, base ?? policies.main, 'autoMerge');
   if (refusing.length) return `the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')}), which a merge no Human asks for needs`;
   const team = { ...policies.policy.github.autoMerge, allow: true };
@@ -1021,14 +1020,7 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
     return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from, { elsewhere: atAnother })}${teamDefaultTail(local, team)})`;
   }
   const github = policies.policy.github;
-  // A team that runs no check on the forge says so on both branches (pr-auto-merge.mjs declaresNoChecks), read strictly,
-  // and then a passing run of its suite on exactly the head's files stands in for the check (headRunProblem); the verdict
-  // below still judges any check the forge does report.
-  if (!github.requiredChecks.length) {
-    if (!declaresNoChecks(policies)) return 'the default branch names no required checks (github.requiredChecks), so a check that has not registered would read as passed';
-    const unproven = headRunProblem({ records: from ? null : records, head, testing: policies.policy.testing, treeSha: () => reads.tree(repo, head, { host })?.sha });
-    if (unproven) return unproven;
-  }
+  if (!github.requiredChecks.length) return noRequiredChecks(github);
   const pluginRepository = from !== null && isPluginTarget(from);
   // Accepted residual: on a merge from another project, B's `includeGuardedPaths` still lifts the guarded paths, so a
   // listed project's driver may merge a change to B's hooks and merge guard; a team lists only projects it trusts with
@@ -1150,7 +1142,7 @@ export function unattendedProblem({ project, home = project, at = project, atEls
     // The trail with its renames judged by both paths, as policyProblem judged them, for every check after it.
     const judged = () => wholeTrail(reads, trail, { repo, host: pinned.host, number: pr });
     const problem = (from ? fromProjectsProblem(policies, base, from) ?? policyLinkProblem((sha) => reads.tree(repo, sha, { host: pinned.host }), policies, base, repo) : null)
-      ?? policyProblem({ trail, head, policies, base, prefix, docs, home, records, reads, repo, host: pinned.host, pr, from, elsewhere: switchFromElsewhere })
+      ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, pr, from, elsewhere: switchFromElsewhere })
       ?? mergeQueueProblem(trail, base ?? policies.main)
       ?? (from ? routeReviewProblem({ state: state(), head, trail: judged(), policies, base, prefix, docs, reads, repo, host: pinned.host, from }) : null)
       ?? trustProblem({

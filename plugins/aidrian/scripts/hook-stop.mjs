@@ -497,11 +497,12 @@ async function draftStep(project, config, input, shared) {
 // opened, so a stop with no row pays for no git call. A watermark a later stop of the session wrote past this read's end
 // gives no actions, so this stop writes nothing older (handBackActions), when that watermark is already written as this
 // stop reads the note: one written between this stop's read of the note and its write is overwritten, so the rows
-// between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. The read is of the active log alone, so a
-// row rotated out before any stop read it is never judged. `unread` is ignored knowingly, as the owed read's is: the only
+// between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. The read is of
+// the active log alone and of its last 512 KiB, so a row rotated out, or pushed out of that tail, before any stop read it
+// is never judged. `unread` is ignored knowingly, as the owed read's is: the only
 // channel this hook has is the log the read could not read. An unreadable watermark reads as none, which judges the
 // day's rows again, once.
-async function handBackStep(project, config, input, shared) {
+export async function handBackStep(project, config, input, shared) {
   if (!shared?.handBackDue) return null;
   try {
     const { handBackActions } = await import('../lib/dispatch-owed.mjs');
@@ -510,10 +511,13 @@ async function handBackStep(project, config, input, shared) {
     // this, and reads as fresh. A time taken first would call a row appended meanwhile future-dated and drop it, while
     // the watermark moves past it all the same.
     const now = Date.now();
-    const read = (after) => handBackActions(project, config, input.session_id, { now, window, after });
+    const read = (after, written = null) => handBackActions(project, config, input.session_id, { now, window, after, written });
     if (read(null).actions.length === 0) return null;
-    const { handBackAfter, recordHandBack } = shared.continuation;
-    const { actions, cursor } = read(handBackAfter(shared.store(), input.session_id, { now }));
+    const { handBackNote, recordHandBack } = shared.continuation;
+    // Read against the time of this read of the note, never the window's: a newer stop of the session that wrote its
+    // watermark since is then read as written, not as future-dated and so as none.
+    const note = handBackNote(shared.store(), input.session_id, { now: Date.now() });
+    const { actions, cursor } = read(note?.after ?? null, note?.written ?? null);
     return actions.length ? { actions, retire: () => recordHandBack(shared.store(), input.session_id, cursor, { now }) } : null;
   } catch {
     return null;

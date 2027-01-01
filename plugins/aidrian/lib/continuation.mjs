@@ -190,8 +190,14 @@ export const draftObligationsHeld = (store, session, { now = Date.now(), open } 
 // handBackActions `cursor`), null when the note is missing or cannot be read, which judges the day's rows again, once.
 // It holds no obligation, so it reads none of the rules above.
 export function handBackAfter(store, session, { now = Date.now() } = {}) {
+  return handBackNote(store, session, { now })?.after ?? null;
+}
+
+// The same watermark with the time its note was written, as `{ after, written }`, or null: handBackActions tells a
+// newer stop's watermark from a truncated file's by that time.
+export function handBackNote(store, session, { now = Date.now() } = {}) {
   const note = NOTES.handback.read(store, session, { now });
-  return note ? { file: note.file, offset: note.offset } : null;
+  return note ? { after: { file: note.file, offset: note.offset }, written: note.at } : null;
 }
 
 // Records `cursor` as that watermark, or null when the store or the disk refuses it, or it is no cursor: a missed

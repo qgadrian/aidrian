@@ -3456,15 +3456,19 @@ Bash hook writes one for each shell call of the main session, in the project of 
 actions the fold would give that call, and both the path refusal and the filing route are read from them. The turn
 there is every row appended since the last settled stop that ran this check read the log: that stop writes where its
 read stopped, the log file and the byte offset, as a watermark, never a time, so a row appended after the read waits for
-the next settled stop whatever it is stamped, before, equal to or after the rows the read held, since the Bash hook
+the next settled stop, while it is still in the active log and in the last 512 KiB of it that a stop reads, whatever it
+is stamped, before, equal to or after the rows the read held, since the Bash hook
 stamps a row before it appends it; each batch is judged once, whether the report handed it over or the stop sent it
 back, and an older stop that overlaps a newer one of the session judges nothing and keeps the newer watermark when that
-watermark is already written as it reads the note; a newer stop that writes its watermark between the older one's read
+watermark is already written as it reads the note, which it reads against the time of that read and judges against the
+file and the time of its own read of the log, so neither a later clock nor a later rotation undoes it, while a
+watermark past its read that was written before that read began is a file truncated since, and a reset; a newer stop that writes its watermark between the older one's read
 of the note and its write is overwritten, so the rows between them are judged once more at the next settled stop, a
 repeated send-back and never a missed one; a
 row a stop never judged, because an earlier check sent it back first, a hook caused it, or a background task held it, is
-judged at the next settled stop while it is still in the active log: the stop never reads the rotated part, so a row the
-log rotated out before any stop read it is never judged.
+judged at the next settled stop while it is still in the active log and its last 512 KiB: the stop never reads the
+rotated part or anything before that tail, so a row the log rotated out, or pushed out of the tail, before any stop read
+it is never judged.
 A filing or a push is credited as on the transcript path: only when the host reports the call's exit as zero and the
 line is one whose exit shows each command ran and succeeded ([above](#merge-hand-back-route)).
 The limits this accepts: the stop retires the whole batch whatever the check reported. Every path refusal the report

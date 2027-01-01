@@ -425,24 +425,30 @@ session overlap, below. A row is past the watermark
 when it begins at or after that offset of that file, so the watermark follows the order rows were appended in, never
 their stamps: the Bash hook stamps a row before it appends it, so a shell call paused in between can append a row
 after the stop read the log with a time before, equal to or after any row that read held, and it is judged at the next
-settled stop all the same, while it is still in `dispatch-log.jsonl`: the stop reads the active log alone, so a row no
-stop read before the log rotated at `telemetry.maxMb` is in the rotated part and is never judged, a missed send-back and
-never a false one. A stop takes the time a row must be fresh by after its read of the log, so a row appended while the
+settled stop all the same, while it is still in `dispatch-log.jsonl` and in the last 512 KiB of it that a stop reads:
+the stop reads that tail of the active log alone, so a row no stop read before the log rotated at `telemetry.maxMb` is
+in the rotated part, and one pushed out of the tail is before the read, and neither is ever judged, a missed send-back
+and never a false one. A stop takes the time a row must be fresh by after its read of the log, so a row appended while the
 stop began is not read as future-dated. A watermark of another file, the log having rotated or been replaced since,
 holds nothing of the log read, so every row of the window is past it. A watermark past the end of this stop's read in
-the same file, which the file still reaches, is a later stop's of the same session whose read went further: two stops
-overlapped, and the older one judges nothing and writes no watermark, so it neither repeats those refusals nor moves the
+the same file, written after this stop began its read, is a later stop's of the same session whose read went further:
+two stops overlapped, and the older one judges nothing and writes no watermark, so it neither repeats those refusals nor moves the
 watermark back. That catches the older stop only when the newer watermark is already written when it reads the note: a
 newer stop that writes its watermark between the older one's read of the note and its write is overwritten, so the rows
-between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. One the file no longer reaches, the log having been truncated, is a reset, and every row of the window is
-past it. A file that reuses the inode
+between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. The stop
+reads the note against the time of that read, so a watermark written after the stop's own clock is read as written, not
+as future-dated and so none; and it judges the watermark against the file and the time of its own read of the log,
+never the file now at the log's path, so a rotation after both reads undoes nothing. A watermark past the end of this
+read that was written before the read began, or whose time is unknown, is a file truncated since, even one grown back
+past the offset by then: it is a reset, and every row of the window is past it. A file that reuses the inode
 the watermark names, on a filesystem that records no birth time, reads as the same file: that needs the log to rotate
 twice between two stops of the session, and rows below the offset are then taken as judged. The watermark retires the
 whole batch, whatever the check reported. Every path refusal the report left out goes back in one reason, so none of
 those is dropped. A filing route goes back only when no path refusal is missing, and then only the first, so any other
 route in the batch is dropped unreported: with three routes outstanding, the stop reports the first and retires the
 other two. A blank final message retires the rows unsent. A stop an earlier check sent back first, a stop a hook caused, and a stop
-a background task holds judge nothing and leave the rows to the next settled stop, so a continuation a hook caused can
+a background task holds judge nothing and leave the rows to the next settled stop, which judges them while they are
+still in that tail of the active log, so a continuation a hook caused can
 finish unchecked, and its refusal shows only at a later settled stop, if one comes within the day. An unreadable
 watermark reads as none, which judges the day's rows again once.
 

@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,9 +13,11 @@ import { REVIEW_LOOP_LEAD } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { handle, noHumanReads } from '../plugins/aidrian/scripts/hook-stop.mjs';
+import { handBackStep, handle, noHumanReads } from '../plugins/aidrian/scripts/hook-stop.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import * as continuation from '../plugins/aidrian/lib/continuation.mjs';
 import { handBackAfter, recordHandBack } from '../plugins/aidrian/lib/continuation.mjs';
+import { openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import * as owed from '../plugins/aidrian/lib/dispatch-owed.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { hookCall } from './hook-call.mjs';
@@ -1026,6 +1028,81 @@ test('an older overlapping stop neither repeats a refusal nor moves the watermar
   assert.ok(statSync(p.log).size < newer.offset);
   assert.deepEqual(p.read(session, { after: { file: newer.file, offset: newer.offset } }),
     { actions: [{ kind: 'gate', pr: 405, path: KILL, plain: true }], unread: null }, 'a truncated log judges its rows');
+});
+
+// The older of two overlapping stops, called in process (scripts/hook-stop.mjs handBackStep) with the window it read and
+// a store opened without git, so these cases start no process. `during` runs once, when the stop opens the store to
+// read the note: after its window and its clock, before the note is read.
+const projectOf = (p) => (p.found ??= { project: findProject(p.dir) }, p.found.config ??= loadConfig(p.found.project).config, p.found);
+async function olderStop(p, session, window, during = () => {}) {
+  const { project: found, config } = projectOf(p);
+  const store = openStore(p.state, { checkouts: [p.dir], maxChain: 3 });
+  let opened = false;
+  const shared = { handBackDue: true, continuation, window: async () => window, store: () => {
+    if (!opened) {
+      opened = true;
+      during(store);
+    }
+    return store;
+  } };
+  return { store, step: await handBackStep(found, config, { session_id: session }, shared) };
+}
+const tick = () => {
+  const started = Date.now();
+  while (Date.now() <= started) { /* the next millisecond */ }
+};
+const windowOf = (p) => owed.logWindow(projectOf(p).project, projectOf(p).config);
+
+// Three ways an older stop's read of the watermark can go wrong, in one project so its config is read once, in the order
+// that keeps each log change from reaching the next: each section reads its own window of its own session's rows.
+// 1. A newer stop wrote its watermark after the older stop took its clock, and before the older one read the note: the
+//    note is read against the time of that read, so it is read as written and kept, not as future-dated and so none.
+// 2. The log truncated in place below the watermark, read, then grown back past it before the stop reads the note: the
+//    same file reaches the offset again, so only the note's time, before this read began, tells a reset from a newer stop.
+// 3. The log rotates after both stops read it: the older stop's read of the newer watermark is judged against the file it
+//    read itself, never the file now at the log's path, so it still judges nothing.
+test('an older stop keeps a newer watermark written after its clock or across a later rotation, and a regrown log still resets', async (t) => {
+  const p = noTranscriptProject(t);
+  mkdirSync(p.state, { recursive: true });
+
+  const late = 'ses_late_note';
+  appendFileSync(p.log, gateRow(late, 401) + gateRow(late, 402));
+  const lateWindow = windowOf(p);
+  let newer;
+  const first = await olderStop(p, late, lateWindow, (opened) => {
+    tick();
+    appendFileSync(p.log, gateRow(late, 403));
+    newer = { file: lateWindow.end.file, offset: statSync(p.log).size };
+    assert.ok(recordHandBack(opened, late, newer, { now: Date.now() }));
+  });
+  assert.equal(first.step, null, 'a note written after the older stop`s clock: it judges nothing');
+  assert.deepEqual(handBackAfter(first.store, late), newer, 'and the newer watermark stands');
+
+  const regrown = 'ses_regrown';
+  appendFileSync(p.log, gateRow(regrown, 401) + gateRow(regrown, 402));
+  const stale = { file: windowOf(p).end.file, offset: statSync(p.log).size };
+  assert.ok(recordHandBack(first.store, regrown, stale, { now: Date.now() }));
+  tick();
+  fs.truncateSync(p.log, 0);
+  appendFileSync(p.log, gateRow(regrown, 405));
+  const shortWindow = windowOf(p);
+  assert.ok(shortWindow.end.file === stale.file && shortWindow.end.offset < stale.offset, 'the same file, read shorter than the watermark');
+  appendFileSync(p.log, `${JSON.stringify({ event: 'pad', ts: new Date().toISOString(), pad: 'x'.repeat(stale.offset) })}\n`);
+  assert.ok(statSync(p.log).size >= stale.offset, 'grown back past the watermark before the note is read');
+  assert.deepEqual((await olderStop(p, regrown, shortWindow)).step?.actions, [{ kind: 'gate', pr: 405, path: KILL, plain: true }],
+    'a regrown log judges the fresh refusal it holds');
+
+  const rotated = 'ses_rotated_after';
+  appendFileSync(p.log, gateRow(rotated, 401) + gateRow(rotated, 402));
+  const olderWindow = windowOf(p);
+  tick();
+  appendFileSync(p.log, gateRow(rotated, 403));
+  const written = { file: olderWindow.end.file, offset: statSync(p.log).size };
+  assert.ok(recordHandBack(first.store, rotated, written, { now: Date.now() }));
+  renameSync(p.log, p.log.replace(/\.jsonl$/u, '.1.jsonl'));
+  writeFileSync(p.log, gateRow(rotated, 404));
+  assert.notEqual(windowOf(p).end.file, olderWindow.end.file, 'the log at its path is another file now');
+  assert.equal((await olderStop(p, rotated, olderWindow)).step, null, 'a rotation after both reads: the older stop judges nothing');
 });
 
 test('a host whose transcript the Stop hook folds reads no call_actions row, even when its fold finds no refusal', async (t) => {

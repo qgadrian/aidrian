@@ -1455,6 +1455,7 @@ const BAD_POINTERS = [
 ];
 
 test('a pointer file that does not read strictly, on the default branch or the base, turns auto-merge off with reason team, and no key of the fallback folder is read', (t) => {
+  // process-proof: the passing control cases need the machine's switch and the review record read from a real checkout, so only the pointer can refuse.
   const r = repo(t);
   r.record((state) => finished(state));
   // The stale default folder allows auto-merge on both branches, and names a review bot and required checks.

@@ -31,3 +31,10 @@ export function setupRows(registered, receipt) {
 // though other rows a setup writes can.
 export const setupSteps = (registered, receipt) =>
   setupRows(registered, receipt).map(({ step, status }) => [step, undefined, status]);
+
+// Past setup, the advisory prompt helper: in a setup that routes the session start, the bridge runs it on every root
+// prompt the Human sends, once that session's start has run, whether or not a reply came before it
+// (opencode/session-hooks.mjs namesHook). A probe that compares a whole trace expects this row once per such prompt,
+// right after the start's row when the start ran for that prompt. A send-back is no prompt, so it runs none.
+export const PROMPT_HELPER = 'names-reminder.mjs';
+export const helperStep = Object.freeze(['run', PROMPT_HELPER, 0]);

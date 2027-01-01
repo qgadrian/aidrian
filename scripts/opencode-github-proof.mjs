@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, checkout, stream } from './opencode-proof.mjs';
 import { capturePair } from './opencode-proof-stage.mjs';
-import { setupSteps } from './opencode-setup-trace.mjs';
+import { helperStep, setupSteps } from './opencode-setup-trace.mjs';
 
 import { proofVersion } from './opencode-proof-version.mjs';
 
@@ -147,6 +147,8 @@ export function verifyCombined(trace, observations, received) {
   // The session guards route the blocking tool hook, so this setup published what its own guards are read against.
   assert.deepEqual(steps.splice(0, 2), setupSteps(6, 'registered'));
   assert.deepEqual(steps.shift(), ['run', 'hook-session-start.mjs', 0]);
+  // The prompt runs the advisory prompt helper once the start has run.
+  assert.deepEqual(steps.shift(), helperStep);
   for (const { name } of calls) {
     const merge = name === 'merge_pull_request';
     // The three before-call hooks finish in any order, within one call.

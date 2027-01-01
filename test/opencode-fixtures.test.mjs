@@ -166,8 +166,10 @@ test('the question probe rebuilds the committed ask pair and rejects a lost refu
   const pair = ['refusal', 'control'].map((name) => JSON.parse(readFileSync(path.join(DIR, `ask-${name}.json`), 'utf8')).pre);
   const run = (status) => ({ step: 'run', script: 'hook-ask.mjs', status });
   const trace = [...setupSteps(5, 'registered').map(([step, , status]) => ({ step, status })), { step: 'run', script: 'hook-session-start.mjs', status: 0 },
-    run(2), { step: 'refuse', status: 'hook' }, run(0)];
-  const sent = () => [{ hook_event_name: 'SessionStart' }, ...pair.map((pre) => ({ ...pre, cwd: '/probe', session_id: 'ses_probe1' }))];
+    { step: 'run', script: 'names-reminder.mjs', status: 0 }, run(2), { step: 'refuse', status: 'hook' }, run(0)];
+  // The prompt helper's payload follows the start's: the root session, and no reply, since none came before the prompt.
+  const helper = { cwd: '/probe', session_id: 'ses_probe1', opencode: { version: pair[0].opencode.version } };
+  const sent = () => [{ hook_event_name: 'SessionStart' }, { ...helper }, ...pair.map((pre) => ({ ...pre, cwd: '/probe', session_id: 'ses_probe1' }))];
   const refused = JSON.stringify({ error: { message: 'Blocked: the question says "you". the Human may see only the dialog.' } });
   const seen = [[refused, JSON.stringify({ error: { message: UNANSWERED_QUESTION } })]];
   assert.deepEqual(verifyAsk(trace, sent(), seen, '/probe'), pair);
@@ -176,8 +178,12 @@ test('the question probe rebuilds the committed ask pair and rejects a lost refu
   assert.throws(() => verifyAsk(trace, sent(), [[seen[0][1], seen[0][1]]], '/probe'), assert.AssertionError);
   assert.throws(() => verifyAsk(trace, sent(), [[refused, JSON.stringify({ output: 'Keep' })]], '/probe'), /asked nobody/u);
   const other = sent();
-  other[2].tool_input = pair[0].tool_input;
+  other[3].tool_input = pair[0].tool_input;
   assert.throws(() => verifyAsk(trace, other, seen, '/probe'), assert.AssertionError);
+  // The trace and the calls as they read before the helper ran on a prompt with no reply before it.
+  assert.throws(() => verifyAsk(trace.filter(({ script }) => script !== 'names-reminder.mjs'), sent(), seen, '/probe'), /question guard registered/u);
+  assert.throws(() => verifyAsk(trace, sent().toSpliced(1, 1), seen, '/probe'), assert.AssertionError);
+  assert.throws(() => verifyAsk(trace, sent().with(1, { ...helper, last_assistant_message: 'Done.' }), seen, '/probe'), assert.AssertionError);
 });
 
 // A fixture's own keys, as test/adapters.test.mjs reads recorded calls: its provenance, the hook's environment, the

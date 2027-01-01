@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
-import { setupSteps } from './opencode-setup-trace.mjs';
+import { helperStep, PROMPT_HELPER, setupSteps } from './opencode-setup-trace.mjs';
 import { loaded, verifyReference } from './opencode-installed-catalog-proof.mjs';
 import { listeningURL } from './opencode-shell-create-proof.mjs';
 import { stopHost } from './opencode-inflight-proof.mjs';
@@ -86,13 +86,15 @@ export function verifyInstall(dir, paths, trace, results, pinnedRoot) {
   }
   // A pinned root saw no setup of its own, so neither of the setup's rows is there; this install asks for no session
   // guards, so the one it did write reports a receipt nothing can be read against.
+  // The one prompt runs the advisory prompt helper right after the start, with no reply before it.
+  const scripts = [hooks[0], PROMPT_HELPER, hooks[1], hooks[2]];
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ...pinnedRoot ? [] : setupSteps(5, 'unregistered'), ...hooks.map(script => ['run', script, 0]),
+    ...pinnedRoot ? [] : setupSteps(5, 'unregistered'), ...scripts.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
   const source = path.join(dir, 'source/plugins/aidrian/opencode/');
   const ids = Object.keys(readCatalog(pathToFileURL(source)));
   assert.ok(ids.length, new ProbeFailure('empty Git agent catalog'));
-  verifyPackage(dir, paths, hooks, ['opencode/agents.generated.json', 'opencode/agents.mjs', 'opencode/agent-export.mjs',
+  verifyPackage(dir, paths, scripts, ['opencode/agents.generated.json', 'opencode/agents.mjs', 'opencode/agent-export.mjs',
     ...knowledgeFiles, ...ids.map(id => `opencode/agents/${id}.md`)]);
 }
 
@@ -134,7 +136,7 @@ function guardedCheckout(cwd, env) {
 // completion traces are independent; neither may cross a refusal or a post-hook.
 function gateFirst(rows, name) {
   const ordered = rows.slice();
-  let index = 1; // SessionStart precedes the first pair.
+  let index = 2; // SessionStart, then the prompt helper, precede the first pair.
   for (const [tool] of guardedCalls) {
     if (ordered[index + 1] && name(ordered[index + 1]) === gate) {
       [ordered[index], ordered[index + 1]] = [ordered[index + 1], ordered[index]];
@@ -166,7 +168,7 @@ export function verifyCandidate(dir, paths, trace, results) {
   let index = 0;
   const ordered = trace.map(row => row.step === 'run' ? runs[index++] : row);
   assert.deepEqual(ordered.map(({ step, script, status }) => [step, script, status]), [
-    ...setupSteps(6, 'registered'), ['run', hooks[0], 0], ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
+    ...setupSteps(6, 'registered'), ['run', hooks[0], 0], helperStep, ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', bash, 0], ['run', hooks[1], 0],
     ['run', gate, 2], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
@@ -322,8 +324,9 @@ export function verifySummary(dir, paths, trace, requests) {
     assert.equal(copies, kind === 'compaction' ? 1 : 0, new ProbeFailure('unexpected summary context count'));
   }
   const runs = trace.filter(row => row.step === 'run');
-  assert.ok(runs.some(row => row.script === hooks[0]) &&
-    runs.every(row => [hooks[0], hooks[2]].includes(row.script) && row.status === 0), new ProbeFailure('unexpected summary hook'));
+  // The prompt runs the advisory prompt helper after the start; a compaction and its continuation run none.
+  assert.ok(runs.some(row => row.script === hooks[0]) && runs.some(row => row.script === PROMPT_HELPER) &&
+    runs.every(row => [hooks[0], PROMPT_HELPER, hooks[2]].includes(row.script) && row.status === 0), new ProbeFailure('unexpected summary hook'));
   verifyPackage(dir, paths, runs.map(row => row.script), ['opencode/session-hooks.mjs', 'lib/summary-context.mjs']);
 }
 
@@ -336,8 +339,8 @@ function conversation(messages) {
 }
 
 export function verifyPrompt(dir, paths, trace, turns) {
-  const helper = 'names-reminder.mjs';
-  const scripts = [hooks[0], hooks[2], hooks[0], helper, hooks[2], hooks[0], helper, hooks[2]];
+  // Each of the three prompts runs the helper after its start, the first with no reply before it.
+  const scripts = prompts.flatMap(() => [hooks[0], PROMPT_HELPER, hooks[2]]);
   assert.deepEqual(trace.filter(row => row.step === 'run').map(({ script, status }) => [script, status]),
     scripts.map(script => [script, 0]), new ProbeFailure('unexpected prompt hook sequence'));
   verifyPackage(dir, paths, scripts, ['opencode/session-hooks.mjs', 'lib/names-reminder.mjs', 'lib/names.mjs']);
@@ -402,9 +405,9 @@ export function verifyStopCandidate(dir, paths, trace, observations) {
   assert.deepEqual(observations, [false, true], new ProbeFailure('unexpected Stop delivery'));
   const stop = stopGuard.script;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ...setupSteps(5, 'unregistered'), ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
+    ...setupSteps(5, 'unregistered'), ['run', hooks[0], 0], helperStep, ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
   ], new ProbeFailure('unexpected Stop trace'));
-  verifyPackage(dir, paths, [hooks[0], stop, stop], ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
+  verifyPackage(dir, paths, [hooks[0], PROMPT_HELPER, stop, stop], ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
 }
 
 function isStop(candidate) {
@@ -423,8 +426,8 @@ function checkpoint(res) {
 export function verifyMode(dir, paths, trace, turns, mode) {
   const expected = sampleReminder(ceiling, { ...handoffSettings, mode }, null)?.reason;
   const history = [['user', 'Run the probe']];
-  const scripts = [hooks[0], hooks[2]];
-  const steps = [...setupSteps(5, 'unregistered'), ['run', hooks[0], 0]];
+  const scripts = [hooks[0], PROMPT_HELPER, hooks[2]];
+  const steps = [...setupSteps(5, 'unregistered'), ['run', hooks[0], 0], helperStep];
   if (mode !== 'off') {
     assert.ok(expected);
     history.push(['assistant', 'Checkpoint ready.'], ['user', expected]);
@@ -477,11 +480,12 @@ export function verifyReset({ sessionID, idle, requests, trace, verdict }) {
     return parts.reduce((count, part) => count + (part.type === 'text' ? part.text.split(expectedReminder).length - 1 : 0), 0);
   }), [0, 1, 0, 0, 1]);
 
-  const start = [...setupSteps(5, 'unregistered'), ['run', hooks[0], 0]];
+  // Each of the three prompts runs the helper after its start, whatever came before it: no reply, a reply, a compaction.
+  const start = [...setupSteps(5, 'unregistered'), ['run', hooks[0], 0], helperStep];
   const clean = ['run', hooks[2], 0];
   const correction = [['run', hooks[2], 2], ['send-back', undefined, 'stop'], clean];
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ...start, ...correction, ...start, ['run', 'names-reminder.mjs', 0], clean, clean, ...start, ...correction,
+    ...start, ...correction, ...start, clean, clean, ...start, ...correction,
   ]);
   assert.equal(verdict, 'first\nretry\nfirst\nfirst\nfirst\nretry\n');
 }
@@ -560,7 +564,7 @@ export function verifyKnowledge(installed, results, expected, pair = false) {
 // The resumed turn may not load a different package. Whether the installation was initialised again
 // is recorded for the verdict rather than assumed. On OpenCode 2.6.7 the resumed turn also runs the native
 // prompt-context names reminder; anything beyond these scripts, and any non-zero exit, stays a failure.
-const resumedScripts = [...hooks, 'names-reminder.mjs'];
+const resumedScripts = [...hooks, PROMPT_HELPER];
 
 // What the resumed trace establishes. Only a registration (`setup` with a registered hook) or a run of the start
 // hook shows the installation initialised again. Every other outcome, including an absent trace, is inconclusive:

@@ -99,7 +99,7 @@ test('combined session guards must agree on each merge and comment in both names
   const run = (script, status = 0) => ({ step: 'run', script, status });
   const agent = run('hook-agent-gates.mjs');
   const tracker = run('hook-tracker-pre.mjs');
-  const steps = [...combinedSetup, run('hook-session-start.mjs'), ...namespaces.flatMap(() => [
+  const steps = [...combinedSetup, run('hook-session-start.mjs'), run('names-reminder.mjs'), ...namespaces.flatMap(() => [
     tracker, agent, run(script, 2), { step: 'refuse', status: 'hook' },
     run(script), tracker, agent, run('hook-tracker-post.mjs'),
   ]), run('hook-stop.mjs')];

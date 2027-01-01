@@ -23,7 +23,7 @@ if ([knowledge, startContext, guards, ask].filter(Boolean).length > 1) throw new
 if (capturing && !ask) throw new Error('--capture writes the pair of --ask alone');
 import { capturePair } from './opencode-proof-stage.mjs';
 import { proofVersion } from './opencode-proof-version.mjs';
-import { setupSteps } from './opencode-setup-trace.mjs';
+import { helperStep, setupSteps } from './opencode-setup-trace.mjs';
 import { UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
 import { SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
@@ -205,8 +205,8 @@ function askBridge(dir) {
 // Answers that pair with the folder and session id replaced, as the fixtures hold it.
 export function verifyAsk(trace, sent, observations, dir) {
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    // context, prompt, compaction, execute.before and execute.after, then the start, then the two calls.
-    ...setupSteps(5, 'registered'), ['run', 'hook-session-start.mjs', 0],
+    // context, prompt, compaction, execute.before and execute.after, then the start, the prompt helper, the two calls.
+    ...setupSteps(5, 'registered'), ['run', 'hook-session-start.mjs', 0], helperStep,
     ['run', ASK_GUARD.script, 2], ['refuse', undefined, 'hook'], ['run', ASK_GUARD.script, 0],
   ], 'expected the question guard registered, one refusal and one control');
   assert.equal(observations.length, 1);
@@ -214,8 +214,12 @@ export function verifyAsk(trace, sent, observations, dir) {
   assert.match(JSON.parse(refused).error?.message ?? '', /^Blocked: the question says "you"\./u);
   assert.equal(JSON.parse(unanswered).error?.message, UNANSWERED_QUESTION, 'the control reached OpenCode, which asked nobody');
   assert.equal(sent.shift()?.hook_event_name, 'SessionStart');
+  // The prompt helper's payload: the session, with no event name, and no reply, since none came before the prompt.
+  const helper = sent.shift();
+  assert.deepEqual(Object.keys(helper ?? {}).sort(), ['cwd', 'opencode', 'session_id']);
   assert.equal(sent.length, ASK_CALLS.length);
   const session = sent[0].session_id;
+  assert.ok(helper.cwd === dir && helper.session_id === session, 'the prompt helper ran for the root session');
   assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
   const version = proofVersion(sent[0].opencode?.version);
   return ASK_CALLS.map(([tool, input], i) => {

@@ -380,9 +380,10 @@ asks for and never that a callback is live:
   took effect. That path is named uncovered rather than claimed about, so neither a recipe nor a check may call the
   checks live.
 
-After that clause the warning names each guard no route runs on that install: on the default, every tool guard and the
-question, agent-dispatch and worktree-entry checks; on the opt-in, only the agent-dispatch and worktree-entry checks,
-since no install routes them. It reads both lists from the route registry, and names the paths no install covers.
+After that clause the warning names each guard the route registry of the plugin copy running the check leaves
+unrouted on that install, since OpenCode may load another revision: on the default, every tool guard and the question,
+agent-dispatch and worktree-entry checks; on the opt-in, only the agent-dispatch and worktree-entry checks. A hooks file
+it cannot read is named as such. It also names the paths no install covers.
 
 Every state ends with "Work there only in a task worktree", and how it goes on depends on the state. The default ends
 "and never merge from it", as it always did. The opt-in, and an install whose answer could not be read, end "and merge

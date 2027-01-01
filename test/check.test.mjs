@@ -525,7 +525,7 @@ const UNGUARDED = new RegExp(`^warning: OpenCode is set up here, and ${escaped(O
 const unguardedCount = (stderr) => stderr.match(new RegExp(UNGUARDED.source, 'gmu'))?.length ?? 0;
 const unguardedLine = (stderr) => stderr.split('\n').find((line) => UNGUARDED.test(line)) ?? '';
 // The scripts the warning names as not running, read back from the line.
-const namedUnrun = (line) => /The guards that do not run on it[^:]*: ([^.]+(?:\.mjs(?:, [^.]+\.mjs)*))\./u.exec(line)?.[1].split(', ') ?? [];
+const namedUnrun = (line) => /The guards this copy of the plugin leaves unrouted there[^:]*: ([^.]+(?:\.mjs(?:, [^.]+\.mjs)*))\./u.exec(line)?.[1].split(', ') ?? [];
 
 // The three install states of this host's optional guards, each checked on its own, since one answer for all three is
 // how a reader takes a configured option for a running one (docs/providers/opencode.md#limits). The check reads config
@@ -567,8 +567,8 @@ test('check reports the default install, an opted-in install and a setup that re
   }
   // What each state says of itself, from the entry's `options` alone (lib/hosts/opencode-setup.mjs sessionGuardsOption):
   // the two states a config file can tell apart print different clauses, and neither says a callback is live.
-  assert.match(reported.default, /under the same gaps\. This install asks for none of them\. The guards that do not run on it: /u);
-  assert.match(reported.optedIn, /under the same gaps\. This install asks for them, which no config file can show took effect\. The guards that do not run on it even once its setup registered: /u);
+  assert.match(reported.default, /under the same gaps\. This install asks for none of them\. The guards this copy of the plugin leaves unrouted there: /u);
+  assert.match(reported.optedIn, /under the same gaps\. This install asks for them, which no config file can show took effect\. The guards this copy of the plugin leaves unrouted there even once its setup registered: /u);
   assert.notEqual(reported.optedIn, reported.default, 'an opted-in install no longer reports as the default one');
   // State 3 keeps no clause of its own, and this is not a gap left unnoticed: whether a registration took effect is in
   // no config file, so an opt-in whose setup registered nothing reports as the opt-in it is written as. The line above
@@ -622,14 +622,44 @@ test('check names each OpenCode guard that does not run, for the default install
 test('a row added to a copy of SESSION_GUARDS changes the opt-in warning', async () => {
   const { GUARDS, SESSION_GUARDS } = await import('../plugins/aidrian/opencode/routes.mjs');
   const { unguardedWarnings } = await import('../plugins/aidrian/lib/tracker-check.mjs');
-  const host = (registry) => ({ ...OPENCODE, capabilities: { ...OPENCODE.capabilities, setUp: () => true,
-    sessionGuardsOption: () => ({ sessionGuards: 'on', unread: [] }), guardRoutes: { ...OPENCODE.capabilities.guardRoutes, registry } } });
-  const [before] = unguardedWarnings({ env: {}, hosts: [host({ GUARDS, SESSION_GUARDS })], root: '/' });
+  const host = (sessionGuards) => ({ ...OPENCODE, capabilities: { ...OPENCODE.capabilities, setUp: () => true,
+    sessionGuardsOption: () => ({ sessionGuards: 'on', unread: [] }), guardRoutes: { ...OPENCODE.capabilities.guardRoutes, guards: GUARDS, sessionGuards } } });
+  const [before] = unguardedWarnings({ env: {}, hosts: [host(SESSION_GUARDS)], root: '/' });
   const added = [...SESSION_GUARDS, { event: 'PreToolUse', script: 'hook-agent-pre.mjs', fixture: 'agent-pre' }];
-  const [after] = unguardedWarnings({ env: {}, hosts: [host({ GUARDS, SESSION_GUARDS: added })], root: '/' });
+  const [after] = unguardedWarnings({ env: {}, hosts: [host(added)], root: '/' });
   assert.notEqual(after, before);
   assert.deepEqual(namedUnrun(before).toSorted(), ['hook-agent-pre.mjs', 'hook-enter-worktree.mjs']);
   assert.deepEqual(namedUnrun(after), ['hook-enter-worktree.mjs']);
+});
+
+// The adapter's rows are the bridge's own: the leaf the adapter imports is the one the bridge's registry re-exports.
+test('the OpenCode adapter reads the route rows the bridge runs by', async () => {
+  const routes = await import('../plugins/aidrian/opencode/routes.mjs');
+  assert.equal(OPENCODE.capabilities.guardRoutes.guards, routes.GUARDS);
+  assert.equal(OPENCODE.capabilities.guardRoutes.sessionGuards, routes.SESSION_GUARDS);
+  assert.equal(OPENCODE.capabilities.guardRoutes.standIns, routes.STAND_INS);
+});
+
+// A hooks file the check cannot read is named as the read that failed, never rendered as a list with nothing in it, and
+// the rest of the warning, its clause and its ending, stays as it is.
+test('the OpenCode warning names a hooks file it could not read instead of dropping the guard list', async (t) => {
+  const { unguardedWarnings } = await import('../plugins/aidrian/lib/tracker-check.mjs');
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-check-manifest-')));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const host = { ...OPENCODE, capabilities: { ...OPENCODE.capabilities, setUp: () => true, sessionGuardsOption: () => ({ sessionGuards: 'off', unread: [] }) } };
+  const invalid = path.join(dir, 'hooks.json');
+  writeFileSync(invalid, '{ "hooks": ');
+  const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist']];
+  for (const [manifest, why] of cases) {
+    const [line] = unguardedWarnings({ env: {}, hosts: [host], root: '/', manifest });
+    assert.ok(line.includes(` Which guards this copy of the plugin leaves unrouted there is unknown: its hooks file ${manifest} could not be read (${why}).`), line);
+    assert.deepEqual(namedUnrun(line), [], 'no list is named off a file that was not read');
+    assert.ok(line.includes('This install asks for none of them.'), 'the clause stays');
+    assert.ok(line.endsWith(` ${OFF_ENDING}`), 'the ending stays');
+  }
+  const [read] = unguardedWarnings({ env: {}, hosts: [host], root: '/' });
+  assert.doesNotMatch(read, /could not be read/u, 'the copy`s own hooks file is read');
+  assert.ok(namedUnrun(read).length > 0, read);
 });
 
 // Each state's ending, read from the function with the state alone varied: the default install keeps its ending byte

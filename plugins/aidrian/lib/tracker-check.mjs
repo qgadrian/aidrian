@@ -13,6 +13,7 @@
 // loads keeps auto-merge off (test/auto-merge-guard.test.mjs), which the inventory's own readers have no part in.
 
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { nameMatches } from './agent-gates.mjs';
 import { canBlock } from './hook-result.mjs';
@@ -140,56 +141,48 @@ function guardsAsked(host, ask) {
   return { state: 'unknown', clause: ` Its config ${files.length ? files.join(', ') : 'files'} could not be read, so whether this install asks for them is unknown.` };
 }
 
-// The blocking scripts of this plugin's hooks.json, as { event, script } in the order it lists them: each hook of an
-// event whose exit 2 refuses what it runs on (lib/hook-result.mjs canBlock). Null when the file cannot be read, so a
-// caller names no script rather than a list it did not read.
-function blockingScripts() {
-  try {
-    const { hooks } = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'));
-    return Object.entries(hooks).filter(([event]) => canBlock(event)).flatMap(([event, groups]) => groups.flatMap((group) =>
-      group.hooks.map((hook) => /\/scripts\/([\w-]+\.mjs)\b/u.exec(hook.command)?.[1]).filter(Boolean).map((script) => ({ event, script }))));
-  } catch {
-    return null;
-  }
-}
+// This copy's hooks.json, which lists the hooks the guard lists below are read against.
+export const HOOKS_MANIFEST = fileURLToPath(new URL('../hooks/hooks.json', import.meta.url));
 
-// Each host's route registry (`capabilities.guardRoutes.registry`, a module URL), loaded once with this file: it exports
-// `GUARDS`, the rows a default install routes, and `SESSION_GUARDS`, the rows an install that asks for the session
-// guards routes once its setup registered, each `{ event, script }`. The adapter names the module and imports nothing
-// of it, since an adapter imports only leaf modules (test/host-coupling.test.mjs). A registry that cannot load is
-// null, and its host's warning names no script.
-const REGISTRIES = new Map();
-for (const href of new Set(HOSTS.map((host) => host.capabilities?.guardRoutes?.registry).filter((each) => typeof each === 'string'))) {
+// The blocking scripts of the hooks.json at `manifest`, as { scripts } with each { event, script } in the order it lists
+// them: each hook of an event whose exit 2 refuses what it runs on (lib/hook-result.mjs canBlock). A file that cannot be
+// read or holds no such list is { why }, so a caller says the read failed rather than naming no script as if none.
+function blockingScripts(manifest) {
   try {
-    REGISTRIES.set(href, await import(href));
-  } catch {
-    REGISTRIES.set(href, null);
+    const { hooks } = JSON.parse(readFileSync(manifest, 'utf8'));
+    return { scripts: Object.entries(hooks).filter(([event]) => canBlock(event)).flatMap(([event, groups]) => groups.flatMap((group) =>
+      group.hooks.map((hook) => /\/scripts\/([\w-]+\.mjs)\b/u.exec(hook.command)?.[1]).filter(Boolean).map((script) => ({ event, script })))) };
+  } catch (error) {
+    return { why: error instanceof SyntaxError ? 'it is no JSON document' : error?.code === 'ENOENT' ? 'it does not exist' : error instanceof TypeError ? 'it lists no hooks by event' : 'it could not be read' };
   }
 }
 
 // The blocking scripts of hooks.json no route of `host` runs on an install in `state`, in hooks.json's order, each
-// named once: a default install, and one whose option could not be read, against `GUARDS`; one that asks, against
-// `SESSION_GUARDS`, the most it can route. A script the adapter lists in `guardRoutes.standIns` runs through a stand-in
-// of its own, never refuses there, and is no guard that does not run. Null for a host with no registry, or one that
-// did not load, so its warning stays as it was.
-export function unroutedGuards(host, state, { scripts = blockingScripts() } = {}) {
+// named once: a default install, and one whose option could not be read, against `guardRoutes.guards`; one that asks,
+// against `guardRoutes.sessionGuards`, the most it can route. Each row is { event, script }, and the adapter takes them
+// from a leaf module of its host's bridge. A script in `guardRoutes.standIns` runs through a stand-in of its own, never
+// refuses there, and is no guard that does not run. Null for a host with no such rows, so its warning stays as it was.
+export function unroutedGuards(host, state, scripts) {
   const routes = host.capabilities?.guardRoutes;
-  const registry = typeof routes?.registry === 'string' ? REGISTRIES.get(routes.registry) : routes?.registry;
-  const rows = state === 'on' ? registry?.SESSION_GUARDS : registry?.GUARDS;
+  const rows = state === 'on' ? routes?.sessionGuards : routes?.guards;
   if (!Array.isArray(rows) || !Array.isArray(scripts)) return null;
   const standIns = new Set(Array.isArray(routes.standIns) ? routes.standIns : []);
   const routed = ({ event, script }) => rows.some((row) => row?.event === event && row?.script === script);
   return [...new Set(scripts.filter((each) => !standIns.has(each.script) && !routed(each)).map(({ script }) => script))];
 }
 
-// The sentence naming those scripts, worded for what the install asks for: none names a script that runs.
+// The sentence naming those scripts, worded for what the install asks for: none names a script that runs. The lists
+// are this copy's, the one running the check, and OpenCode may load another revision, so the lead says whose they are.
 const UNROUTED_LEAD = {
-  off: 'The guards that do not run on it',
-  on: 'The guards that do not run on it even once its setup registered',
-  unknown: 'The guards that do not run on it without that option',
+  off: 'The guards this copy of the plugin leaves unrouted there',
+  on: 'The guards this copy of the plugin leaves unrouted there even once its setup registered',
+  unknown: 'The guards this copy of the plugin leaves unrouted there without that option',
 };
-function unroutedSentence(host, state) {
-  const scripts = state ? unroutedGuards(host, state) : null;
+function unroutedSentence(host, state, manifest) {
+  if (!state || !Array.isArray(host.capabilities?.guardRoutes?.guards)) return '';
+  const read = blockingScripts(manifest);
+  if (read.why) return ` Which guards this copy of the plugin leaves unrouted there is unknown: its hooks file ${manifest} could not be read (${read.why}).`;
+  const scripts = unroutedGuards(host, state, read.scripts);
   return scripts?.length ? ` ${UNROUTED_LEAD[state]}: ${scripts.join(', ')}.` : '';
 }
 
@@ -209,11 +202,11 @@ function warningEnding(state, doc) {
 // (`capabilities.unguarded`, { what, doc }), whether a tracker is on or not. The probe reads files alone, so the check
 // gives one answer whichever host's shell runs it; the clause after `what` says what that install asks for, the next
 // sentence names each guard of hooks.json its routes leave unrun on such an install, and the ending follows from both.
-export function unguardedWarnings({ env = process.env, hosts = HOSTS, root } = {}) {
+export function unguardedWarnings({ env = process.env, hosts = HOSTS, root, manifest = HOOKS_MANIFEST } = {}) {
   return hosts.filter((host) => typeof host.capabilities?.unguarded?.what === 'string' && probedSetUp(host, { env, root }))
     .map((host) => {
       const { state, clause } = guardsAsked(host, { env, root });
-      return `${host.name} is set up here, and ${host.capabilities.unguarded.what}.${clause}${unroutedSentence(host, state)} ` +
+      return `${host.name} is set up here, and ${host.capabilities.unguarded.what}.${clause}${unroutedSentence(host, state, manifest)} ` +
         warningEnding(state, host.capabilities.unguarded.doc);
     });
 }

@@ -5320,9 +5320,9 @@ one consistent host version throughout each run.
   ([what a run did not run](../test-processes.md#what-a-run-did-not-run)). Read a probe's claim from the cases that ran.
 - Tool checks require explicit opt-in. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks in a disposable project.
   `aidrian check` detects configuration but cannot certify active callbacks. It names each blocking script of
-  `hooks.json` that the [route registry](#hooks) leaves unrun on the install it reads — `GUARDS` on a default install,
-  `SESSION_GUARDS` where an entry asks for `sessionGuards: true` — never the prompt hook or the compaction checklist,
-  which run through stand-ins that never refuse, and the paths no install covers: independent shells, later plugins and
+  its own copy's `hooks.json` that its [route registry](#hooks) leaves unrouted on the install it reads, which OpenCode
+  may run at another revision — `GUARDS` on a default install, `SESSION_GUARDS` where an entry asks for
+  `sessionGuards: true`, never a stand-in — and the paths no install covers: independent shells, later plugins and
   a setup that registered nothing. On a default install it ends: work there only in a task worktree, and never merge
   from it. Where the install asks for the guards, or its answer could not be read, it ends that a merge from it waits on
   `aidrian pr auto-merge --check --json`, which refuses on this host unless a guard of a registered setup judged a call

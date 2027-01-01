@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { GUARDS, SESSION_GUARDS, STAND_INS } from '../../opencode/guard-rows.mjs';
 import { foldPath } from '../fs.mjs';
 import { attachCommand, attachLine, findLine, sessionEnded, startBackground, startFolder, stopBackground, stopLine } from './opencode-background.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
@@ -423,16 +424,10 @@ export default {
     // install asks for and never that a callback is live, which no config file holds; an install whose setup registered
     // nothing is therefore the opt-in it is written as, and `unguarded.what` names that path uncovered.
     sessionGuardsOption,
-    // The route registry the bridge runs by, opencode/routes.mjs, named and never imported here, since an adapter imports
-    // only leaf modules: `aidrian check` loads it and names each blocking script of hooks.json that its `GUARDS`, or its
-    // `SESSION_GUARDS` where `sessionGuardsOption` answers 'on', leaves unrouted (lib/tracker-check.mjs unroutedGuards).
-    // `standIns` are the blocking scripts the bridge runs another way and that never refuse there, so no warning names
-    // them: the prompt hook through the prompt helper (opencode/session-hooks.mjs), and the compaction checklist,
-    // which the bridge adds on `compaction` itself.
-    guardRoutes: {
-      registry: new URL('../../opencode/routes.mjs', import.meta.url).href,
-      standIns: Object.freeze(['hook-prompt.mjs', 'hook-compact.mjs']),
-    },
+    // The bridge's route rows and stand-ins, from the leaf opencode/guard-rows.mjs that opencode/routes.mjs re-exports:
+    // `aidrian check` names each blocking script of hooks.json that `guards`, or `sessionGuards` where
+    // `sessionGuardsOption` answers 'on', leaves unrouted, and no stand-in (lib/tracker-check.mjs unroutedGuards).
+    guardRoutes: { guards: GUARDS, sessionGuards: SESSION_GUARDS, standIns: STAND_INS },
     // The plugin entries those same config files order after this plugin's, `laterPlugins({ env, root })`
     // (opencode-setup.mjs): one of them loads after this plugin, where a call's `tool` and `input` are both still
     // mutable once the guards have answered, which is the path `unguarded.what` names as `later plugins`.

@@ -12,10 +12,14 @@ import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { inboxPath, lessons, pluginInboxPath } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { CHILD_SEND_BACKS } from '../plugins/aidrian/lib/child-send-backs.mjs';
 import { BUDGET_CAUSES } from '../plugins/aidrian/lib/deadline.mjs';
-import { deliverySignal, denialSignal, forgetDenials, noteDenial, recordSignal, REPEATED_DENIALS, roundLimitSignal } from '../plugins/aidrian/lib/lesson-signals.mjs';
+import { SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import {
+  agentOwner, deliverySignal, denialSignal, forgetDenials, heldKey, idleChildrenSignal, keyCauses, noteDenial, recordSignal, REPEATED_DENIALS, roundLimitSignal, sendBackLesson,
+} from '../plugins/aidrian/lib/lesson-signals.mjs';
 import { projectAt, projectId, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { shellWord } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
+import { cliCall } from './cli-call.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -62,7 +66,7 @@ test('each signal names its key, tier, and target; a plugin agent is the plugin\
   assert.deepEqual(
     { ...plugin, title: undefined },
     {
-      key: 'delivery-check:aidrian:planning-agent', tier: 'P2', kind: 'bug', target: 'plugin', title: undefined,
+      key: 'sent-back:missing_file:aidrian:planning-agent', old: 'delivery-check:aidrian:planning-agent', tier: 'P2', kind: 'bug', target: 'plugin', title: undefined,
       note: 'aidrian:planning-agent presented plans/x.md as written, and it did not exist.', evidence: ['dispatch log: agent a1'], session: 's1', agent: 'aidrian:planning-agent',
     },
   );
@@ -74,6 +78,79 @@ test('each signal names its key, tier, and target; a plugin agent is the plugin\
   const rounds = roundLimitSignal({ repo: 'acme/notes', pr: 42, maxRounds: 10, rounds: 11 });
   assert.deepEqual([rounds.key, rounds.once, rounds.target, rounds.evidence], ['review-rounds', 'acme/notes#42@11', 'project', ['https://github.com/acme/notes/pull/42']]);
   assert.match(rounds.note, /^Pull request #42 in acme\/notes reached 10 bot review rounds\./);
+});
+
+// One failure once held two keys and one key sat in two inboxes: the stop hook filed every delivery send-back under
+// delivery-check:<agent>, so a fix for a missing file was judged by handoff send-backs too.
+test('sendBackLesson gives each send-back cause one key and one inbox owner', () => {
+  const row = (cause, agent, key, target, kind, old) => [cause, agent, { tier: 'P2', kind, target, key, old }];
+  const table = ['aidrian:planner', 'planner'].flatMap((agent) => {
+    const owner = agent.startsWith('aidrian:') ? 'plugin' : 'project';
+    return [
+      row('background', agent, `idle-with-children:${agent}`, 'plugin', 'gap', null),
+      row('missing_file', agent, `sent-back:missing_file:${agent}`, owner, 'bug', `delivery-check:${agent}`),
+      row('handoff', agent, `sent-back:handoff:${agent}`, owner, 'bug', `delivery-check:${agent}`),
+      row('marker', agent, `sent-back:marker:${agent}`, owner, 'bug', `delivery-check:${agent}`),
+      row('evidence', agent, `sent-back:evidence:${agent}`, owner, 'bug', `delivery-check:${agent}`),
+      row('unrecorded', agent, `delivery-check:${agent}`, owner, 'bug', null),
+    ];
+  });
+  assert.deepEqual(table.map(([cause, agent]) => [cause, agent, sendBackLesson(cause, agent)]), table);
+  assert.deepEqual(table.map(([cause]) => cause).slice(0, 6), Object.keys(SEND_BACK_CAUSES), 'every cause the dispatch log knows');
+  assert.equal(sendBackLesson('tests', 'planner'), null);
+  assert.equal(sendBackLesson('toString', 'planner'), null);
+  assert.deepEqual([agentOwner('aidrian:planner'), agentOwner('planner')], ['plugin', 'project']);
+
+  assert.deepEqual(keyCauses('delivery-check:planner', 'planner'), ['missing_file', 'handoff', 'marker', 'evidence', 'unrecorded']);
+  assert.deepEqual(keyCauses('idle-with-children:aidrian:planner', 'aidrian:planner'), ['background']);
+  for (const cause of ['missing_file', 'handoff', 'marker', 'evidence']) assert.deepEqual(keyCauses(`sent-back:${cause}:planner`, 'planner'), [cause]);
+  assert.deepEqual([keyCauses('sent-back:evidence:planner', 'fixer'), keyCauses('hook-deny:git-amend', 'planner')], [[], []]);
+
+  const targets = new Map();
+  for (const [cause, agent] of table) {
+    const { key, target } = sendBackLesson(cause, agent);
+    targets.set(key, new Set([...(targets.get(key) ?? []), target]));
+  }
+  assert.deepEqual([...targets].filter(([, held]) => held.size !== 1), [], 'no key sits in two inboxes');
+  assert.equal(targets.size, table.length, 'no two causes of one agent share a key');
+
+  const idle = idleChildrenSignal({ agentType: 'planner', children: [{ id: 'b1', type: 'shell' }] });
+  assert.deepEqual([idle.key, idle.target, idle.kind, idle.old], ['idle-with-children:planner', 'plugin', 'gap', null]);
+  assert.deepEqual(
+    [deliverySignal({ agentType: 'planner', missing: ['a.md'] }).key, deliverySignal({ agentType: 'planner', missing: [], unwritten: ['/s/h.json'] }).key,
+      deliverySignal({ agentType: 'planner', missing: ['a.md', '/s/h.json'], unwritten: ['/s/h.json'] }).key],
+    ['sent-back:missing_file:planner', 'sent-back:handoff:planner', 'sent-back:missing_file:planner'],
+  );
+  assert.deepEqual(
+    [heldKey([], { key: 'k', old: 'o' }), heldKey([{ key: 'o' }], { key: 'k', old: 'o' }), heldKey([{ key: 'o' }, { key: 'k' }], { key: 'k', old: 'o' }), heldKey([{ key: 'o' }], { key: 'k', old: null })],
+    ['k', 'o', 'k', 'k'],
+  );
+});
+
+// An agent whose delivery send-backs were filed under delivery-check:<agent> before each cause had a key keeps them on
+// that lesson, open or resolved, so its triage and its fix are not split across two lessons.
+test('recordSignal keeps a delivery occurrence on an old delivery-check lesson until the cause has its own', async (t) => {
+  const { proj, all } = project(t);
+  const signal = (agentType) => deliverySignal({ agentType, missing: ['x.md'] });
+  const rows = () => readFileSync(inboxPath(proj), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+
+  assert.equal(recordSignal(proj, signal('fresh')).key, 'sent-back:missing_file:fresh', 'an empty inbox starts a lesson of the cause');
+  recordSignal(proj, { ...signal('planner'), ...sendBackLesson('unrecorded', 'planner') }, { now: new Date(Date.now() - 120_000) });
+  assert.equal(recordSignal(proj, signal('planner'), { now: new Date(Date.now() - 60_000) }).key, 'delivery-check:planner');
+  const old = all().find((lesson) => lesson.key === 'delivery-check:planner');
+  assert.equal(old.seen, 2, 'seen again on the open old lesson');
+  const resolved = await cliCall(['lesson', 'resolve', old.id, '--outcome', 'mechanism', '--link', 'abc1234'], { cwd: proj.root });
+  assert.equal(resolved.status, 0, resolved.stderr);
+  assert.equal(all().find((lesson) => lesson.key === 'delivery-check:planner').status, 'resolved');
+  recordSignal(proj, signal('planner'), { now: new Date(Date.now() + 60_000) });
+  const reopened = all().find((lesson) => lesson.key === 'delivery-check:planner');
+  assert.deepEqual([reopened.status, reopened.reopened, reopened.seen], ['open', 1, 3], 'an occurrence after its fix reopens the old lesson');
+
+  recordSignal(proj, { ...signal('both'), ...sendBackLesson('unrecorded', 'both') });
+  recordSignal(proj, { ...signal('both'), old: null });
+  assert.equal(recordSignal(proj, signal('both')).key, 'sent-back:missing_file:both', 'an inbox that holds both keys takes the new one');
+  assert.deepEqual(all().filter((lesson) => lesson.key.endsWith(':both')).map((lesson) => [lesson.key, lesson.seen]), [['delivery-check:both', 1], ['sent-back:missing_file:both', 2]]);
+  assert.deepEqual(rows().filter((row) => Object.hasOwn(row, 'old')), [], 'no row holds an old field');
 });
 
 test('a signal dedupes by its key, reopens a fix it recurs after, and stays off when the project turns signals off', (t) => {
@@ -255,11 +332,11 @@ test('a delivery-check send-back becomes a lesson for that agent type; the secon
   assert.deepEqual(
     [...all(), ...plugin()].map((lesson) => [lesson.key, lesson.target, lesson.seen, lesson.evidence, lesson.project !== null]),
     [
-      ['delivery-check:planner', 'project', 2, ['dispatch log: agent a1'], false],
-      ['delivery-check:aidrian:planning-agent', 'plugin', 1, ['dispatch log: agent a1'], true],
+      ['sent-back:missing_file:planner', 'project', 2, ['dispatch log: agent a1'], false],
+      ['sent-back:missing_file:aidrian:planning-agent', 'plugin', 1, ['dispatch log: agent a1'], true],
     ],
   );
-  assert.deepEqual(plugin().map((lesson) => lesson.key), ['delivery-check:aidrian:planning-agent'], 'the plugin agent\'s lesson is in the plugin\'s inbox');
+  assert.deepEqual(plugin().map((lesson) => lesson.key), ['sent-back:missing_file:aidrian:planning-agent'], 'the plugin agent\'s lesson is in the plugin\'s inbox');
 });
 
 // Claude Code starts an idle subagent again with its background agent's report, and tells the subagent's own dispatcher it
@@ -384,7 +461,7 @@ test('a pending handoff the report names on a delivery line is not missing; anot
   assert.match(other.stderr, /^Your report names `out\/notes\.md`, which does not exist\./u);
   assert.ok(!other.stderr.includes(file), 'the pending handoff is not among the missing paths');
   assert.deepEqual([rows().at(-1).delivered, rows().at(-1).paths], ['missing', ['out/notes.md']], 'only the other path is a claim');
-  assert.deepEqual(plugin().map((lesson) => [lesson.key, lesson.note]), [['delivery-check:aidrian:product-manager', 'aidrian:product-manager presented out/notes.md as written, and it did not exist.']]);
+  assert.deepEqual(plugin().map((lesson) => [lesson.key, lesson.note]), [['sent-back:missing_file:aidrian:product-manager', 'aidrian:product-manager presented out/notes.md as written, and it did not exist.']]);
 });
 
 // A subagent transcript in Claude Code's shape: a background push and a resumed reviewer, each with the text result and the
@@ -501,7 +578,7 @@ test('a stop that names a missing file and leaves a task running is sent back on
 test('with telemetry off, a send-back is still a lesson, and it names no dispatch log row', async (t) => {
   const { all, call } = project(t, { version: 1, telemetry: { enabled: false } });
   assert.equal((await call('hook-subagent-stop.mjs', { session_id: 's1', agent_id: 'a1', agent_type: 'planner', last_assistant_message: 'Wrote out/x.json.', stop_hook_active: false })).status, 2);
-  assert.deepEqual(all().map((lesson) => [lesson.key, lesson.evidence]), [['delivery-check:planner', []]]);
+  assert.deepEqual(all().map((lesson) => [lesson.key, lesson.evidence]), [['sent-back:missing_file:planner', []]]);
 });
 
 test('signals write nothing with lessons.auto off, and the hooks still block', async (t) => {
@@ -519,8 +596,10 @@ test('a handoff left unwritten is filed as one the brief named, never as a file 
   const unwritten = deliverySignal({ agentType: 'aidrian:content-creator', missing: [], unwritten: ['/s/dispatch/x-content-creator.json'] });
   assert.equal(unwritten.note, 'aidrian:content-creator ended its turn with the handoff file its brief named, /s/dispatch/x-content-creator.json, unwritten: it gave no report to write there, or the hook\'s write failed.');
   assert.match(unwritten.title, /left the handoff file its brief named unwritten$/u);
+  assert.equal(unwritten.key, 'sent-back:handoff:aidrian:content-creator');
   const both = deliverySignal({ agentType: 'Explore', missing: ['a.md'], unwritten: ['/s/h.json'] });
   assert.match(both.note, /^Explore presented a\.md as written, and it did not exist\. Explore ended its turn with the handoff file its brief named, \/s\/h\.json, unwritten/u);
+  assert.equal(both.key, 'sent-back:missing_file:Explore', 'a missing file and an unwritten handoff at once file the missing file');
   const { dir, plugin, call } = project(t);
   const file = path.join(stateDir(projectAt(dir)), 'dispatch', 'docs-ANNOUNCE-content-creator.json');
   const transcript = path.join(dir, 'agent-c1.jsonl');
@@ -530,5 +609,6 @@ test('a handoff left unwritten is filed as one the brief named, never as a file 
   });
   assert.equal(sent.status, 2, 'no report to write sends the agent back for its handoff');
   assert.match(sent.stderr, /Your brief asks you to write your machine handoff to/u);
+  assert.deepEqual(plugin().map((lesson) => lesson.key), ['sent-back:handoff:aidrian:content-creator']);
   assert.deepEqual(plugin().map((lesson) => lesson.note), [`aidrian:content-creator ended its turn with the handoff file its brief named, ${file}, unwritten: it gave no report to write there, or the hook's write failed.`]);
 });

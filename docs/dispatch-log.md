@@ -974,9 +974,22 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
 - **Agents**, per agent type, over its dispatches and its runs with a known send-back: a problem when over `redispatchPercent`
   of its dispatches repeat a task, or the stop hook sent back over `sentBackPercent` of those runs. Fix: `agent-prompt`.
   The signal names the leading [send-back cause](hooks.md#send-back-causes), as `most often background task` and in
-  `--json` as `leading`, and the problem's summary names it with its check. The lesson is the agent's one sent-back
-  lesson, `delivery-check:<agent>`, as it was before rows named causes: another cause leading changes the summary's
-  words, never the lesson.
+  `--json` as `leading`, and the problem's summary names it with its check and its `cause` field holds it.
+  The problem takes the lesson of that cause, the key the [send-back causes table](hooks.md#send-back-causes) gives it,
+  so a fix for one cause is never judged by another: `background` is `idle-with-children:<agent>`, in the plugin's inbox
+  whatever the agent; `missing_file`, `handoff`, `marker`, and `evidence` are `sent-back:<cause>:<agent>`, in the
+  plugin's inbox for an `aidrian:` agent and the project's for any other; a cause not recorded is `delivery-check:<agent>`.
+  Each other recorded cause whose own share of the runs is over `sentBackPercent` is a `sent-back` problem of its own,
+  with its `cause`, its lesson, and a summary that ends `while another cause leads`.
+  Lessons filed before each cause had its own key keep matching the causes they stood for:
+
+  | Old key | Causes it covers |
+  | --- | --- |
+  | `delivery-check:<agent>` | `missing_file`, `handoff`, `marker`, `evidence`, and a cause not recorded |
+  | `idle-with-children:<agent>` | `background` |
+
+  When the inbox holds a lesson under `delivery-check:<agent>` and none under a cause's own key, that cause's problem
+  takes the old key as its `lesson.key`, so a capture joins that lesson; two causes that both reach it make one problem.
 - **Reviews**, over the reviewed pull requests merged in the window and the late findings checked: a problem when a pull request
   takes over `reviewRounds` rounds on average, or over `lateFindingPercent` of late findings sit on a line already reviewed.
   Fix: `round-cap`.
@@ -1023,14 +1036,21 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
 - **Fix** names a row of the `harness-health` skill's fix table, which says what to do and who does it. A test holds the two lists equal.
 
 `--prs N` reads at most N pull requests merged in the window, 20 by default, through `gh` as the reviews view does.
-`--json` prints `problems`, each with `kind`, `fix`, `subject` (the agent, doc, or rule, or `null`), `value`, `threshold`,
+`--json` prints `problems`, each with `kind`, `fix`, `subject` (the agent, doc, or rule, or `null`),
+`cause` (on a `sent-back` problem only, its send-back cause), `value`, `threshold`,
 `sample` (`n` and what it counts), `summary`, `lesson` (the `tier`, `kind`, `target`, and `key` for `aidrian lesson add`,
 or `null` when the problem is a lesson already), `resolved`, and `since_resolution`; `signals`, every signal with its `status`
 (`ok`, `problem`, `not_enough_data`, or `unavailable`) and its numbers; `thresholds`; and `coverage`, as the other views print it.
 When a resolved lesson holds the problem's `lesson.key`, in the [plugin's inbox](lessons.md#the-plugins-inbox) when its
 `lesson.target` is `plugin` and in the project's otherwise, `resolved` names it (`id`, `at`, `outcome`) and `since_resolution`
 judges the same problem on the rows dated after that resolution alone, as `n` and `status`: the window can hold the failures
-that led to the fix, which say nothing about whether it held. A resolution before the window leaves the problem as judged,
+that led to the fix, which say nothing about whether it held. A sent-back problem is judged there by the causes its
+`lesson.key` covers alone, as the table above gives them, over every run of the agent since the resolution, whether
+it falls in the window or before it, so its verdict is the same wherever the window starts and whichever cause leads;
+the log's retention bounds those runs. A resolved cause that the runs since its resolution put over `sentBackPercent`
+again is a `sent-back` problem even when another cause leads the window and no problem carries it, with `resolved`
+and `since_resolution` set and a summary that names the resolution's date.
+For any other problem, a resolution before the window leaves the problem as judged,
 and the reviews cannot be split by time, so after a resolution inside the window they are `unavailable`. Both are `null`
 when no resolved lesson holds the key.
 Every verdict compares unrounded numbers; the page rounds only what it prints, to a tenth of a percent where a whole one

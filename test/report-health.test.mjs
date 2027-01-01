@@ -141,7 +141,7 @@ test('summarizeHealth ranks the problems worst first, each with its value, thres
   const byKind = Object.fromEntries(problems.map((item) => [item.kind, item]));
   assert.deepEqual(byKind.redispatch.lesson, { tier: 'P2', kind: 'improvement', target: 'plugin', key: 'health:redispatch:aidrian:explorer' });
   // The problems the plugin already records as automatic lessons take those lessons' keys and labels.
-  assert.deepEqual(byKind['sent-back'].lesson, { tier: 'P2', kind: 'bug', target: 'plugin', key: 'delivery-check:aidrian:explorer' });
+  assert.deepEqual(byKind['sent-back'].lesson, { tier: 'P2', kind: 'bug', target: 'plugin', key: 'sent-back:missing_file:aidrian:explorer' });
   assert.deepEqual(byKind['deny-hot-spot'].lesson, { tier: 'P2', kind: 'gap', target: 'plugin', key: 'hook-deny:git-amend' });
   assert.deepEqual(byKind['review-rounds'].lesson, { tier: 'P2', kind: null, target: 'project', key: 'review-rounds' });
   assert.equal(byKind['p1-lesson'].lesson, null, 'a lesson problem is a lesson already');
@@ -221,7 +221,7 @@ test('summarizeHealth: a run that named a missing file before stop rows recorded
   assert.match(formatHealth(enough, { file: 'f', since: '30d', skipped: 0 }), /\n {4}planner: .*, 20% sent back \(n=5, 2 unknown; most often missing file\)\n/);
 });
 
-test('summarizeHealth names the leading cause of the send-backs, and keeps one sent-back lesson an agent whatever the cause', () => {
+test('summarizeHealth names the leading cause of the send-backs, and gives the sent-back problem the lesson of its leading cause', () => {
   // aidrian:fixer: 5 runs, 3 sent back for a background task, 1 for a handoff marker, and 1 before rows named causes.
   const rows = [
     ...['f1', 'f2', 'f3'].flatMap((task) => run('aidrian:fixer', 's9', task, { sentBack: true, cause: 'background' })),
@@ -229,20 +229,160 @@ test('summarizeHealth names the leading cause of the send-backs, and keeps one s
     ...run('aidrian:fixer', 's9', 'f5', { sentBack: true, cause: null }),
   ];
   const health = (list) => summarizeHealth({ rows: list, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() });
-  const lesson = (agentType) => ({ tier: 'P2', kind: 'bug', target: agentType.startsWith('aidrian:') ? 'plugin' : 'project', key: `delivery-check:${agentType}` });
   const [background] = health(rows).problems.filter((item) => item.kind === 'sent-back');
   assert.equal(background.summary, 'aidrian:fixer: the stop hook sent back 5 of 5 runs (100%), over 10%; the leading cause, in 3 runs: background task, from the background check.');
   assert.doesNotMatch(background.summary, /delivery check/u);
   assert.match(formatHealth(health(rows), { file: 'f', since: '30d' }), /\n {4}aidrian:fixer: .*, 100% sent back \(n=5; most often background task\)\n/);
-  // Another cause leading changes the words, never the lesson: the agent's one sent-back lesson, as before rows named causes.
   const marker = [...rows.slice(6), ...['f6', 'f7'].flatMap((task) => run('aidrian:fixer', 's9', task, { sentBack: true, cause: 'marker' }))];
   const [byMarker] = health(marker).problems.filter((item) => item.kind === 'sent-back');
   assert.match(byMarker.summary, /the leading cause, in 3 runs: handoff marker, from the marker check\.$/u);
-  assert.deepEqual([background.lesson, byMarker.lesson], [lesson('aidrian:fixer'), lesson('aidrian:fixer')]);
   const legacy = ['f8', 'f9'].flatMap((task) => run('code-reviewer', 's9', task, { sentBack: true, cause: null }));
   const [unrecorded] = health([...legacy, ...['g1', 'g2', 'g3'].flatMap((task) => run('code-reviewer', 's9', task))]).problems;
   assert.equal(unrecorded.summary, 'code-reviewer: the stop hook sent back 2 of 5 runs (40%), over 10%; the leading cause, in 2 runs: cause not recorded.');
-  assert.deepEqual(unrecorded.lesson, lesson('code-reviewer'));
+  // Each cause leading, for a plugin agent and a project agent: the problem carries that cause and that cause's lesson.
+  // Background stays the stop hook's own background lesson, in the plugin's inbox whoever the agent.
+  const expected = (cause, agent) => {
+    const owner = agent.startsWith('aidrian:') ? 'plugin' : 'project';
+    return {
+      background: { tier: 'P2', kind: 'gap', target: 'plugin', key: `idle-with-children:${agent}` },
+      missing_file: { tier: 'P2', kind: 'bug', target: owner, key: `sent-back:missing_file:${agent}` },
+      handoff: { tier: 'P2', kind: 'bug', target: owner, key: `sent-back:handoff:${agent}` },
+      marker: { tier: 'P2', kind: 'bug', target: owner, key: `sent-back:marker:${agent}` },
+      evidence: { tier: 'P2', kind: 'bug', target: owner, key: `sent-back:evidence:${agent}` },
+      unrecorded: { tier: 'P2', kind: 'bug', target: owner, key: `delivery-check:${agent}` },
+    }[cause];
+  };
+  const causes = ['background', 'missing_file', 'handoff', 'marker', 'evidence', 'unrecorded'];
+  for (const agent of ['aidrian:fixer', 'fixer']) {
+    for (const cause of causes) {
+      const led = ['a', 'b', 'c', 'd', 'e'].flatMap((task) => run(agent, 's9', `${cause}-${task}`, { sentBack: task !== 'e', cause: cause === 'unrecorded' ? null : cause }));
+      const found = health(led).problems.filter((item) => item.kind === 'sent-back');
+      assert.deepEqual(found.map((item) => [item.cause, item.lesson]), [[cause, expected(cause, agent)]], `${agent} led by ${cause}`);
+    }
+  }
+});
+
+// The runs of `agentType` dated `hoursAgo`, one a cause: sent back for it, `false` for a run never sent back, `null`
+// for one sent back before rows named causes.
+let batch = 0;
+const runsAt = (agentType, hoursAgo, causes) => {
+  batch += 1;
+  return causes.flatMap((cause, i) => run(agentType, `b${batch}`, `b${batch}-${i}`, cause === false ? {} : { sentBack: true, cause }))
+    .map((row) => ({ ...row, ts: at(hoursAgo) }));
+};
+// A folded inbox that holds one lesson a key, each added 20 days ago and resolved `hoursAgo`.
+const resolvedInbox = (hoursAgo, ...keys) => fold(keys.flatMap((key, i) => [
+  { event: 'add', id: `cccc000${i}`, at: at(24 * 20), tier: 'P2', note: `Seen as ${key}`, key },
+  { event: 'resolve', id: `cccc000${i}`, at: at(hoursAgo), outcome: 'mechanism', link: 'abc1234' },
+])).lessons;
+const sentBackOf = (rows, lessons, { sinceMs = SINCE, pluginLessons } = {}) => summarizeHealth({
+  rows, sinceMs, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, lessons, pluginLessons, config: configWith(),
+}).problems.filter((item) => item.kind === 'sent-back');
+const byKey = (problems) => Object.fromEntries(problems.map((item) => [item.lesson.key, item]));
+const RESOLVED = 24 * 5;
+const BEFORE = 24 * 10;
+const AFTER = 48;
+
+test('summarizeHealth judges a resolved send-back lesson by its own cause alone', () => {
+  const lessons = resolvedInbox(RESOLVED, 'sent-back:missing_file:planner');
+  // Before the fix, 2 of 5 runs named a missing file. After it, 3 of 5 made a test claim with no run, and none named a missing file.
+  const before = runsAt('planner', BEFORE, ['missing_file', 'missing_file', false, false, false]);
+  const evidence = sentBackOf([...before, ...runsAt('planner', AFTER, ['evidence', 'evidence', 'evidence', false, false])], lessons);
+  const keys = byKey(evidence);
+  assert.deepEqual(Object.keys(keys).sort(), ['sent-back:evidence:planner', 'sent-back:missing_file:planner']);
+  assert.equal(keys['sent-back:evidence:planner'].cause, 'evidence');
+  assert.equal(keys['sent-back:evidence:planner'].resolved, null, 'the evidence cause has no lesson yet');
+  assert.deepEqual(keys['sent-back:missing_file:planner'].resolved, { id: 'cccc0000', at: at(RESOLVED), outcome: 'mechanism' });
+  assert.deepEqual(keys['sent-back:missing_file:planner'].since_resolution, { n: 5, status: 'ok' }, 'test-claim send-backs never judge the missing-file fix');
+  // Missing files again after the fix: the fix did not hold.
+  const again = sentBackOf([...before, ...runsAt('planner', AFTER, ['missing_file', 'missing_file', 'evidence', false, false])], lessons);
+  assert.deepEqual(byKey(again)['sent-back:missing_file:planner'].since_resolution, { n: 5, status: 'problem' });
+});
+
+test('summarizeHealth matches an old delivery-check lesson to the causes it stood for, and never to the background', () => {
+  const lessons = resolvedInbox(RESOLVED, 'delivery-check:planner');
+  const before = runsAt('planner', BEFORE, ['missing_file', 'missing_file', false, false, false]);
+  // After the fix, 3 of 5 runs were sent back for a background task: a cause the old key never covered.
+  const background = byKey(sentBackOf([...before, ...runsAt('planner', AFTER, ['background', 'background', 'background', false, false])], lessons));
+  assert.deepEqual(Object.keys(background).sort(), ['delivery-check:planner', 'idle-with-children:planner']);
+  assert.equal(background['idle-with-children:planner'].resolved, null, 'a background problem never finds the old delivery-check lesson');
+  assert.equal(background['delivery-check:planner'].cause, 'missing_file', 'the missing-file cause joins the old lesson');
+  assert.deepEqual(background['delivery-check:planner'].since_resolution, { n: 5, status: 'ok' });
+  // After the fix, 3 of 5 made a test claim with no run: the old lesson covered it, so the fix did not hold. The
+  // missing-file cause, over the threshold in the window too, holds the same key: one problem for it, the leading one.
+  const evidence = sentBackOf([...before, ...runsAt('planner', AFTER, ['evidence', 'evidence', 'evidence', false, false])], lessons);
+  assert.deepEqual(evidence.map((item) => [item.cause, item.lesson.key, item.resolved?.id, item.since_resolution]),
+    [['evidence', 'delivery-check:planner', 'cccc0000', { n: 5, status: 'problem' }]]);
+});
+
+test('summarizeHealth gives a resolved send-back lesson the same verdict wherever the window starts and whichever cause leads', () => {
+  const lessons = resolvedInbox(RESOLVED, 'sent-back:marker:planner');
+  // Before the fix, 2 of 5 runs; after it, 1 of 2 runs four days ago, before the last window starts, so a count clamped
+  // to that window would miss them.
+  const before = [...runsAt('planner', BEFORE, ['marker', 'marker', false, false, false]), ...runsAt('planner', 24 * 4, ['marker', false])];
+  // Two days ago, 2 of 8 runs hit the marker check again, with 1 test claim (the marker leads) or 5 (the test claim leads).
+  const after = {
+    marker: runsAt('planner', AFTER, ['marker', 'marker', 'evidence', false, false, false, false, false]),
+    evidence: runsAt('planner', AFTER, ['marker', 'marker', 'evidence', 'evidence', 'evidence', 'evidence', 'evidence', false]),
+  };
+  const windows = { before: SINCE, at: Date.parse(at(RESOLVED)), after: Date.parse(at(72)) };
+  const leaders = [];
+  for (const [lead, rows] of Object.entries(after)) {
+    for (const [name, sinceMs] of Object.entries(windows)) {
+      const problems = sentBackOf([...before, ...rows], lessons, { sinceMs });
+      leaders.push(problems[0].cause);
+      const marker = byKey(problems)['sent-back:marker:planner'];
+      assert.deepEqual([marker.resolved?.id, marker.since_resolution], ['cccc0000', { n: 10, status: 'problem' }], `${lead} leading, window ${name}`);
+    }
+  }
+  assert.ok(leaders.includes('marker') && leaders.includes('evidence'), `both causes led a window: ${leaders}`);
+});
+
+test('summarizeHealth reports a cause other than the leading one as its own problem', () => {
+  // A resolved test-claim lesson, over the threshold since its fix, while a handoff marker leads the window.
+  const evidenceFix = resolvedInbox(RESOLVED, 'sent-back:evidence:planner');
+  const rows = [...runsAt('planner', BEFORE, ['marker', 'marker', 'marker', 'marker', false]), ...runsAt('planner', AFTER, ['evidence', false, false, false, false])];
+  const since = sentBackOf(rows, evidenceFix);
+  assert.deepEqual(since.map((item) => [item.cause, item.lesson.key]), [['marker', 'sent-back:marker:planner'], ['evidence', 'sent-back:evidence:planner']]);
+  const [, evidence] = since;
+  assert.deepEqual([evidence.value, evidence.threshold, evidence.sample, evidence.resolved?.id, evidence.since_resolution],
+    [20, 10, { n: 5, of: 'runs with a known send-back' }, 'cccc0000', { n: 5, status: 'problem' }]);
+  assert.equal(evidence.summary, `planner: since its lesson was resolved on ${at(RESOLVED).slice(0, 10)}, the stop hook sent back 1 of 5 runs for test claim with no run (20%), over 10%.`);
+  assert.deepEqual(evidence.lesson, { tier: 'P2', kind: 'bug', target: 'project', key: 'sent-back:evidence:planner' });
+  // An unresolved test-claim cause over the threshold in the window, after a resolved marker fix.
+  const markerFix = resolvedInbox(RESOLVED, 'sent-back:marker:planner');
+  const unresolved = sentBackOf([...runsAt('planner', BEFORE, ['marker', 'marker', 'marker', false, false]), ...runsAt('planner', AFTER, ['evidence', 'evidence', false, false, false])], markerFix);
+  assert.deepEqual(unresolved.map((item) => [item.cause, item.lesson.key, item.resolved?.id ?? null, item.since_resolution]), [
+    ['marker', 'sent-back:marker:planner', 'cccc0000', { n: 5, status: 'ok' }],
+    ['evidence', 'sent-back:evidence:planner', null, null],
+  ]);
+  assert.equal(unresolved[1].summary, 'planner: the stop hook sent back 2 runs of 10 for test claim with no run, from the evidence check (20%), over 10%, while another cause leads.');
+  // Two causes that share the old delivery-check lesson, over the threshold since its fix together: one problem for the key.
+  const shared = sentBackOf([...runsAt('planner', BEFORE, ['background', 'background', 'background', 'background', false]),
+    ...runsAt('planner', AFTER, ['marker', 'evidence', false, false, false])], resolvedInbox(RESOLVED, 'delivery-check:planner'));
+  assert.deepEqual(shared.map((item) => [item.cause, item.lesson.key, item.since_resolution]), [
+    ['background', 'idle-with-children:planner', null],
+    ['marker', 'delivery-check:planner', { n: 5, status: 'problem' }],
+  ]);
+  assert.equal(shared[1].summary, `planner: since its lesson was resolved on ${at(RESOLVED).slice(0, 10)}, the stop hook sent back 2 of 5 runs ` +
+    'for missing file, handoff file, handoff marker, test claim with no run (40%), over 10%.');
+});
+
+test('summarizeHealth reads a send-back lesson in its owner`s inbox: the plugin`s for a plugin agent and for the background', () => {
+  const rows = (agent, cause) => [...runsAt(agent, BEFORE, [cause, cause, false, false, false]), ...runsAt(agent, AFTER, [false, false, false, false, false])];
+  const found = (agent, cause, key, inbox) => {
+    const lessons = resolvedInbox(RESOLVED, key);
+    const problems = sentBackOf(rows(agent, cause), inbox === 'plugin' ? [] : lessons, { pluginLessons: inbox === 'plugin' ? lessons : [] });
+    return byKey(problems)[key]?.resolved?.id ?? null;
+  };
+  assert.deepEqual([
+    found('aidrian:fixer', 'missing_file', 'sent-back:missing_file:aidrian:fixer', 'plugin'),
+    found('aidrian:fixer', 'missing_file', 'sent-back:missing_file:aidrian:fixer', 'project'),
+    found('planner', 'missing_file', 'sent-back:missing_file:planner', 'project'),
+    found('planner', 'missing_file', 'sent-back:missing_file:planner', 'plugin'),
+    found('planner', 'background', 'idle-with-children:planner', 'plugin'),
+    found('planner', 'background', 'idle-with-children:planner', 'project'),
+  ], ['cccc0000', null, 'cccc0000', null, 'cccc0000', null]);
 });
 
 test('the session cost trend excludes incomplete estimates separately from logged fallback but totals keep priced siblings', () => {

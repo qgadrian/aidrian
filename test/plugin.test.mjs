@@ -903,8 +903,11 @@ test('the ownership rule obliges the review loop and the ready step on every hos
   for (const host of ['Claude Code', 'Codex', 'OpenCode']) assert.doesNotMatch(duty, new RegExp(host, 'u'), `the duty is not scoped to ${host}`);
   // The condition is the gate's refusal and not the host's name: on OpenCode merging turns on this machine's install,
   // so a rule that said "barred outright, as on OpenCode" went stale the moment an install there asked for guards.
-  assert.match(rule.slice(merge), /where the gate refuses for the host alone, as in this repository's own OpenCode install, it reports the reviewed head for Adrian to merge\./u,
-    'a session the gate refuses still owns the draft to ready, and hands the head over');
+  // This repository's own install asks for session guards, so its OpenCode sessions merge on the gate's exit 0; a
+  // sentence that gave this install as the host-alone refusal told the live session here to hand over every merge.
+  assert.match(rule.slice(merge), /On OpenCode it does the same when the gate's host row passes, as with this repository's own install, which asks for session guards; where the gate refuses for the host alone, as in an install that asks for none, it reports the reviewed head for Adrian to merge\./u,
+    'a session the gate refuses still owns the draft to ready, and hands the head over; this install is not that case');
+  assert.doesNotMatch(rule.slice(merge), /as in this repository's own OpenCode install/u, 'this install is no host-alone refusal');
   assert.doesNotMatch(rule.slice(merge), /barred outright/u, 'merging on a host whose guards are optional is the install\'s answer, not the host\'s');
 });
 

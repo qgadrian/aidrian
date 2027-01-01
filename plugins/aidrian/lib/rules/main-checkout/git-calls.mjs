@@ -12,7 +12,8 @@
 //                brings in nothing that is not on origin, and no option but the quiet and verbose ones
 //   git reset    only of named files, which unstages them and moves nothing
 //   --abort and --quit alone, for merge, rebase, cherry-pick, revert, and am: they clean up a stray operation
-// and never a commit, cherry-pick, revert, rebase, am, or commit-tree: each makes commits on the shared branch.
+// and never a commit, cherry-pick, revert, rebase, am, or commit-tree: each makes commits on the shared branch. An add,
+// a reset, or a checkout of paths is never plainly safe while the environment sets a pathspec setting.
 
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
@@ -56,6 +57,10 @@ const expands = (token) => token.dynamic || /\{[^{}]*(?:,|\.\.)[^{}]*\}/u.test(t
 
 export const GIT_ASSIGNMENT = /^GIT_[A-Z_]+=/u;
 
+// The settings that change how git matches a path. The probes below run without them (git.mjs runGit), and the
+// command itself runs with the environment it inherits, so under one of them no probe can tell what a path names.
+const PATHSPEC_SETTINGS = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
+
 // Today's judgement of one add, switch, checkout, or HISTORY call run at `cwd`: the change it makes, or null.
 export function knownChange(call, invocation, cwd, scope) {
   const folders = gitFolders(call.globals, invocation.chdir, cwd, scope);
@@ -79,6 +84,10 @@ export function knownChange(call, invocation, cwd, scope) {
   if (folders.length > 1 || !plainGlobals || gitEnv) {
     return { what: `\`git ${call.subcommand}\` with another repository, work tree, or pathspec option can change the shared checkout`, folders, target: null };
   }
+  // A call whose safe form names paths is judged by probes that cannot read an inherited pathspec setting: not safe.
+  const inherited = PATHSPEC_SETTINGS.find((name) => process.env[name] !== undefined);
+  const pathsUnder = () => ({ what: `\`git ${call.subcommand}\` under the inherited ${inherited}, which changes how git matches its paths, can change other sessions' work; unset it first`, folders, target: null });
+  if (inherited && (call.subcommand === 'add' || call.subcommand === 'reset')) return pathsUnder();
   if (HISTORY.has(call.subcommand)) return null;
   if (call.subcommand === 'add') {
     const dynamic = call.rest.some(expands);
@@ -97,6 +106,7 @@ export function knownChange(call, invocation, cwd, scope) {
       const back = options.length === 0 && operands.length === 1 && dashes === -1;
       return { what: '`git checkout` moves the folder every session shares to another branch', folders, target: back ? operands[0] : null };
     }
+    if (inherited) return pathsUnder();
   }
   return null;
 }

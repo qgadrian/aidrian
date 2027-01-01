@@ -585,6 +585,19 @@ test('in the main checkout, only named files are staged and only the default bra
   assert.match(denied(`git --git-dir=${repo}/.git --work-tree=${repo} checkout task`, base) ?? '', /main checkout/, 'from outside the repository');
   assert.match(denied(`git --git-dir=repo/.git --work-tree=repo -C ${base} add -A`, '/') ?? '', /main checkout/, 'relative repository paths after -C');
   assert.equal(denied(`git add ${path.join(repo, 'src/app.js')}`), null, 'an absolute path to one file');
+  // Under an inherited GIT_ICASE_PATHSPECS, `Src/app.js` stages src/app.js, which the probes, run without it, cannot see.
+  assert.equal(denied('git add Src/app.js'), null, 'a cased path the probe finds no file at');
+  const inherited = process.env.GIT_ICASE_PATHSPECS;
+  process.env.GIT_ICASE_PATHSPECS = '1';
+  try {
+    for (const command of ['git add Src/app.js', 'git add src/app.js', 'git reset Src/app.js', 'git checkout -- Src/app.js']) {
+      assert.match(denied(command) ?? '', /^Blocked: .*inherited GIT_ICASE_PATHSPECS.* in the main checkout/su, command);
+    }
+    assert.equal(denied('git checkout main'), null, 'a switch back to the default branch names no path');
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_ICASE_PATHSPECS;
+    else process.env.GIT_ICASE_PATHSPECS = inherited;
+  }
   const meta = path.join(base, 'meta.git');
   const separate = path.join(base, 'separate');
   execFileSync('git', ['init', '-q', '-b', 'main', '--separate-git-dir', meta, separate]);

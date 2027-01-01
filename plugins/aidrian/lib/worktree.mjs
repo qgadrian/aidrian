@@ -101,8 +101,9 @@ function run(command, args, { repositoryHooks = false, ...options } = {}) {
     if (refused) return { status: 1, stdout: '', stderr: refused };
   }
   const hardened = command === 'git' && !repositoryHooks;
-  // Every git runs with no pathspec setting of the caller's environment, as runGit's do.
-  const gitEnv = command === 'git' ? withoutPathspecSettings(options.env) : options.env;
+  // A hardened git runs with no pathspec setting of the caller's environment, as runGit's do; one with the repository's
+  // hooks runs as the person's own git would, and its hooks get the caller's environment as it is.
+  const gitEnv = hardened ? withoutPathspecSettings(options.env) : options.env;
   const spawned = hardened ? { args: hardenedArgs(args), env: { ...gitEnv, GIT_NO_REPLACE_OBJECTS: '1' } } : { args, env: gitEnv };
   const result = spawnSync(command, spawned.args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options, ...(spawned.env ? { env: spawned.env } : {}) });
   return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? result.error?.message ?? '' };

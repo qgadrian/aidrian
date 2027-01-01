@@ -165,7 +165,7 @@ test('with AIDRIAN_TEST_LOG the test setup appends the test file`s start, then i
   probeRun(t, { AIDRIAN_TEST_LOG: log });
   const [start, row, ...more] = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(more, []);
-  assert.deepEqual(start, { file: 'probe.test.mjs', started: true });
+  assert.deepEqual({ ...start, pid: Number.isInteger(start.pid) }, { file: 'probe.test.mjs', started: true, pid: true });
   assert.deepEqual({ file: row.file, git: row.git, other: row.other }, { file: 'probe.test.mjs', git: 3, other: 0 });
   assert.ok(Number.isInteger(row.ms) && row.ms > 0, JSON.stringify(row));
 });

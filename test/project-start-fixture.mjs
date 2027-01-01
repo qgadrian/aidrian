@@ -45,6 +45,13 @@ export const ISSUES = [
   { key: 'ENG-4', branch: 'fix/eng-4-typo', status: 'unstarted', priority: 3 },
 ];
 export const noWait = () => {};
+
+// What a test's fakes stop before its fixtures' folders are removed, by test. Node runs a test's after hooks in the
+// order they were added, so a fake's own hook would run after the fixture's removal, while the fake still writes.
+const stops = new WeakMap();
+export function beforeRemoval(t, stop) {
+  stops.set(t, [...(stops.get(t) ?? []), stop]);
+}
 // Explicit test operator action, never an automatic fixture default. Existing payload assertions still apply.
 export function chooseRecovery(fx, { key = 'ENG-1', action = 'recover', patterns = '' } = {}) {
   const waiting = fx.cmd(['start', 'launch', key]);
@@ -284,7 +291,12 @@ export function handVerdict(work, session, confine = passVerdict) {
 // `config` more keys of the committed config.json, its `git` group merged with the worktrees folder.
 export function runFixture(t, { projectRun = { allow: true, unverifiedHosts: true }, solo, local = { handoff: { background: 'on' } }, forgeConfig, bootstrap, ignore = [], issues = ISSUES, init = true, files = {}, links = {}, folder = '.aidrian', inRepo = false, config: extra = {} } = {}) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-start-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(async () => {
+    const each = stops.get(t) ?? [];
+    stops.delete(t);
+    for (const stop of each) await stop();
+    rmSync(root, { recursive: true, force: true });
+  });
   const dir = path.join(root, 'project');
   const state = path.join(root, 'state');
   const worktrees = inRepo ? path.join(dir, '.worktrees') : path.join(root, 'worktrees');

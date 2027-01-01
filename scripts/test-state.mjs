@@ -29,7 +29,7 @@
 // (scripts/quick-scripts.mjs), unless AIDRIAN_TEST_SCRIPTS=real.
 //
 // Timing: with AIDRIAN_TEST_LOG set, as scripts/run-tests.mjs sets it, and a test file as the main script, the setup
-// counts the child processes the file starts, git apart from the others. It appends one JSON line { file, started: true }
+// counts the child processes the file starts, git apart from the others. It appends one JSON line { file, started: true, pid }
 // to that file as it loads, and the file fails there when it cannot, then { file, ms, git, other } when the process exits,
 // if it can: the script fails a run in which a file that started left no row. It removes the variable, so nothing a test
 // starts inherits it; without it, it counts nothing.
@@ -136,7 +136,7 @@ function countChildProcesses(log, main) {
   const start = process.cwd();
   const file = path.relative(start, main);
   // Not caught: a file whose start cannot be logged fails as it loads, so no file runs that the script cannot judge.
-  appendFileSync(log, `${JSON.stringify({ file, started: true })}\n`);
+  appendFileSync(log, `${JSON.stringify({ file, started: true, pid: process.pid })}\n`);
   // Best effort: a log that cannot be written, as when its folder is gone, loses the row, never the file's exit status;
   // the script then fails the run for the started file with no row.
   process.on('exit', () => {

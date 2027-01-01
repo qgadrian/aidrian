@@ -750,8 +750,10 @@ function allowlisted(state, post, counter) {
   };
   // An extension's looping or drifting evidence entry: its file and line only when its id names a finding the
   // projection does not read as security (J1), and no finding of that id is a twin, by any match, body included, of
-  // one it does: the entry pairs its finding with an earlier one in the same file, so the place would name the
-  // protected finding's file too. twinClosure pairs no body, so the body twin of a security finding is not marked.
+  // one it does. twinClosure pairs no body, so the body twin of a security finding is not marked and posts its own place
+  // in its round and pass. A looping entry of such a finding, or of a security finding, is left out whole, counted:
+  // its round, its earlier round, and its match would tie the protected finding's round to the place the other side
+  // posts, and a `body` match only pairs two findings in one file (R2-7 of pull request 1512).
   const recorded = recordedFindings(state);
   const nearProtected = new Map();
   const twinsProtected = (id) => {
@@ -761,8 +763,9 @@ function allowlisted(state, post, counter) {
     }
     return nearProtected.get(id);
   };
-  const evidenceEntry = (head) => (source) => {
+  const evidenceEntry = (head, pairs = false) => (source) => {
     if (!isObject(source)) return drop();
+    if (pairs && isFindingId(source.id) && (secureIds.has(source.id) || twinsProtected(source.id))) return drop();
     const out = object(source, { round: int, earlier_round: int, id: findingId, match: word(new Set(['id', 'place', 'title', 'body'])), file: () => undefined, line: () => undefined, title: () => drop() });
     const named = isFindingId(source.id) && known.has(source.id) && !secureIds.has(source.id) && !twinsProtected(source.id);
     if (named && typeof source.file === 'string' && path(head)(source.file)) {
@@ -810,7 +813,7 @@ function allowlisted(state, post, counter) {
         evidence: (evidence) => object(evidence, {
           converging: (each) => object(each, { round: int, open: int, previous_round: int, previous_open: int }),
           bloating: (each) => object(each, { fix_added: int, fix_added_all: int, original_added: int, limit: int }),
-          looping: list(evidenceEntry(head)),
+          looping: list(evidenceEntry(head, true)),
           drifting: list(evidenceEntry(head)),
         }),
       }),

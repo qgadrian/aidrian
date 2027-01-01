@@ -1170,8 +1170,10 @@ first one closed are security findings too; the twin match reads the finding ind
 a repository that is not private, unless [`review.publish.publicSecurity`](#publishing) is `"full"`, the posted record
 holds no file or line for a security finding, in its own entries, the index, or an extra round's looping and drifting evidence, and its residual
 row names it by id ([The record](#the-record)). The match errs toward withholding: a nearby finding under the same file
-can be read as a twin. A looping entry also posts no place when its finding pairs with a security finding by any match,
-the body match included, though a body twin is not itself marked.
+can be read as a twin. A looping entry of a security finding, or of a finding that pairs with one by any match, the
+body match included, is left out of that record, counted as withheld. A body twin is not itself marked, so it posts its
+own place in its round and pass, and a body match pairs only findings in one file: the entry's rounds and match would
+tell which file the security finding is in.
 
 **Names on the pull request.** A reviewer, an agent, a stage, a pass id, and a flow and invariant pair are posted only
 where the plan or the config defines them: the plan note the step keeps, which holds every pass an engine plan of the

@@ -744,16 +744,20 @@ function refusedLines({ handoff, held, slug }) {
 }
 
 // The line that names the background session `earlier`, a live start record, which owns the work: no other starts until
-// the host lists it as done, or the record lapses. `answer` is what the host's listing said of it: false, or null when it
-// gave none, or undefined when it was not read. On Claude Code 2.1.326 a session that failed or was stopped is listed as
-// neither done nor ended, so it holds too.
+// the host lists it as done, or the record lapses. A record with no full id (`session` null), which holds only the short
+// id a start printed, lifts only when it lapses, as the host's listing never names it. `answer` is what the host's
+// listing said of it: false, or null when it gave none, or undefined when it was not read. On Claude Code 2.1.326 a
+// session that failed or was stopped is listed as neither done nor ended, so it holds too.
 function owner(handoff, earlier, slug, answer) {
   const look = handoff.attachLine?.({ id: earlier.id, name: earlier.name }) ?? `its id is ${earlier.id}`;
   const listing = { null: ': the host\'s listing gave no answer, so the gate counts that session as running', false: ': the host\'s listing does not show that session as done, so the gate counts it as running' }[String(answer)] ?? '';
   // A project run's start names no brief: the issue it started the session for.
   const what = earlier.project ? `the issue ${earlier.project.issue} of the project run ${earlier.project.run}` : `the brief ${earlier.slug}`;
+  const lifts = earlier.session === null
+    ? 'The gate knows that session by its short id alone, which another session can share, so it lifts only 24 hours after its start, when the gate\'s record of it lapses'
+    : 'It lifts once the host lists that session as done, or 24 hours after its start, when the gate\'s record of it lapses';
   return `this session already started the background session ${earlier.id} for ${what}, which owns the work, so no other starts and no clear is armed beside it${listing}. ` +
-    `It lifts once the host lists that session as done, or 24 hours after its start, when the gate's record of it lapses: ${look}. A person can resume the brief ${slug} by hand`;
+    `${lifts}: ${look}. A person can resume the brief ${slug} by hand`;
 }
 
 // The progress the background hop from `session` records with the floor of the session it starts: { tree, done, stalls }.

@@ -481,8 +481,10 @@ marked, or started, and the handoff goes on by the clear route with that reason.
    the continuation. No shell runs it, and the model and the prompt are each one argument. It reads the short id from its
    `backgrounded · <id> · <name>` line.
 3. `claude agents --json` again, every half second for about 5 seconds, for the one background session in that folder
-   whose `sessionId` the first listing did not hold, by that short id, or by the name when the output printed none.
-   The gate records the chain floor under its `sessionId`, else under the short id.
+   whose `sessionId` the first listing did not hold and whose name is the one the start passed: with the short id as
+   its `id` or the start of its `sessionId`, or by the name alone when the output printed none. A short id is a prefix
+   another session can share, so a row that fits it under another name is not the new session.
+   The gate records the chain floor under its `sessionId`, else under the short id, as when the listing lags.
 
 A start that printed no id and that the listing does not show returns a problem. It is certain that nothing started
 only when `claude` never ran (`ENOENT` or `EACCES`), or exited non-zero with `Workspace not trusted` while the last
@@ -496,8 +498,11 @@ for is stopped with `claude stop <id>`. `claude stop` takes the short `id` that 
 name is plain words, digits, spaces, and `.@:·-`, and no other listed session has it, and names `claude agents`.
 
 `sessionEnded` reads `claude agents --json --all`, which `claude agents --help` says also lists the completed background
-sessions. It reads a session that a start record names, by its `sessionId`, else by the short id the start printed,
-as ended only when every row that names it is `kind: "background"` with `state: "done"`. On 2.1.326, on 2026-11-17,
+sessions. It reads a session that a start record names by its `sessionId` alone, as ended only when every row that
+names it is `kind: "background"` with `state: "done"`. A record that holds only the short id the start printed, as
+when the listing lagged, names no row: another session can share that prefix, and only the launch, which knew the
+listing before it and the name it passed, binds a short id to its session. Such a record counts as running until it
+lapses, so a done row that shares the printed id never starts a second continuation. On 2.1.326, on 2026-11-17,
 a completed session's row had `state: "done"` and no `pid` or `status`, and a running one had `state: "working"` and
 `status: "busy"`. Any other state, no row, or a listing that gives no answer counts as running, so the session that
 started it starts no other. On 2.1.326, `failed` and `stopped` are states of their own, not `done`, so a session that
@@ -1302,8 +1307,8 @@ sessions the supervisor keeps, while `--all` adds the completed ones it no longe
 - `name`, `cwd`, and `startedAt` pass on as listed, and `backgroundList` cleans them: a `name` or `cwd` that holds a
   hidden character reads as null, and a `startedAt` that is not the listing's number of milliseconds, as every live
   row gave it, reads as null.
-- A start record is held when a background row names it: by its full id when it has one, else by the printed id, as
-  the row's `id`, its `sessionId`, or the start of its `sessionId`, as `sessionEnded` matches.
+- A start record is held when a background row names it by its full id, as `sessionEnded` matches. One that holds
+  only the printed short id is unknown, never held or let go: a row that shares that prefix may be another session.
   When a row of the listing cannot be read, as one that is no object, or has no `sessionId` of the id shape or a `kind`
   other than `background` and `interactive`, a start record no row names is unknown, never let go.
 - With no `claude` on PATH, or a listing that gives no answer, both answer `{ problem }`.

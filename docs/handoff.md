@@ -308,8 +308,12 @@ whatever the config says, and `background` only when the config says `"backgroun
    other bytes, an edit of the same brief or another brief, starts nothing until the host's own listing shows the
    started session as done. It prints `continue: none` and a `fallback:` line that names that session, what the listing
    said, and how to open it, and arms no clear beside it. A listing that gives no answer, or does not name that session,
-   counts as still running, as does a session the host lists as failed or stopped. The refusal lifts once the host
-   lists the session as done, or when the record lapses; a person can resume the brief by hand at any time.
+   counts as still running, as does a session the host lists as failed or stopped. The listing names the session by
+   the full id the record holds: a record that holds only the short id a host printed, as when its listing lagged,
+   names none, since another session can share that prefix, so it counts as running until it lapses
+   ([Claude Code](providers/claude-code.md#the-background-route)). The refusal lifts once the host
+   lists the session as done, or when the record lapses; for a record that holds only the short id, only its lapse
+   lifts it, and the `fallback:` line says so. A person can resume the brief by hand at any time.
    The gate checks this at its hold, just before the host would start a session, so a start that cannot run for
    another reason, such as no host command on PATH, still names that reason, and arms no clear while the record lives.
    To prevent duplicate starts, the hold first takes the session's claim in the
@@ -590,7 +594,8 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    Before the host starts anything, the gate files a pending mark that names the sessions the host lists then, so the
    hooks hold the new session from its first call, in any folder, before the host lists its id (Limits, below); with
    no pending mark, nothing starts. The new
-   session takes the handing-off session's name with ` · <continuation>` after it, within 100 characters, and its agent
+   session takes the handing-off session's name with ` · <continuation>` after it, within 100 characters, cut before
+   any character the limit would split, such as an emoji, so the host lists the very name the start passed, and its agent
    and permission mode when the host tells them; with no usable name, the brief's slug. The start asks for a model and
    an effort too, each on its own: the handing-off session's when the host adapter can tell it, else the one
    [`session.handoff.models`](config.md#handoff-models) of the base branch names for this host, else none, so the
@@ -683,7 +688,8 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    cannot be read while the store's folder is there makes the line one of these; only a store whose folder is not
    there holds none.
 6. It records the start for this session, which stops the session from starting another until the host lists the
-   started one as ended, and prints `continue: background` and a `say:` line that names the new
+   started one as ended or the record lapses, the one release for a record that holds only a short id,
+   and prints `continue: background` and a `say:` line that names the new
    session by its id, and by its name when that is plain text no other listed session has, where it started, and the
    host's command to open it. It then says what the start asked for, never what the session runs in, such as
    `The start asked for the model claude-opus-5-5 (the handing-off session's) and no effort (the host's default).`

@@ -12,10 +12,13 @@ import { reviewerMap, satisfies } from '../plugins/aidrian/lib/review/reviewers.
 import { parseChoice } from '../plugins/aidrian/lib/review/quota.mjs';
 import { EXIT, recordAccept, recordPass, recordSignoff, recordStageSignoff, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
 import { checkReview } from '../plugins/aidrian/lib/review/config.mjs';
+import { UNREAD_NOTE } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { emptyState, readLocalState, stateFromComment, summaryBody } from '../plugins/aidrian/lib/review/state.mjs';
 import { judgeMerge } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { runIngest, runSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
 import { repo, clean, OPEN, unverifiedNext, finding, scripted, found, toTheCap, extend, summaryOf, APPROVED_FLOWS } from './review-run-fixture.mjs';
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 test('a sign-off is refused for a flow the head does not ask the Human to sign, and before any review of the head', async (t) => {
   const flows = {
@@ -998,7 +1001,7 @@ test('the capture step edits the session`s own captures comment in any letter ca
   unread.comments.push(planted(90, 'session-bot', 'NONE', '1234567'));
   await unread.step({ exec: clean });
   assert.equal(marked(unread).length, 2);
-  const why = /only a member's captures comment could be edited, because the session's account login could not be read$/mu;
+  const why = new RegExp(`${escapeRegExp(UNREAD_NOTE)}$`, 'mu');
   assert.match(readLocalState(unread.project, 7).visual.error, why);
   const posted = marked(unread).find((c) => c.id !== 90).body;
   assert.match(posted, why);
@@ -1024,7 +1027,7 @@ test('the failed login read is said beside an upload error, never in place of it
   r.comments.push(planted(90, 'session-bot', 'NONE', '1234567'));
   await r.step({ exec: clean, captureSpawn });
   const error = readLocalState(r.project, 7).visual.error ?? '';
-  assert.match(error, /.; only a member's captures comment could be edited, because the session's account login could not be read$/u, `the note follows the upload error: ${error}`);
+  assert.match(error, new RegExp(`.; ${escapeRegExp(UNREAD_NOTE)}$`, 'u'), `the note follows the upload error: ${error}`);
 });
 
 // The late order: the images are ingested after the visual reviewer answered. The step dispatches no visual reviewer

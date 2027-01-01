@@ -1321,7 +1321,14 @@ test('localGit: the pushed head is the upstream of the same branch in the same r
   // process-proof: git still fetches origin from acme/notes but rewrites every push to another host.
   git('config', 'url.git@ghe.example.com:.pushInsteadOf', 'git@github.com:');
   const rewritten = local.pushedHead('acme/notes', 'feat');
-  assert.deepEqual({ toFork, rewritten }, { toFork: null, rewritten: null }, 'a push URL or pushInsteadOf naming another repository');
+  // process-proof: a folder on disk whose path holds github.com/acme/notes is no GitHub remote, for fetch and push alike.
+  git('config', 'remote.origin.url', '/srv/mirrors/github.com/acme/notes.git');
+  const onDisk = local.pushedHead('acme/notes', 'feat');
+  // process-proof: a host whose name only ends in github.com is another host, though its path is acme/notes.
+  git('config', 'remote.origin.url', 'https://mirror-github.com/acme/notes.git');
+  const otherHost = local.pushedHead('acme/notes', 'feat');
+  assert.deepEqual({ toFork, rewritten, onDisk, otherHost }, { toFork: null, rewritten: null, onDisk: null, otherHost: null },
+    'a push URL, pushInsteadOf, or remote naming another repository');
   assert.equal(local.behind(a, c), true);
   assert.equal(local.behind(c, a), false);
   assert.equal(local.behind(c, c), false);

@@ -1169,7 +1169,8 @@ from (`git remote get-url <remote>`, after any `insteadOf` rewrite) must name th
 own host: the same owner and name on another host, in a folder on disk, or behind an SSH host alias reviews the head
 GitHub reports too. So must every URL git pushes to (`git remote get-url --push --all <remote>`), since a push moves
 the tracking ref after pushing there: a `pushurl` or `pushInsteadOf` that sends pushes to another repository reviews
-the head GitHub reports. `aidrian pr await-review` trusts the tracking ref by the same shared check.
+the head GitHub reports. `aidrian pr await-review` trusts the tracking ref by the same shared check, for the head
+repository on github.com, so a folder on disk or another host whose URL only contains `github.com` is not trusted.
 The cap is `github.maxReviewRounds` as the base branch commits it, so an
 edit to the working copy's config cannot raise it. At the cap, [extra rounds](#extra-rounds) may grant one more, and under
 [full autonomy](config.md#the-closing-round) a fix pushed past the cap gets one closing round;

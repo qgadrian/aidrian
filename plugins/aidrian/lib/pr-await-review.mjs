@@ -470,7 +470,7 @@ const snapshot = (forge, repo, n) => {
 };
 
 // The local view of the push, through git in the current folder. `pushedHead(repo, branch)` is the upstream commit of
-// the checked-out branch when that upstream is `branch` on a remote that fetches from and pushes only to GitHub
+// the checked-out branch when that upstream is `branch` on a remote that fetches from and pushes only to github.com's
 // repository `repo` (remoteNamesOnly), else null.
 // `behind(a, b)` is whether commit a is a known, strict ancestor of commit b; a commit git does not have is never behind.
 export const localGit = (cwd = process.cwd()) => {
@@ -482,8 +482,7 @@ export const localGit = (cwd = process.cwd()) => {
     pushedHead: (repo, branch) => {
       const local = line(['symbolic-ref', '--quiet', '--short', 'HEAD']);
       const remote = local && line(['config', `branch.${local}.remote`]);
-      const names = (url) => url.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/iu)?.[1]?.toLowerCase() === repo.toLowerCase();
-      if (!repo || !branch || !remoteNamesOnly(line, remote, names)) return null;
+      if (!repo || !branch || !remoteNamesOnly(line, remote, `github.com/${repo}`)) return null;
       if (line(['config', `branch.${local}.merge`]) !== `refs/heads/${branch}`) return null;
       return line(['rev-parse', '--verify', '--quiet', '@{u}']);
     },

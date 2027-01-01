@@ -1236,13 +1236,16 @@ export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => n
   const commit = (atTree(nearest, tree) ? named() : null)
     ?? commitOf(nearest.tree) ?? (nearest.untrackedCode?.length ? null : commitOf(nearest.trackedTree));
   const held = typeof nearest.pass === 'number' || typeof nearest.fail === 'number';
-  const counts = held ? `${nearest.pass ?? 'unknown'} pass, ${nearest.fail ?? 'unknown'} fail` : 'no counts';
+  const countsOf = (run) => (typeof run.pass === 'number' || typeof run.fail === 'number' ? `${run.pass ?? 'unknown'} pass, ${run.fail ?? 'unknown'} fail` : 'no counts');
+  // A pass of the same command at the claim's files that a newer row hides, which a claim of its counts may cite.
+  const earlier = passed(nearest) ? undefined : own.findLast((run) => passed(run) && atTree(run, tree) && !placeless(run));
   const unfound = placeless(nearest)?.fact
     ?? "its files' commit not found among HEAD's last 100, or git could not list them";
   const facts = [
-    `the nearest recorded run is of \`${nearest.command}\`: ${nearest.status}, ${counts}`,
+    `the nearest recorded run is of \`${nearest.command}\`: ${nearest.status}, ${countsOf(nearest)}`,
     commit ? `at commit ${commit}` : unfound,
     ...(nearest.pass === 0 ? ['it recorded zero passes, which supports no pass'] : []),
+    ...(earlier ? [`an earlier run of it at the same files passed, ${countsOf(earlier)}, and a claim of what it recorded may cite it`] : []),
   ];
   if (nearest.status === 'unjudged' && !held && !placeless(nearest) && atTree(nearest, tree)) return `${[...facts, NO_RESULT].join('; ')}. ${WAIT}`;
   if (nearest.status === 'unjudged') {

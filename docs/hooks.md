@@ -4078,6 +4078,8 @@ Two checks read it:
   The deny ends with what the record shows for each of its first three claims: the facts of the nearest recorded run,
   which is the command's newest row at those files, whatever it recorded, else a pass of the same program with other
   words there, else the command's last pass at other files in a known folder, else its last run.
+  When that run supports no pass and an earlier run of the command at the same files passed, it also names that pass
+  and its counts, which a claim of what it recorded may cite.
   It states that run's status, its pass and fail counts, zero recorded passes as such, and the full id of its commit:
   the one the claim names when the run matches its tree, else
   the one among HEAD's last 100 that holds its files, or that none was found or git could not list them; with no run,

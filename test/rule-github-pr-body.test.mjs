@@ -652,7 +652,18 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
   const pending = run({ status: 'unjudged', pass: null, fail: null });
   for (const other of [older, run({ command: 'npm test -- smoke' }), run({ pass: 11 }), run({ pass: null, fail: null })]) {
     const reason = judge('- `npm test`: 12 pass', [other, pending]) ?? '';
-    assert.ok(reason.includes(`the nearest recorded run is of \`npm test\`: unjudged, no counts; at commit ${head}; ${noResult}. ${wait}`), reason);
+    // An older pass at HEAD's files is named after it, as the earlier run below.
+    assert.ok(reason.includes(`the nearest recorded run is of \`npm test\`: unjudged, no counts; at commit ${head}; `) && reason.includes(`; ${noResult}. ${wait}`), reason);
+  }
+  // A newer row that supports no pass still names the pass of the same command at HEAD's files before it, whose counts a
+  // claim may cite: after a failed rerun, and after a wrapped run whose hook row, with no exit status, came after its own.
+  for (const [line, runs, said, fixed] of [
+    ['- `npm test`: 13 pass', [run({}), run({ status: 'failed', pass: 11, fail: 1 })], `failed, 11 pass, 1 fail; at commit ${head}; an earlier run of it at the same files passed, 12 pass, 0 fail`, '- `npm test`: 12 pass'],
+    ['- `npm test`: 12 pass', [run({ pass: null, fail: null }), pending], `unjudged, no counts; at commit ${head}; an earlier run of it at the same files passed, no counts`, '- `npm test`: pass'],
+  ]) {
+    const reason = judge(line, runs) ?? '';
+    assert.ok(reason.includes(said), reason);
+    assert.equal(judge(fixed, runs), null, `a claim of what the earlier pass recorded clears it: ${fixed}`);
   }
   // A run at another tree is told no wait: its end clears no claim at HEAD.
   const elsewhere = judge('- `npm test`: 12 pass', [run({ status: 'unjudged', pass: null, fail: null, tree: firstTree, trackedTree: firstTree })]) ?? '';

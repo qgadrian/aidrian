@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { childChoice, choice, reads, recordReads, verifyFeedback, verifyRecord, verifyRepeat } from '../scripts/opencode-feedback-proof.mjs';
+import { childChoice, choice, reads, recordReads, verifyFeedback, verifyRecord, verifyRepeat, verifySkillText } from '../scripts/opencode-feedback-proof.mjs';
 
 const head = 'a'.repeat(40);
 const draft = JSON.stringify({ number: 7, isDraft: true, headRefOid: head });
@@ -89,5 +90,16 @@ test('one product gap keeps one item and one comment, however often a session pu
   for (const change of [{ items: [item, { ...item, id: 'PF2' }] }, { comment_id: null }, { comment_id: 12 },
     { items: [{ ...item, title: 'another gap' }] }]) {
     assert.throws(() => verifyRepeat(run, { ...record, ...change }), assert.AssertionError);
+  }
+});
+
+test('the skill text the model receives must keep its draft rule for owed product feedback', () => {
+  const skill = readFileSync(new URL('../plugins/aidrian/skills/pr-review-loop/SKILL.md', import.meta.url), 'utf8');
+  const rule = 'Pending, failing, or owed: leave it a draft';
+  assert.ok(skill.includes(rule));
+  verifySkillText(skill);
+  for (const text of [skill.replace(rule, ''), skill.replace(rule, 'Pending or failing: leave it a draft'),
+    skill.replaceAll('aidrian pr product-feedback status <n>', '')]) {
+    assert.throws(() => verifySkillText(text), assert.AssertionError);
   }
 });

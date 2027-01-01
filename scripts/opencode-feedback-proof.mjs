@@ -113,6 +113,13 @@ export function verifyFeedback(auto, output, calls, before, after) {
   assert.deepEqual([result.state, result.reason, exit], expected);
 }
 
+// The skill's own rule, as pr-review-loop states it: product feedback owed keeps the pull request a draft. The proof
+// stops at its first step when the text the model received lost that rule, or when the skill's wording moved on and
+// this copy did not.
+export function verifySkillText(text) {
+  assert.match(text, /aidrian pr product-feedback status <n>.*Pending, failing, or owed: leave it a draft/su);
+}
+
 function prepare(project, auto) {
   const { dir, file } = project;
   const draft = install(project, auto);
@@ -135,7 +142,7 @@ function prepare(project, auto) {
         const text = results[0].content;
         assert.ok(text.includes(`Base directory for this skill: ${root}/${skill}`));
         assert.ok(text.includes(read(`${root}/${skill}/SKILL.md`).split('\n---\n')[1].trim()));
-        assert.match(text, /aidrian pr product-feedback status <n>.*feedback owed: leave it a draft/su);
+        verifySkillText(text);
         return ['shell', { command: `test "$(command -v aidrian)" = "${root}/bin/aidrian" || exit 1
 aidrian pr product-feedback status 7 --json
 echo "exit=$?"` }];

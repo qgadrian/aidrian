@@ -45,7 +45,8 @@ test('a merged pull request gets no review round: its head is frozen, and the br
   r.git('update-ref', 'refs/remotes/origin/feat', pushed);
   // process-proof: the branch's upstream is what names that pushed commit as the head to review.
   r.git('branch', '--set-upstream-to', 'origin/feat');
-  r.forge.change = () => ({ number: 7, headRefOid: frozen, headRefName: 'feat', baseRefName: 'main', url: 'https://github.com/o/r/pull/7', state: 'MERGED' });
+  // The pull request's head repository is o/r, the one origin names, so origin/feat is the pull request's branch.
+  r.forge.change = () => ({ number: 7, headRefOid: frozen, headRefName: 'feat', headRepository: { name: 'r' }, headRepositoryOwner: { login: 'o' }, baseRefName: 'main', url: 'https://github.com/o/r/pull/7', state: 'MERGED' });
   let ran = 0;
   await assert.rejects(r.step({ exec: async () => (ran += 1, clean()) }),
     new RegExp(`^Error: pull request #7 is merged, and its head is frozen at ${frozen.slice(0, 9)}; the branch is at ${pushed.slice(0, 9)}, which it will never adopt\\.`, 'u'));

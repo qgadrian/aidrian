@@ -30,11 +30,13 @@ function pushedRepo(t) {
     writeFileSync(path.join(dir, file), text);
   };
   const commit = (msg) => (git('add', '-A'), git('commit', '-q', '-m', msg), git('rev-parse', 'HEAD'));
+  // process-proof: a real bare repository at o/r.git is the remote whose URL names the pull request's head repository.
   spawnSync('git', ['init', '-q', '--bare', path.join(root, 'o', 'r.git')]);
   mkdirSync(dir);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@example.com');
   git('config', 'user.name', 'Tester');
+  // process-proof: the step reads branch.feat.remote's real URL, origin at o/r.git, to match the head repository.
   git('remote', 'add', 'origin', path.join(root, 'o', 'r.git'));
   write('.aidrian/config.json', JSON.stringify({ version: 1 }));
   write('src/app.js', 'export const app = 1;\n');
@@ -137,6 +139,7 @@ test('a checkout on another branch, stacked on the pull request, reviews the hea
 
 test('the fixture\'s origin names repository o/r', async (t) => {
   const r = pushedRepo(t);
+  // process-proof: git's own answer for origin's URL is what repoName reads as the fixture's repository.
   assert.equal(repoName(r.git('remote', 'get-url', 'origin')), 'o/r');
 });
 
@@ -144,6 +147,7 @@ test('the fixture\'s origin names repository o/r', async (t) => {
 const pushedPast = (r) => {
   r.write('src/app.js', 'export const app = 3;\n');
   const pushed = r.commit('pushed');
+  // process-proof: a real push moves origin/feat past the head the fake forge still reports.
   r.git('push', '-q');
   return pushed;
 };
@@ -192,6 +196,7 @@ test('the head repository matches the tracking remote whatever its case', async 
 test('a branch with no tracking remote reviews the head the forge reports', async (t) => {
   const r = pushedRepo(t);
   pushedPast(r);
+  // process-proof: the step reads branch.feat.remote from git config, which this unset removes.
   r.git('config', '--unset', 'branch.feat.remote');
   const result = await r.step(clean);
   assert.equal(result.head, r.reported.head);

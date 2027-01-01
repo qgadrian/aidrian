@@ -35,7 +35,7 @@ export const HOOKS = Object.freeze({
 // `execute.before` and of nothing here. Child idle is the only route that runs `hook-subagent-stop.mjs`, the one caller
 // of `deliverHandoffs` (lib/delivery-check.mjs), so with it opt-in a dispatch's `Handoff file:` existed on this host
 // only where the agent itself wrote it, and a role with no file tool delivered nothing at all. It is in the default
-// registry for that reason, and the five tool rows are not.
+// registry for that reason, and the six tool rows are not.
 export const GUARDS = Object.freeze([
   Object.freeze({ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' }),
   Object.freeze({ event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }),
@@ -50,6 +50,7 @@ export const SESSION_GUARDS = Object.freeze([
   Object.freeze({ event: 'PreToolUse', script: 'hook-write.mjs', fixture: 'write' }),
   Object.freeze({ event: 'PreToolUse', script: 'hook-mcp-github.mjs', fixture: 'github', additionalFixtures: Object.freeze(['plugin-github']) }),
   Object.freeze({ event: 'PreToolUse', script: 'hook-tracker-pre.mjs', fixture: 'tracker' }),
+  Object.freeze({ event: 'PreToolUse', script: 'hook-ask.mjs', fixture: 'ask' }),
 ]);
 
 export function eventsFor(guards) {

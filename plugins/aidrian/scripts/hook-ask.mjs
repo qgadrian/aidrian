@@ -1,9 +1,10 @@
-// PreToolUse hook for AskUserQuestion (Claude Code): a question to the human may not say "I", "me", "my", "you", or
+// PreToolUse hook for AskUserQuestion (Claude Code) and OpenCode's `question` tool (opt-in session guards): a question to the human may not say "I", "me", "my", "you", or
 // "your". The dialog shows only the question, often without the reply around it, so "How should I finish?" or "needs
 // your approval" leaves the reader unsure who is meant. The start line asks for the names; this check makes it hold for
 // questions. lib/names.mjs finds the words and leaves text in backticks or quotes alone.
-// It also refuses a question about doing more in the change at hand whose own options recommend yes, as the Stop hook's
-// hand-back check sends back such a question in a final message (lib/stop-handback.mjs scopeAsk).
+// It also refuses any question that names the change at hand, "this pull request", "this PR", "this branch" or "the same"
+// one (lib/stop-handback.mjs SAME_CHANGE), while one of its option labels recommends yes, whatever the question asks, as
+// the Stop hook's hand-back check sends back such a question in a final message (lib/stop-handback.mjs scopeAsk).
 
 import { loadConfig } from '../lib/config.mjs';
 import { block, isMain, runHook } from '../lib/hook-io.mjs';
@@ -47,7 +48,7 @@ async function body(input) {
   const asked = scopeQuestion(input.tool_input);
   if (asked !== null) {
     const { config } = loadConfig(project);
-    await block(input, 'ask-scope', scopeAskReason('Blocked: this is ', asked, config.names.human, 'Ask again only for such a choice, with options that name it.'), { project, config });
+    await block(input, 'ask-scope', scopeAskReason('Blocked: this is ', asked, config.names.human, 'Then go on with the work.'), { project, config });
     return;
   }
   const words = [...new Set(texts(input.tool_input).flatMap(personalWords))];

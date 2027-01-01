@@ -132,6 +132,7 @@ const ROUTE_PHRASES = {
   'PreToolUse hook-mcp-github.mjs': 'GitHub',
   'PreToolUse hook-tracker-pre.mjs': 'tracker',
   'PreToolUse hook-agent-gates.mjs': 'agent gate',
+  'PreToolUse hook-ask.mjs': 'question guard',
 };
 const routeKey = (row) => `${row.event} ${row.script}`;
 // The same map for each route a default install already runs, so what it does run is named per route too. A reader who

@@ -319,7 +319,7 @@ tool call at all: root Stop, the child Stop that checks and delivers what a suba
 observe a call run, and the plugin entry's `options.sessionGuards` is what admits the rest, since without it the install
 drops the `PreToolUse` event whole (`eventsFor` in `plugins/aidrian/opencode/routes.mjs`). The two Stop routes share one
 `experimental.idle` callback and no tool call passes through it, which is why they are in the default registry and the
-five tool routes are not.
+six tool routes are not.
 The choice is at the install line and not in `.aidrian/config.json`
 ([optional session guards](providers/opencode.md#optional-session-guards)).
 The `harness-setup` skill offers it as a question of its own, on every onboarding run whose `aidrian check` finds an
@@ -336,6 +336,10 @@ What a default install there does not run, on any recipe below:
   `merge-review`, `ready-hold` and `ready-checks`, which hold a merge and a ready mark.
 - The **write rules**, the refusal of an edit to a tracked file in the main checkout among them.
 - The **GitHub** and **tracker** checks of a direct call.
+- The **question guard**, which refuses a question to the Human that says "you" or "I" where it should name both sides,
+  and any question that names this pull request, PR or branch, or the same one, while one of its option labels
+  recommends yes, as "Yes (Recommended)" does, whatever it asks, so a question about dropping work from the change is
+  refused too.
 - The whole **agent gate** hook: the per-agent tool gates, the config guard that stops a subagent writing
   `.aidrian/config.json` or this machine's switches, and the handoff, project-run, confine and attempt-clone guards.
 

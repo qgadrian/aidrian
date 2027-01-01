@@ -2309,9 +2309,9 @@ A team sets its names in `config.json`, and one developer in the git-ignored `.a
 { "names": { "human": "the product owner", "ai": "the agent" } }
 ```
 
-A question dialog often shows without the reply around it, so a hook blocks an `AskUserQuestion` call whose question or
-options say "I", "me", "my", "you", or "your", or a form of them such as "I'm" or "yourself",
-outside backticks and quotes, and the agent asks again with the names (Claude Code).
+A question dialog often shows without the reply around it, so a hook blocks an `AskUserQuestion` call whose text, option previews aside,
+says "I", "me", "my", "you", or "your", or a form of them such as "I'm" or "yourself",
+outside backticks and quotes, and the agent asks again with the names (Claude Code, and OpenCode's `question` tool when its opt-in session guards are on).
 
 A chat reply is read before any check could run, so it is not blocked. When the main session's last reply said one of
 those words outside code, quotes, and quoted lines (`> …`), the next turn starts with one line that names

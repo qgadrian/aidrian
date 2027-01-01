@@ -695,8 +695,8 @@ test('a question to do more in this pull request that the message recommends ans
   const reason = handBackReason({ message: SCOPE_ASK, human: HUMAN });
   assert.ok(reason?.startsWith(HAND_BACK_LEAD), reason);
   assert.ok(reason.includes(`recommends yes itself (${quoteData('🔵 **Decision needed**: add a wording check to this same pull request?')}, quoted as data)`), reason);
-  assert.match(reason, /a missing check that would guard the bug class this change fixes/u);
-  assert.match(reason, /Ask Adrian only a real choice the work opens/u);
+  assert.match(reason, /Work the authorized scope already covers is no question: do it in this pull request, through its owner/u);
+  assert.match(reason, /A decision that still needs Adrian's approval, .* is asked again as a real choice/u);
   for (const message of [
     'Should an appointment owner persona go into this PR?\nRecommendation: yes, the product has two modes.',
     'Fold the sibling fix into this branch?\n- Yes (recommended)\n- No',

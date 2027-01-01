@@ -93,7 +93,7 @@ test('the marks of one root and its child are one entry with the newer time, and
   assert.deepEqual(fx.read('ses_A').marks, [{ session: 'ses_R', lastMark: iso(20) }, { session: 'ses_S', lastMark: iso(35) }]);
 });
 
-test('a session whose first mark is older than the window and who marks again is named with its new time; the record keeps the first mark and the newest', (t) => {
+test('a session whose first mark is older than the window and who marks again is named with its new time; every mark is a row', (t) => {
   const fx = fixture(t);
   fx.mark('ses_B', 180);
   assert.deepEqual(fx.read('ses_A').marks, [], 'the old mark alone');
@@ -102,7 +102,7 @@ test('a session whose first mark is older than the window and who marks again is
   fx.mark('ses_C', 50);
   fx.mark('ses_C', 20);
   fx.mark('ses_C', 15);
-  assert.deepEqual(fx.rows('ses_C').map(({ at }) => at), [iso(50), iso(15)], 'the first row stays, and the newest replaces the one between');
+  assert.deepEqual(fx.rows('ses_C').map(({ at }) => at), [iso(50), iso(20), iso(15)], 'each mark appends its own row');
   assert.deepEqual(fx.read('ses_A').marks.find(({ session }) => session === 'ses_C'), { session: 'ses_C', lastMark: iso(15) });
 });
 
@@ -172,6 +172,26 @@ test('a brief names the plan only by its whole file name: a longer name that end
   ];
   assert.equal(longer.length, 3);
   assert.deepEqual(fx.read('ses_A').briefs, whole, 'the three newer briefs name other plans and fill no slot');
+});
+
+// A plan name may hold `+`, `.`, `-` or `_`, so a name that ends or starts with another plan's, joined by one of
+// them, is a plan of its own: only a path's `/`, whitespace, a quote, a backtick, a bracket, or the text's ends bound it.
+test('a brief names the plan only at a bound: a name joined to it by `+`, `.`, `-` or `_` is another plan', { skip: POSIX }, (t) => {
+  const plan = 'release-plan.md';
+  // Whether a brief of `text` alone names the plan.
+  const names = (text) => {
+    const fx = fixture(t);
+    const brief = fx.brief('2026-12-31-take.md', text, 1);
+    const { briefs } = otherMarks({ state: fx.state, checkouts: [], session: 'ses_A', plan, now: new Date(NOW), readDispatch: () => ({ rows: [] }) });
+    return briefs.length === 1 && briefs[0] === brief;
+  };
+  for (const joint of ['+', '.', '-', '_']) {
+    const texts = [`Resume v2${joint}${plan} now`, `Resume ${plan}${joint}v2 now`, `Resume ${joint}${plan}${joint}`];
+    assert.deepEqual(texts.map(names), [false, false, false], `${joint}: a joined name is another plan`);
+  }
+  const bounds = ['/', ' ', '\t', '\n', "'", '"', '`', '(', ')', '[', ']', '{', '}', '<', '>', '“', '”'];
+  const texts = [...bounds.map((edge) => `x${edge}${plan}${edge}x`), plan, `Resume ${plan}.`, `Resume ${plan}. Then S2.`];
+  assert.deepEqual(texts.map(names), texts.map(() => true), 'each bound, the text`s ends, and a sentence`s end name the plan');
 });
 
 test('recent briefs that name the plan are listed newest first, at most three; a symlinked one is unread, and an old one left out', { skip: POSIX }, (t) => {

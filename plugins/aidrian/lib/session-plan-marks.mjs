@@ -1,6 +1,6 @@
 // The plans a session marked: `plans.jsonl` in its session folder (lib/session-folder.mjs APPENDED_FILES), a row
 // `{ at, kind: "plan", plan }` for each mark an `aidrian plan set` or `aidrian plan record` that exited 0 makes
-// (lib/plan-cli.mjs), the plan's first row kept and any later one replaced by the newest (recordPlanMark), `plan` the
+// (lib/plan-cli.mjs), every mark appended (recordPlanMark), `plan` the
 // plan's file name in the state folder's `plans/`. The `progress` section of `aidrian session snapshot` reads it, through
 // markedGroups, and the warning of `aidrian plan` reads it, through otherMarks; nothing refuses by it.
 // docs/project-folder.md#marking-a-plan, docs/handoff.md#plan-progress. This file names no host: the caller gives the
@@ -15,15 +15,15 @@ import { BRIEF_FILE, openStore, readContainedBrief, SESSION_ID } from './handoff
 import { hasHidden } from './hidden-text.mjs';
 import { existingSessionFolder, sessionFolder, sessionFolderNames } from './session-folder.mjs';
 import { AHEAD_MS, lineage } from './session-links.mjs';
-import { appendRows, parsed, readRows } from './session-rows.mjs';
+import { appendRows, readRows } from './session-rows.mjs';
 
 export { MAX_MEMBERS } from './session-family.mjs';
 
 export const PLANS = 'plans.jsonl';
 export const PLANS_MAX_BYTES = 16 * 1024;
 const PLAN_KEYS = ['at', 'kind', 'plan'];
-// How recent another session's mark of a plan must be for `aidrian plan` to name it (otherMarks). recordPlanMark keeps
-// each plan's newest mark, so a driver is named for this long after its last one.
+// How recent another session's mark of a plan must be for `aidrian plan` to name it (otherMarks). recordPlanMark appends
+// every mark, so a driver is named for this long after its last one.
 export const OTHER_MARK_WINDOW_MS = 2 * 60 * 60 * 1000;
 // The most handoff briefs otherMarks names.
 const MAX_BRIEFS = 3;
@@ -45,28 +45,19 @@ export const isPlanRow = (row) => row !== null && typeof row === 'object' && !Ar
   && row.kind === 'plan' && typeof row.at === 'string' && Number.isFinite(Date.parse(row.at)) && isPlanName(row.plan);
 
 // Records the mark of the plan `plan`, a file name, in the plans record of `session` under the state folder `state`,
-// whose folder resolves inside none of `checkouts`, through sessionFolder and appendRows. The plan's first retained row
-// stays, and any later row of that plan is replaced by this one, so the record holds at most two rows a plan: the first
-// mark, which an ancestor's handoff cut reads, and the newest, which otherMarks reads. However often a session marks a
-// plan, the record grows by no row of it, so a repeat never pushes another plan's row out at compaction. Readers apply
-// their own limits: the snapshot ignores rows more than 60 seconds ahead of its clock (session-links.mjs AHEAD_MS), and
-// an ancestor's rows count only up to its handoff time. An append that reaches PLANS_MAX_BYTES compacts the record,
-// which can drop old rows, a plan's mark included.
+// whose folder resolves inside none of `checkouts`, through sessionFolder and appendRows. Every mark appends its row,
+// so the newest row of a plan is its last mark, which otherMarks reads, and its first is the one an ancestor's handoff
+// cut reads. Readers apply their own limits: the snapshot ignores rows more than 60 seconds ahead of its clock
+// (session-links.mjs AHEAD_MS), and an ancestor's rows count only up to its handoff time. An append that reaches
+// PLANS_MAX_BYTES compacts the record to its newest half, which can drop old rows, a plan's only mark included, and a
+// session's repeats of one plan can bring that compaction on.
 // Returns whether the record holds the mark. Never throws.
 export function recordPlanMark({ state, checkouts, session, plan, now = new Date() }) {
   try {
     const row = { at: now.toISOString(), kind: 'plan', plan };
     if (!isPlanRow(row)) return false;
     const folder = sessionFolder(state, session, { checkouts });
-    const ofPlan = (line) => {
-      const each = parsed(line);
-      return isPlanRow(each) && each.plan === plan;
-    };
-    const keep = (lines) => {
-      const first = lines.findIndex(ofPlan);
-      return lines.filter((line, at) => at === first || !ofPlan(line));
-    };
-    return folder !== null && appendRows(folder, PLANS, [row], { maxBytes: PLANS_MAX_BYTES, keep });
+    return folder !== null && appendRows(folder, PLANS, [row], { maxBytes: PLANS_MAX_BYTES });
   } catch {
     return false;
   }
@@ -226,11 +217,14 @@ function briefsNaming(store, plan, recent, note) {
   return named;
 }
 
-// Whether a text names the file `name` whole: no letter, digit, `_`, `-`, or `.` right before it, as in `new-a.md` for
-// `a.md`, and none of those right after it, but a `.` that ends a sentence.
+// Whether a text names the file `name` whole: right before it the start of the text or a BOUND, a path's `/`,
+// whitespace, a quote, a backtick, or a bracket, so `new-a.md` and `v2+a.md` are no reference to `a.md`; right after
+// it a BOUND, the end of the text, or a `.` that ends a sentence, one the end or a BOUND follows, as in
+// `Resume <state>/plans/a.md.`, where `a.md.bak` is another file.
+const BOUND = '[\\s/\'"`‘’“”()[\\]{}<>]';
 function namesFile(name) {
   const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  return new RegExp(String.raw`(?<![\p{L}\p{N}_.-])` + literal + String.raw`(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}_-])`, 'u');
+  return new RegExp(String.raw`(?<=^|${BOUND})` + literal + String.raw`(?=$|${BOUND}|\.(?:$|${BOUND}))`, 'u');
 }
 
 // The marked candidate groups the `progress` section tries after the checkout and link groups (lib/session-plan-checkouts.mjs

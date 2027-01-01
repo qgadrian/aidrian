@@ -741,7 +741,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 │   ├── prs.jsonl             the session's pull request ledger, one row per pull request a Bash call touched (hooks.md#session-ledger)
 │   ├── links.jsonl           the worktrees the session's aidrian worktree new calls created, one row each (hooks.md#session-ledger)
 │   ├── checks.jsonl          the session's check-run record, one row per test run a Bash call or aidrian finished (hooks.md#check-runs)
-│   ├── plans.jsonl           the local plans the session marked, the first and the newest mark of each, from aidrian plan set or record that exited 0 (#marking-a-plan)
+│   ├── plans.jsonl           the local plans the session marked, a row per aidrian plan set or record that exited 0 (#marking-a-plan)
 │   ├── prs-cache.json        the ledger's pull requests as the forge last answered, and when it was last asked
 │   ├── merged-heads-cache.json  the merged pull requests' head commits, and when the forge was last asked
 │   └── <cache>.<window>.lock  held for a moment while a snapshot records its forge attempt
@@ -1191,11 +1191,13 @@ A decision that changes what any slice must do is content, so it never goes in a
   session's until it is `complete`, so a session that marks a second live plan shows neither.
 - Exit 0 also records the mark in `plans.jsonl`, as a row `{ at, kind: "plan", plan }`, `plan` the plan's file name, in the folder of the session
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
-  The plan's first retained row stays, and the mark replaces any later row of that plan, so the record holds at most two
-  rows a plan: the first mark, which an ancestor's handoff cut reads, and the newest, which the warning reads. A session
-  that keeps marking one plan grows the record by no row, so its repeats never push another plan's row out. The
-  snapshot ignores rows more than 60 seconds ahead of its own clock, and an ancestor's rows count only up to its handoff
-  time. An append that reaches 16 KB compacts the record, which can drop old rows, a plan's mark included.
+  Every mark appends its row, so a plan's newest row is its last mark, which the warning reads, and its first is the
+  one an ancestor's handoff cut reads. The snapshot ignores rows more than 60 seconds ahead of its own clock, and an
+  ancestor's rows count only up to its handoff time. An append that reaches 16 KB compacts the record to its newest
+  8 KB, which can drop old rows, a plan's mark included, and a session's repeats of one plan bring that compaction on.
+  So another plan's only row can go after as few as 27 marks of one plan by the same session after it, with 255-byte
+  plan names, or 86 with 38-byte ones, a common length. Within 2 hours, the warning then misses
+  that session for the other plan, and the snapshot counts one plan where it marked two.
   Exit 0 then prints the [warning](#another-session-marked-the-plan) on stderr, when it names anything, and nothing more.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),
   [Codex](providers/codex.md#session-ids), [OpenCode](providers/opencode.md#session-ids)): a mark in a Claude Code
@@ -1222,7 +1224,9 @@ exit status and stdout stay as they were. Each line is one of:
   root and the sessions it was [handed off](handoff.md) from are left out. Only a session folder whose `plans.jsonl`
   changed within the window is read, and the dispatch log only once another session's mark is found.
 - `a recent handoff brief names this plan: <path>`, for at most three briefs in `<state>/handoffs/` changed within
-  the window whose text names the plan's whole file name, so `new-a.md` is no reference to `a.md`.
+  the window whose text names the plan's whole file name: the start of the text, a `/`, whitespace, a quote, a
+  backtick, or a bracket before it, and one of those, the end, or a sentence's closing `.` after it. So `new-a.md`,
+  `v2+a.md`, and `a.md.bak` are no reference to `a.md`, and neither is `a.md,`.
   Each is read as the handoff gate reads one: no symlink, no other user's file.
   A brief records no writer, so it is listed beside the sessions, never tied to one, and it says nothing about whether
   the plan was taken over.
@@ -1232,7 +1236,8 @@ exit status and stdout stay as they were. Each line is one of:
 
 Only session ids, times, and brief paths are printed, never a brief's text. `aidrian plan marks` exits 1 only when
 the sessions folder cannot be listed. The window is two hours and no config key changes it. Its limits: a session
-that marked the plan and stopped is named for up to two hours; one that marks nothing for two hours is missed; on Codex
+that marked the plan and stopped is named for up to two hours; one that marks nothing for two hours is missed, and so
+is one whose only mark of this plan its own repeats of another plan compacted away ([above](#marking-a-plan)); on Codex
 every thread has its own id and no dispatch row maps it, so a sibling thread may be named; and the warning reaches an
 earlier session only at its next `plan set` or `record`. An unattended session's [write guard](hooks.md#agent-gates)
 reads `marks` as no plan write.

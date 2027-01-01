@@ -693,32 +693,51 @@ test('records the session that marked the plan, on each host, for set and record
     assert.deepEqual([recorded.status, recorded.stderr], [0, ''], host);
     const after = planMarks(fx, id);
     assert.deepEqual(after.slice(0, 1), rows, `${host}: plan record keeps the first mark's row, and says nothing`);
-    assert.equal(after.length, 2, `${host}: and adds its own as the plan's newest`);
+    assert.equal(after.length, 2, `${host}: and appends its own`);
     assert.ok(isPlanRow(after[1]) && after[1].plan === rows[0].plan, host);
   }
 });
 
-// The reader keeps one name a plan, so a plan's repeated marks must not grow the record: written as new rows, one plan
-// marked for a long session would fill the 16 KiB record, and its compaction to the newest 8 KiB would drop the other
-// live plan's mark, so the snapshot would count one plan where the session marked two. Each mark keeps the plan's first
-// row and replaces any later one, so 300 marks, far past what fills the cap as rows of their own, leave three rows.
-test('marking one plan again and again, past what would fill the record, keeps the other plan`s mark, the first mark and the newest', (t) => {
+// Every mark appends, so one plan marked again and again brings on the compaction at 16 KiB, which keeps the newest
+// 8 KiB: another plan's only row then goes once enough repeats sit after it. docs/project-folder.md#marking-a-plan
+// states the floor, the fewest repeats after the other plan's row that can drop it, whatever the record held before:
+// 27 with 255-byte names (313-byte rows) and 86 with 38-byte ones (96-byte rows). This pins both numbers: over every
+// size the record can hold before the other plan's mark for the long names, and for the short ones over the sizes
+// whose first compaction comes near the floor, since a record that compacts sooner keeps the row and then needs half
+// the cap's worth of repeats more.
+test('repeats of one plan drop another plan`s only row no sooner than the floor the docs state', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
-  const at = (minute) => new Date(Date.UTC(2026, 10, 18, 8, minute));
-  const mark = (plan, minute) => recordPlanMark({ state, checkouts: [], session: 'ses_A', plan, now: at(minute) });
-  assert.equal(mark('a-plan.md', 0), true);
-  assert.equal(mark('b-plan.md', 1), true);
-  const marks = 300;
-  for (let n = 1; n <= marks; n += 1) assert.equal(mark('a-plan.md', n * 61), true, 'a mark the record holds is recorded');
-  const text = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8');
-  assert.ok(marks * Buffer.byteLength(`${JSON.stringify({ at: at(0).toISOString(), kind: 'plan', plan: 'a-plan.md' })}\n`) > PLANS_MAX_BYTES, 'as rows of their own, the marks would pass the cap');
-  const rows = text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map(({ plan, at: when }) => [plan, when]), [['a-plan.md', at(0).toISOString()], ['b-plan.md', at(1).toISOString()], ['a-plan.md', at(marks * 61).toISOString()]]);
+  let sessions = 0;
+  // The repeats of `repeated` after the one mark of another plan that drop that mark, over a record that held `before`
+  // rows of `repeated` first, or Infinity when `most` repeats leave it.
+  const dropsAfter = (repeated, before, most) => {
+    sessions += 1;
+    const session = `ses_floor${sessions}`;
+    const file = path.join(state, 'sessions', session, PLANS);
+    let minute = 0;
+    const row = (plan) => ({ at: new Date(Date.UTC(2026, 10, 18, 8, (minute += 1))).toISOString(), kind: 'plan', plan });
+    const mark = (plan) => assert.equal(recordPlanMark({ state, checkouts: [], session, plan, now: new Date(row(plan).at) }), true);
+    mark(repeated);
+    writeFileSync(file, Array.from({ length: before }, () => `${JSON.stringify(row(repeated))}\n`).join(''));
+    mark('other-plan.md');
+    for (let repeats = 1; repeats <= most; repeats += 1) {
+      mark(repeated);
+      if (!readFileSync(file, 'utf8').includes('"other-plan.md"')) return repeats;
+    }
+    return Infinity;
+  };
+  for (const [name, floor, scan] of [[`${'x'.repeat(252)}.md`, 27, 'all'], [`${'y'.repeat(35)}.md`, 86, 'near']]) {
+    const row = Buffer.byteLength(`${JSON.stringify({ at: new Date(0).toISOString(), kind: 'plan', plan: name })}\n`);
+    const full = Math.floor(PLANS_MAX_BYTES / row);
+    const befores = scan === 'all' ? Array.from({ length: full + 1 }, (_, at) => at) : [-2, -1, 0, 1, 2].map((step) => full - floor + step);
+    const counts = befores.map((before) => dropsAfter(name, before, floor));
+    assert.equal(Math.min(...counts), floor, `${Buffer.byteLength(name)}-byte names, ${row}-byte rows`);
+  }
 });
 
-// No row stops a mark from being written, a row dated after it, as a clock set back leaves, included: the plan's first
-// row stays, and the newest mark replaces the rest.
+// No row stops a mark from being written, a row dated after it, as a clock set back leaves, included: every mark
+// appends its own row.
 test('a row of the plan dated after the mark, from a clock set back, does not hold it: the mark writes a row of its own', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
@@ -727,7 +746,7 @@ test('a row of the plan dated after the mark, from a clock set back, does not ho
   assert.equal(mark(10), true, 'marked once the clock was set back');
   assert.equal(mark(20), true, 'marked again, before the ahead row is due');
   const rows = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map(({ at }) => at), ['2026-11-18T08:30:00.000Z', '2026-11-18T08:20:00.000Z'], 'the first row, dated ahead, stays; the newest mark replaces the one between');
+  assert.deepEqual(rows.map(({ at }) => at), ['2026-11-18T08:30:00.000Z', '2026-11-18T08:10:00.000Z', '2026-11-18T08:20:00.000Z'], 'the row dated ahead holds back no mark');
 });
 
 test('a mark with no host session, or one refused, records nothing', async (t) => {

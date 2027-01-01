@@ -42,15 +42,13 @@ export function parsed(line) {
 // `maxBytes`, as one step no other writer of the file runs beside (exclusive): it reads the file's last `maxBytes`
 // through readSessionTail and writes nothing when that read is refused; a cut first line and a partial last line are no
 // lines; `select(lines, rows)` gives the rows to write, all of them when none is given, so a writer that leaves out a
-// repeat decides it from the lines it reads. `keep(lines)` gives the lines read that stay, all of them when none is
-// given, so a writer that replaces its own older row drops it there, and `select` then reads what stays. The rows are
-// appended in place while the tail was read whole, every line read stays, and they keep
+// repeat decides it from the lines it reads. The rows are appended in place while the tail was read whole and they keep
 // the file within `maxBytes`, after a line end when the file ends inside a line, so a row cut short by a killed writer
 // takes no new row with it. Else the file is rewritten through a temporary file and a rename: the newest rows of the
-// batch that fit in `maxBytes`, after the newest lines kept that fit in what is left, and in half of `maxBytes` at most
-// when the file passes its cap, so it never does. A file left past it, as by an older writer, is compacted the same
-// way. Returns whether it wrote. Never throws.
-export function appendRows(folder, name, rows, { maxBytes, select = (lines, given) => given, keep = (lines) => lines, ...options } = {}) {
+// batch that fit in `maxBytes`, after the newest lines read that fit in what is left, and in half of `maxBytes` at most,
+// so the file never passes its cap. A file left past it, as by an older writer, is compacted the same way. Returns
+// whether it wrote. Never throws.
+export function appendRows(folder, name, rows, { maxBytes, select = (lines, given) => given, ...options } = {}) {
   if (typeof folder !== 'string' || !Array.isArray(rows) || rows.length === 0) return false;
   // A file the session folder's rules refuse waits for no reservation: it would never be written.
   if (readSessionTail(folder, name, { ...options, maxBytes: 0 }) === null) return false;
@@ -58,18 +56,14 @@ export function appendRows(folder, name, rows, { maxBytes, select = (lines, give
   return exclusive((at) => reserveSessionFile(folder, name, { windowMs: LOCK_WINDOW_MS, now: at, ...ids }), () => {
     const read = readSessionTail(folder, name, { ...options, maxBytes });
     if (read === null) return false;
-    const all = tailLines(read);
-    const lines = keep(all);
-    const dropped = lines.length !== all.length;
+    const lines = tailLines(read);
     const fresh = select(lines, rows);
     if (fresh.length === 0) return false;
     const text = fresh.map((row) => `${JSON.stringify(row)}\n`).join('');
     const lead = read.text !== '' && !read.text.endsWith('\n') ? '\n' : '';
-    if (!dropped && !read.cut && Buffer.byteLength(read.text) + Buffer.byteLength(lead + text) <= maxBytes) return appendSessionFile(folder, name, lead + text, { ...options, maxBytes });
+    if (!read.cut && Buffer.byteLength(read.text) + Buffer.byteLength(lead + text) <= maxBytes) return appendSessionFile(folder, name, lead + text, { ...options, maxBytes });
     const added = newestLines(fresh.map((row) => JSON.stringify(row)), maxBytes);
-    // A rewrite that only drops replaced lines keeps every other one while they fit; past the cap, half of it at most.
-    const fits = !read.cut && bytesOf(lines) + bytesOf(added) <= maxBytes;
-    const room = fits ? maxBytes - bytesOf(added) : Math.min(maxBytes / 2, maxBytes - bytesOf(added));
+    const room = Math.min(maxBytes / 2, maxBytes - bytesOf(added));
     const compacted = [...newestLines(lines, room), ...added].map((line) => `${line}\n`).join('');
     return writeSessionFile(folder, name, compacted, options) !== null;
   });

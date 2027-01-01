@@ -3990,10 +3990,12 @@ the Git entry `plugin add` wrote, with `--standalone` on every call but those th
 These rules hold Claude Code and Codex sessions, the hosts whose hooks run the guards. A session no Human attends on
 either is refused a write of OpenCode's host files in the places below, and the OpenCode commands below; a subagent
 and a session the background handoff route started are also refused a start of an OpenCode session. They do not
-cover every place an OpenCode session loads from ([Limits](#limits)). OpenCode cannot start a project run
-(`aidrian project init`; it declares no `capabilities.projectStart`). Its one unattended route is the handoff's
-[background route](#the-background-route): with both of its switches on, it starts a session no person attends, even
-with session guards off, the default.
+cover every place an OpenCode session loads from ([Limits](#limits)). OpenCode declares no
+`capabilities.projectStart`, so `aidrian project start` launches no issue session; `aidrian project init` does not
+check it, and an eligible attended session can still leave an active run that someone has to manage or end with
+`aidrian project end`. Its one unattended route is the handoff's [background route](#the-background-route): with both
+of its switches on, it can start a session no person attends when enabled and eligible, over the managed OpenCode
+service and after a passing handoff gate, even with session guards off, the default.
 
 **Host files at a checkout's root.** `.opencode` and `.agents`, folders refused with all they hold, and
 `opencode.json` and `opencode.jsonc`, files, also met through a hard link: `.opencode/plugins/` loads code into the
@@ -5488,9 +5490,10 @@ one consistent host version throughout each run.
   Review decisions only in the main session, with a person's answer for each change and
   `aidrian-doc-updater` for revised wording. Child tool guards require session guards.
   Stop if a required role or private file delivery is unavailable. On a default install no merge runs; on one whose
-  guards registered, the gate decides each merge. On either, a project run (`aidrian project init`) cannot start, while
-  the handoff's [background route](#the-background-route) still starts an unattended session once both of its
-  switches are on.
+  guards registered, the gate decides each merge. On either, `aidrian project start` launches no issue session, though
+  `aidrian project init` can still leave an active run that someone has to manage or end with `aidrian project end`,
+  while the handoff's [background route](#the-background-route) can start an unattended session when enabled and
+  eligible: both of its switches on, the managed OpenCode service, and a passing handoff gate.
 
 #### Attended skills
 
@@ -5986,8 +5989,9 @@ On OpenCode 2.6.7 the skill description run printed
   when a local skill offers merging; with the guards on and a setup that registered them, they name the gate as the
   decider. Guards asked for whose registration failed select the default wording, since the running setup supplied no
   identifier (`mergeGuardDelivery` in `lib/guard-receipt.mjs` answers `none`). That answer picks the text; it does not
-  deliver it. The wording reaches the session only through the startup `context` hook, so a failure that refused that
-  hook itself leaves the setup unregistered with no startup instructions at all
+  deliver it. The wording reaches ordinary model requests only through the startup `context` hook, so a failure that
+  refused that hook itself leaves the setup unregistered with no startup instructions in them; the `compaction` hook
+  still adds the start lines to a compaction request
   (`test/guard-receipt-bridge.test.mjs`, the refused start hook). These instructions cannot enforce a direct forge call.
 - For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.

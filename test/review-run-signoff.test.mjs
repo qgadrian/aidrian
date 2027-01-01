@@ -1002,6 +1002,16 @@ test('the capture step edits the session`s own captures comment in any letter ca
   assert.match(readLocalState(unread.project, 7).visual.error, why);
   assert.match(marked(unread).find((c) => c.id !== 90).body, why);
   assert.match(summaryOf(unread), why);
+
+  // Settling too: the step's own comment, once its login cannot be read, is passed over, and the record says why.
+  const settle = capturesRepo(t);
+  const first = await settle.step({ exec: clean });
+  Object.assign(marked(settle)[0], { author_association: 'NONE', user: { login: 'session-bot' } });
+  settle.forge.viewer = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
+  recordPass(settle.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([{ flow: 'look', invariant: 'matches-design', verdict: 'holds', evidence: 'src/ui/a.js:1' }]) });
+  await settle.step({ exec: clean });
+  assert.doesNotMatch(marked(settle)[0].body, /reviewed this head without the capture/u);
+  assert.match(summaryOf(settle), why);
 });
 
 // The late order: the images are ingested after the visual reviewer answered. The step dispatches no visual reviewer

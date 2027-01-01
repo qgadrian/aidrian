@@ -285,6 +285,32 @@ test('a removal through ~ is judged by the account home folder, with HOME set el
   const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: path.join(base, 'beside') } });
   for (const command of ['rm -rf ~/repo', 'unset HOME; rm -rf ~/repo', "env -i sh -c 'rm -rf ~/repo'"]) assert.match(at(command) ?? '', /which holds the main checkout/u, command);
   assert.equal(at('rm -rf ~/repo/wt/task/build'), null, 'a worktree path through the account home');
+  // An assignment reaches only the shell it stands in and what that shell starts plainly: `HOME=/tmp true` sets HOME for
+  // `true`, and `env -i` starts bash with no HOME at all, so that bash's `~` is the account's home folder.
+  for (const command of ["HOME=/tmp true; env -i bash -c 'rm -rf ~/repo'", "HOME=/tmp; env -i bash -c 'rm -rf ~/repo'", "HOME=/tmp env -u HOME bash -c 'rm -rf ~/repo'"]) {
+    assert.match(at(command) ?? '', /which holds the main checkout/u, command);
+  }
+  // A HOME the starting call sets, or the inner text assigns, stays unread, and from a linked worktree an unread target passes.
+  for (const command of ["env -i HOME=/tmp bash -c 'rm -rf ~/repo'", "env -i bash -c 'HOME=/tmp; rm -rf ~/repo'"]) assert.equal(at(command), null, command);
+});
+
+// ruby `-C ~` runs in the home folder and opens a quoted `"~/a"` as a file in a folder named `~` there: the joined name
+// takes the folder's mark, so it is read under HOME, the main checkout's src, where `~/a` is a tracked file.
+test('a file ruby or perl joins to its folder takes the folder tilde mark', (t) => {
+  const home = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = home;
+  });
+  const { repo } = fixture(t);
+  mkdirSync(path.join(repo, 'src/~'));
+  writeFileSync(path.join(repo, 'src/~/a'), 'x\n');
+  // process-proof: git add makes `src/~/a` a tracked file, which only git's index can; one call for the whole test.
+  execFileSync('git', ['-C', repo, 'add', 'src/~/a'], { stdio: 'pipe' });
+  process.env.HOME = path.join(repo, 'src');
+  const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: path.join(repo, 'src') } });
+  for (const command of ['ruby -C ~ -i -pe x "~/a"', "ruby -C ~ -i -pe x '~/a'", 'ruby -C ~ -i -pe x \\~/a']) {
+    assert.match(at(command) ?? '', /writes 'src\/~\/a', a tracked file/u, command);
+  }
 });
 
 // Clearing HOME, by `env -i`, `env -u HOME`, or a sudo reset, leaves `~` a home folder: the outer shell expands it with

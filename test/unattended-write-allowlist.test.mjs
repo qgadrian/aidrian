@@ -397,6 +397,37 @@ test('a variable the line clears for a command is still judged by the hook value
   assert.equal(ask(bash('env -i true; echo x > "$TMPDIR/scratch.txt"')), null, 'the temporary folder, by its variable');
 });
 
+// The outer shell expands the words of `env -i ln` before env runs, so a reset on the program leaves no unread reading:
+// `"$TMPDIR/source"` is the temporary folder, and a redirect into it is no path built at run time, whatever the line
+// names. Only a shell the reset starts has no TMPDIR.
+test('a reset on a program leaves the words the outer shell expands read from the hook value', (t) => {
+  const fx = fixture(t);
+  const ask = fx.steady();
+  const refused = ['env -i ln -s "$TMPDIR/source" target', 'env -i cp -s "$TMPDIR/source" target', 'env -i link "$TMPDIR/source" target',
+    'env -i printf "%s\\n" .git > "$TMPDIR/notes.txt"', 'sudo -n true > "$TMPDIR/log.txt"'].filter((command) => ask(bash(command)) !== null);
+  assert.deepEqual(refused, [], 'each is allowed');
+  assert.match(ask(bash('env -i sh -c \'ln -s "$TMPDIR/source" target\''))?.reason ?? '', /makes a link to `\$TMPDIR\/source`, which cannot be told/u, 'a shell with no TMPDIR');
+});
+
+// A `cd ~` is read with the home folder of the shell that makes it. HOME is an allowed worktree: the line's first shell,
+// and an `sh -c` it starts plainly, go there, whatever a sibling command clears for itself; a shell `env -i` or
+// `env -u HOME` starts, on the shell that changes folder or on one that started it, has no HOME and goes to the
+// account's home folder, where the write is outside the places.
+test('a folder change to the home folder is read in the shell that makes it', (t) => {
+  const fx = fixture(t);
+  const env = { ...fx.env, HOME: fx.worktree };
+  const found = unattendedPlaces({ cwd: fx.worktree, mark: fx.mark, project: fx.project, config: fx.config, env, home: fx.home, temp: [fx.temp], session: SESSION });
+  const ask = (command) => unattendedWriteDenial({ session_id: SESSION, cwd: fx.temp, ...bash(command) }, fx.config, { mark: fx.mark, env, places: () => found });
+  for (const command of ['cd ~ && touch report.txt', 'env -i true; cd ~ && touch report.txt', "env -i bash -c 'true'; cd ~ && touch report.txt", "bash -c 'cd ~ && touch report.txt'"]) {
+    assert.equal(ask(command), null, command);
+  }
+  const passed = [
+    "env -i bash -c 'cd ~ && touch report.txt'", "env -u HOME bash -c 'cd && touch report.txt'", "env -i bash -c 'pushd ~ && touch report.txt'",
+    "env -i bash -c 'env -C ~ touch report.txt'", "env -i sh -c 'bash -c \"cd ~ && touch report.txt\"'", "env -i bash -c 'true; cd ~ && touch report.txt'",
+  ].filter((command) => ask(command) === null);
+  assert.deepEqual(passed, [], 'each is refused');
+});
+
 test('a program that writes its own config is refused to a session no Human attends', (t) => {
   const fx = fixture(t);
   const ask = fx.steady();

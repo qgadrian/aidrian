@@ -940,7 +940,7 @@ function renameProblem(write, file, files) {
 // sees, plus what shellWrites reads, in the command as spelledOut writes it.
 export function unattendedWriteDenial(given, { names: { human } }, { mark = null, places = () => null, env = process.env } = {}) {
   if (!mark) return null;
-  const { input, unread, folders } = spelledOut(given, places, env);
+  const { input, unread, folders, homeUnsure } = spelledOut(given, places, env);
   const { files, names, globs, code = [] } = writeTargets(input);
   // Each text the guard judges by name, with whether an interpreter reads it (config-guard.mjs writeTargets).
   const named = names.map((text, i) => ({ text, code: code[i] === true }));
@@ -956,6 +956,7 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
   const any = [files, names, globs, modes, built, shell?.dynamic ?? [], shell?.links ?? [], shell?.programs ?? [], shell?.removed ?? []].some((list) => list.length > 0);
   if (!any) return null;
   const say = sayer(input, human, opaqueShellCommand(input) !== null, mark);
+  if (homeUnsure) return say.deny('unattended write after a home folder change', `it ${say.verb} a file on a line whose shells change to the home folder and use different ones, as \`env -i bash -c 'cd ~'\` uses the account's home folder rather than the session's, so the folder it writes in cannot be told, and no Human attends this session; name that folder as its plain path instead`);
   // Every target text the readers keep as spelled, the file tools' and the shell's alike.
   const spelledTargets = [...files, ...names.filter((_, i) => code[i] !== true), ...globs.map(({ text }) => text), ...modes.map(({ text }) => text),
     ...['dynamic', 'links', 'programs', 'manifests', 'removed'].flatMap((key) => (shell?.[key] ?? []).flatMap((each) => [each.text, each.to, each.from, each.file]))].filter((each) => typeof each === 'string');
@@ -991,7 +992,7 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
 // its command is never written out, only looked at. The places are read only for a command that names such a variable.
 function spelledOut(input, places, env) {
   const command = bashCall(input) ? input.tool_input?.command : opaqueShellCommand(input);
-  if (typeof command !== 'string') return { input, unread: null, folders: [] };
+  if (typeof command !== 'string') return { input, unread: null, folders: [], homeUnsure: false };
   const plain = shellPlain(command);
   const names = scratchVariables().filter((name) => plain.includes(name));
   const known = names.length > 0 && bashCall(input) ? places()?.variables ?? [] : [];
@@ -999,9 +1000,9 @@ function spelledOut(input, places, env) {
   // the session's own folder, which is what the denial that reads it says.
   const { command: resolved } = spellVariables(command, storeVariables(env, plain));
   const { command: named, unread } = spellVariables(resolved, names.map((name) => known.find((each) => each.name === name) ?? { name, folder: null }));
-  if (!bashCall(input)) return { input, unread, folders: [] };
-  const { command: written, folders } = spellHome(named, env);
-  return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread, folders };
+  if (!bashCall(input)) return { input, unread, folders: [], homeUnsure: false };
+  const { command: written, folders, unsure } = spellHome(named, env);
+  return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread, folders, homeUnsure: unsure };
 }
 
 // A name a shell can expand as a variable: a letter or underscore, then letters, digits and underscores. The writer

@@ -1092,9 +1092,18 @@ export function isLongOption(text, option, shortest) {
 
 const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
 
+// The shell that runs a command and expands its words, as walkCommands and bash-writes.mjs bashWrites read it:
+// { text, parent, start }. `text` is the command line that shell reads, `parent` the shell that started it, null for the
+// line's first shell, and `start` the environment changes of the call that started it (readInvocation `environment`), as
+// `env -i` in `env -i bash -c '…'`. A command substitution, a subshell, and `eval` run in the shell they stand in; an
+// `sh -c` string, or a heredoc or here-string fed to a shell, runs in a shell of its own. expand-known.mjs reads from it
+// which variables that shell has.
+export const lineShell = (text) => ({ text, parent: null, start: [] });
+export const innerShell = (parent, text, start) => ({ text, parent, start: start ?? [] });
+
 // Every command a command line runs, in the order it runs, nested ones included: the body of each command substitution
 // (before the command that owns it), each `sh -c "<string>"` and `eval` string, and each command line a heredoc or
-// here-string feeds a shell. Each is { segment, invocation, folder, shell, line, inputs, heredocs, unread? }: `folder` is the folder it runs in, from `cwd`,
+// here-string feeds a shell. Each is { segment, invocation, folder, shell, line, inputs, heredocs, scope, opens, unread? }: `folder` is the folder it runs in, from `cwd`,
 // or null when it cannot be known, and `shell` the folder of the shell that runs it, where its redirects open, known as
 // `chained` is below, or null; `line` is the command line it was read from; `inputs` the heredoc bodies and
 // here-string words fed to its input; `heredocs` its heredocs alone, as { body, expands, fd? }. A leading `cd <dir> &&` moves the folder; any other directory change (in a subshell, a pipe,
@@ -1110,17 +1119,18 @@ const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
 // subshell boundary it is null, and the rule falls back on its default; so it is for a `cd` that may not run in this shell:
 // one after `||` or in a pipe, negated, in a subshell, under a wrapper such as `env` or `command`, or marked `uncertain`
 // (readInvocation), which also leaves `folder` unknown, as `command` does.
+// `scope` is the shell that expands its words (lineShell), and `opens` the shells it starts whose command lines were read.
 // `unread` is the text of the commands a shell or `eval` runs that the walk could not read as command lines: what a pipe
 // feeds a shell (`echo 'git push' | bash`) with the shell itself, a shell's script or unreadable options, or a body
 // nested past SUBSTITUTION_DEPTH_LIMIT. A rule that must not miss a command fails closed on it when it names one.
 export function walkCommands(command, cwd, { enters = null, physicalOverrides = false } = {}) {
   const out = [];
-  const walk = (line, start, depth, chainStart = start) => {
+  const walk = (line, start, depth, chainStart, scope) => {
     const { segments, separators, substitutions, ends, heredocs, spans } = lexSegments(line);
-    // Whether the body was walked: past the depth limit it is not.
-    const nested = (body, folder, chainFolder) => {
+    // Whether the body was walked: past the depth limit it is not. It runs in the shell `within`.
+    const nested = (body, folder, chainFolder, within = scope) => {
       if (depth >= SUBSTITUTION_DEPTH_LIMIT) return false;
-      walk(body, folder, depth + 1, chainFolder);
+      walk(body, folder, depth + 1, chainFolder, within);
       return true;
     };
     // Segment `index` with the segments that pipe into it, as written, then the heredoc bodies those segments read:
@@ -1177,19 +1187,26 @@ export function walkCommands(command, cwd, { enters = null, physicalOverrides = 
       // A redirect is opened by the shell, before any wrapper runs: it resolves in `shell`, never in `env -C`'s or git's
       // -C folder, and only where the shell is whenever the command runs at all (`chain`), since a `cd` that failed
       // leaves the shell where it was.
-      const entry = { segment, invocation, folder, shell: chain, chained, line, inputs, heredocs: own };
+      const entry = { segment, invocation, folder, shell: chain, chained, line, inputs, heredocs: own, scope, opens: [] };
       out.push(entry);
       const unread = [];
+      // A shell this command starts, with the environment changes of its call.
+      const opened = (body) => {
+        const inner = innerShell(scope, body, invocation.environment);
+        if (!nested(body, folder, chained, inner)) return false;
+        entry.opens.push(inner);
+        return true;
+      };
       // eval joins its words with spaces and runs the result as a command line; a leading `--` only ends its options.
       const evalWords = invocation.program === 'eval' ? invocation.args.slice(invocation.args[0]?.text === '--' ? 1 : 0) : [];
       const evaluated = evalWords.length > 0 ? evalWords.map((token) => token.text).join(' ') : null;
       const mode = shellExecution(invocation);
       const inner = mode.kind === 'inline' ? mode.operand.text : evaluated;
       if (inner !== null) {
-        if (!nested(inner, folder, chained)) unread.push(inner);
+        if (!(mode.kind === 'inline' ? opened(inner) : nested(inner, folder, chained))) unread.push(inner);
       } else if (mode.kind !== 'none') {
         if (mode.kind === 'stdin' && inputs.length > 0) {
-          for (const body of inputs) if (!nested(body, folder, chained)) unread.push(body);
+          for (const body of inputs) if (!opened(body)) unread.push(body);
         } else if (mode.kind === 'unknown') unread.push(inputs.join('\n') || piped(index) || 'shell execution mode unresolved');
         else unread.push(piped(index));
       }
@@ -1198,7 +1215,7 @@ export function walkCommands(command, cwd, { enters = null, physicalOverrides = 
     });
     for (const body of substitutions.slice(ends.at(-1) ?? 0)) nested(body, here, chain);
   };
-  walk(command, cwd, 0);
+  walk(command, cwd, 0, cwd, lineShell(command));
   return out;
 }
 

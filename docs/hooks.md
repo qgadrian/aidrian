@@ -1481,25 +1481,28 @@ The git folder is never tracked, so git calls it ignored: a write inside the mai
 folder or `git.mainCheckout.allowWrites` names it. A removal or move (`rm`, `unlink`, `mv`, `git rm`, `git mv`) of the
 main checkout's top folder, or of a folder above it, as `rm -rf <main>` or `rm -rf ..` from inside it, is blocked too,
 from a linked worktree of the same repository as well.
-A target built from a variable is read with `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` expanded from the
-hook's environment, which the session's shell starts with, unless the command sets, clears, or removes that variable
-itself, so `"$TMPDIR/a"` is judged where it leads. A variable any command on the line changes for what it runs is not
-read from the hook's environment: one it assigns, one `env -i`, `env -u`, `unset`, or a `sudo` reset clears or removes
-(a name `sudo --preserve-env` keeps is still read), any name when an `export` or `unset` names a variable through
-another, and any name when a shell or `eval` runs text the walk cannot read as command lines, such as what a pipe
-feeds a shell. `eval "$X"`, `source`, and `.` are not among those yet. That reading is line-wide, so
-`env -i true; echo x > "$HOME/src/app.js"` is blocked from the main checkout too. The outer shell still expands a
-variable that `env -i`, `env -u`, or a `sudo` reset clears for the program they run, as in `env -i rm -rf "$HOME"`,
-so the rule judges such a target from the hook's environment as well, and either reading's denial stands: from a linked
-worktree too, where an unread target passes.
+A target built from a variable is read with `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` as the shell that
+expands it has them, so `"$TMPDIR/a"` is judged where it leads. The line's first shell expands the words of every command
+on it, before `env` or `sudo` runs, with the hook's environment, which the session's shell starts with: `env -i rm -rf
+"$HOME"` and `env -i true; echo x > "$HOME/src/app.js"` are judged at the session's `HOME`, from a linked worktree too.
+A shell an `sh -c` string or a heredoc starts inherits what the shell that started it has, less what the call that
+starts it changes: `env -i`, `env -u`, or a `sudo` reset clears a variable there (a name `sudo --preserve-env` keeps
+is still read), and an assignment on that call sets it. A variable is not read from the hook's environment where it is
+cleared, where that shell's text, or the text of a shell that started it with no reset between, assigns, exports, or
+`unset`s it, and for any name when an `export` or `unset` on the line names a variable through another, or when a shell
+or `eval` runs text the walk cannot read as command lines, such as what a pipe feeds a shell. An assignment in the
+text counts wherever it stands in it, since whether it runs before the target the text does not say, so
+`HOME=/x true; echo x > "$HOME/a"` stays unread, while `HOME=/x true; env -i sh -c '…'` leaves that shell no `HOME`.
+`eval "$X"`, `source`, and `.` are not among those yet.
 A target that still holds a `$` or a backtick, such as `cat > "$S/x"`, a loop's variable, or `$(…)`, is blocked
 while the shell may be in the main checkout, unless the literal path before its first `$` is an absolute folder
 outside it, as `/tmp/$x` is: it may name a tracked file.
 An unquoted leading `~` is judged as both the hook's `HOME` and the account's home folder, which its passwd entry names
 whatever `HOME` says: from a linked worktree, `rm -rf ~/<path to the main checkout>` is blocked as `rm -rf "$HOME/…"` is.
-A line that only clears or unsets `HOME`, as `env -i sh -c 'echo x > ~/a'` and `unset HOME; echo x > ~/a` do, still reads
-`~` as the account's home folder, since a shell with no `HOME` uses it;
-only a line that sets `HOME`, as `HOME=/x; echo x > ~/a` does, leaves `~/x` unread.
+In a shell with no `HOME`, as `env -i sh -c 'echo x > ~/a'` starts and `unset HOME; echo x > ~/a` leaves, `~` is the
+account's home folder alone, since such a shell uses it, and an assignment outside that shell, as in
+`HOME=/x true; env -i bash -c 'rm -rf ~/…'`, does not change that; only a `HOME` that reaches the shell, as
+`HOME=/x; echo x > ~/a` or `env -i HOME=/x sh -c '…'` gives it, leaves `~/x` unread.
 A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
 as bash, zsh, and sh read it: `rm -rf "~"` removes no home folder, `echo x > "~/t.txt"` is a
 write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built from a variable. Accepted residual: a
@@ -2284,18 +2287,21 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   main checkout may edit that file, so renaming `git.worktrees.dir`, writing a host file in the old folder, and renaming
   it back is not refused: three deliberate steps, and the tracked edit shows until it is reverted.
   - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
-    path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
-    is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. A `..` from such a folder is placed when
+    path below it, and a `cd` with no word) is followed there, by the home folder of the shell that makes the change, so
+    `cd ~/.ssh && echo x > config` is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. The
+    line's first shell, and an `sh -c` it starts plainly, use the hook's own `HOME`, whatever `env -i true;` or
+    `env -u HOME` clears for the program it runs; a shell that `env -i`, `env -u HOME`, or a `sudo` reset starts uses the
+    account's home folder, as does one after `unset HOME`. The command is written out with one home folder, so a line
+    whose shells that change folder use different ones, as `env -i bash -c 'cd ~ && touch a'` does beside the session's
+    shell, is refused as a write after a home folder change. A `..` from such a folder is placed when
     no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
-    or unsets `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not
-    followed: a relative target after them is judged by its names. One that clears `HOME` only for what `env -i`,
-    `env -u`, or a `sudo` reset runs is followed, since the shell that runs the `cd` keeps its own.
+    `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not
+    followed: a relative target after them is judged by its names.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
-    expanded from the hook's environment, unless the command sets, clears, or removes that variable itself, as `env -i`,
-    `env -u`, `unset`, or a `sudo` reset does ([Main checkout](#main-checkout) lists each, line-wide). The outer shell
-    still expands a variable that `env -i`, `env -u`, or a `sudo` reset clears for the program it runs, so such a target
-    is judged from the hook's environment as well, and either reading's refusal stands: `env -i true; echo x > "$HOME/a"`
-    is placed at the session's home folder. One that still holds `$` or a
+    as the shell that expands it has them ([Main checkout](#main-checkout) says which shell that is and what reaches
+    it): the line's first shell reads the hook's environment, so `env -i true; echo x > "$HOME/a"` is placed at the
+    session's home folder and `env -i ln -s "$TMPDIR/x" y` links into the temporary folder, and a shell `env -i sh -c`
+    starts has none, so a variable there stays unread. One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it
     asks git for, as `"$(git rev-parse --git-common-dir)/hooks/x"` does, and by its literal path before the first `$`,
     which must not meet a refused entry or lie outside the places. A bare `"$f"`, `"$out"`, or `"$dir"` has no such

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { checkDeadline } from '../../deadline.mjs';
 import { isDirectory, joinSpelled } from '../../fs.mjs';
-import { isLongOption, lexInputs, lexSteps, readGit, readInvocation, shellExecution, SUBSTITUTION_DEPTH_LIMIT } from '../../shell-lex.mjs';
+import { innerShell, isLongOption, lexInputs, lexSteps, lineShell, readGit, readInvocation, shellExecution, SUBSTITUTION_DEPTH_LIMIT } from '../../shell-lex.mjs';
 import { cdChange, directoryChange, subshells } from './directory-change.mjs';
 import { expandHome, isHomeWord, WRITERS, written } from './writers.mjs';
 
@@ -41,7 +41,8 @@ const FOLDERS_LIMIT = 16;
 // { from, to, program, shown }: `from` the folders before the change, `to` its folder token (null for none, `-`, `+N`,
 // or `popd`), and `shown` the change as a deny reason names it; and `via`, the folder tokens of each `env -C` or git
 // `-C` that moved the target after the last of them, in order; `quotedTilde`, the lexer's mark of a quoted or escaped
-// leading `~`; and, for a word whose leading `~` is the home folder (writers.mjs isHomeWord), `tilde`, the word as spelled.
+// leading `~`; for a word whose leading `~` is the home folder (writers.mjs isHomeWord), `tilde`, the word as spelled; and
+// `scope`, the shell that expands the word (shell-lex.mjs lineShell): an `sh -c` string's own, started by its call.
 // By default a `cd` makes the shell's folder unknown, as bashTargets reads it. `followCd` follows each `cd` to a named
 // folder, and, since a `cd` that fails leaves the shell where it was, keeps the folders before it as well. `shells` also
 // reads the command line of each `sh -c` or `bash -c`, which, like a substitution, starts where its command runs.
@@ -49,7 +50,7 @@ const FOLDERS_LIMIT = 16;
 // It enumerates lexInputs bodies conservatively, not final descriptor precedence or input supplied by a pipeline.
 export function bashWrites(command, cwd, { followCd = false, shells = false, shellInputs = false, restores = false, globs = false, expansions = false } = {}) {
   const targets = [];
-  const visit = (line, place, depth) => {
+  const visit = (line, place, depth, scope) => {
     // The shell's place before each subshell the line opens, which its end gives back (directory-change.mjs subshells).
     const outer = [];
     let closing = 0;
@@ -61,23 +62,23 @@ export function bashWrites(command, cwd, { followCd = false, shells = false, she
       const { opens, closes } = subshells(segment);
       for (let n = 0; n < opens; n += 1) outer.push(place);
       closing = closes;
-      if (depth < SUBSTITUTION_DEPTH_LIMIT) for (const body of substitutions) visit(body, place, depth + 1);
+      if (depth < SUBSTITUTION_DEPTH_LIMIT) for (const body of substitutions) visit(body, place, depth + 1, scope);
       segment.forEach((token, i) => {
         const next = segment[i + 1];
-        if ((token.operator === '>' || token.operator === '>>') && next && !next.fdDup && !next.operator) targets.push({ token: next, place, program: token.operator });
+        if ((token.operator === '>' || token.operator === '>>') && next && !next.fdDup && !next.operator) targets.push({ token: next, place, program: token.operator, scope });
       });
       const invocation = readInvocation(segment);
       const { program, args, chdir } = invocation;
       // A wrapper's directory change moves the command's own paths, never the shell's redirections above.
       const own = chdir === null ? place : within(place, chdir);
-      if (WRITERS.has(program)) for (const token of written(program, args, WRITERS.get(program), invocation)) targets.push({ token, place: own, program });
-      else if (program === 'git') targets.push(...gitWritten(segment, own, restores));
+      if (WRITERS.has(program)) for (const token of written(program, args, WRITERS.get(program), invocation)) targets.push({ token, place: own, program, scope });
+      else if (program === 'git') targets.push(...gitWritten(segment, own, restores).map((each) => ({ ...each, scope })));
       const mode = shellExecution(invocation);
-      if (shells && depth < SUBSTITUTION_DEPTH_LIMIT && mode.kind === 'inline') visit(mode.operand.text, own, depth + 1);
+      if (shells && depth < SUBSTITUTION_DEPTH_LIMIT && mode.kind === 'inline') visit(mode.operand.text, own, depth + 1, innerShell(scope, mode.operand.text, invocation.environment));
       else if (shellInputs && depth < SUBSTITUTION_DEPTH_LIMIT && mode.kind === 'stdin') {
         // Inputs belong to the opener's original segment, not the execution-order substitution step.
         // A terminal substitution-only step has no matching input segment.
-        for (const body of inputs[index] ?? []) visit(body, own, depth + 1);
+        for (const body of inputs[index] ?? []) visit(body, own, depth + 1, innerShell(scope, body, invocation.environment));
       }
       const directory = directoryChange(invocation);
       if (directory) {
@@ -86,14 +87,14 @@ export function bashWrites(command, cwd, { followCd = false, shells = false, she
       }
     }
   };
-  visit(command, { dirs: [cwd], unsure: false, cds: [], via: [] }, 0);
+  visit(command, { dirs: [cwd], unsure: false, cds: [], via: [] }, 0, lineShell(command));
   return targets
     .filter(({ token }) => (!token.dynamic || (globs && !/[$`]/u.test(token.text)) || (expansions && /[$`]/u.test(token.text))) && token.text !== '')
     .filter(({ token, place }) => !token.joined || token.joined.certain || intoFolder(token.joined.into, place.dirs))
-    .map(({ token, place: { dirs, unsure, cds, via }, program }) => {
+    .map(({ token, place: { dirs, unsure, cds, via }, program, scope }) => {
       const { dynamic } = token;
       const text = expandHome(token);
-      const marks = { quotedTilde: token.quotedTilde === true, ...(isHomeWord(token) ? { tilde: token.text } : {}) };
+      const marks = { quotedTilde: token.quotedTilde === true, scope, ...(isHomeWord(token) ? { tilde: token.text } : {}) };
       if (dynamic && /[$`]/u.test(text)) return { text, files: [], dirs, unsure, expansion: true, cds, via, program, ...marks };
       if (dynamic) return { text, files: [], dirs, unsure, glob: true, cds, via, program, ...marks };
       if (path.isAbsolute(text)) return { text, files: [text], unsure: false, cds, via, program, ...marks };

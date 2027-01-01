@@ -193,8 +193,10 @@ export function written(program, args, valueFlags = WRITERS.get(program), invoca
     const files = [...edited, ...backups];
     // ruby -C and -x, and perl -x, run in the folder they name: a relative file is read from there.
     if (folder === null || folder.text === '') return files;
-    // The joined path starts with the folder's text, so the folder's quote mark on a leading `~` is its mark.
-    return files.map((token) => (path.isAbsolute(token.text) || isHomeWord(token) ? token : { ...token, text: path.join(folder.text, token.text), dynamic: token.dynamic || folder.dynamic, literal: folder.literal, ...(folder.quotedTilde ? { quotedTilde: true } : {}) }));
+    // The joined path starts with the folder's text, so the folder's quote mark on a leading `~` is its mark, set or
+    // cleared: a quoted file's mark never lands on the folder's unquoted `~`, as in `ruby -C ~ -i -pe x "~/a"`.
+    const inFolder = ({ quotedTilde, ...token }) => ({ ...token, text: path.join(folder.text, token.text), dynamic: token.dynamic || folder.dynamic, literal: folder.literal, ...(folder.quotedTilde ? { quotedTilde: true } : {}) });
+    return files.map((token) => (path.isAbsolute(token.text) || isHomeWord(token) ? token : inFolder(token)));
   }
   if (program !== 'sed') return operands;
   // GNU sed takes a prefix of a long option: `--i` is `--in-place`, `--e` is `--expression`, `--fi` is `--file`.

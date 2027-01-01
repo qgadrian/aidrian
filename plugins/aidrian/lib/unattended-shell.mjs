@@ -68,14 +68,10 @@ function namedWords(words, valueOptions = []) {
   return named;
 }
 
-// `text` with each variable a target may use expanded from the hook's environment (expand-known.mjs).
+// `text` with each variable a target may use expanded as the shell `scope` that expands it has it (expand-known.mjs):
+// the line's first shell reads the hook's environment, so `env -i rm -rf "$HOME/x"` names the session's home folder, and a
+// shell `env -i bash -c` starts has none, so a variable there stays unread.
 export const expand = expandKnown;
-
-// Each reading of `text` a target is judged by (expand): one with a variable the line only clears for what a command
-// runs, by `env -i`, `env -u`, or a `sudo` reset, read from the hook's environment as well, since the outer shell expands
-// it with the session's value first, as in `env -i rm -rf "$HOME/x"`, and a reset in a child leaves later commands
-// their value. A target left unread would pass on its names alone, so either reading's denial stands.
-const targetReadings = (text, env, command) => [...new Set([expand(text, env, command, { cleared: false }), expand(text, env, command)])];
 
 // What the Bash call `command`, run in `cwd`, writes that writeTargets leaves out, read once:
 // { dynamic, links, programs, manifests, removed, text }.
@@ -88,13 +84,15 @@ const targetReadings = (text, env, command) => [...new Set([expand(text, env, co
 //   - removed: each folder `rmdir` removes, { text, folder }, which no other reader names.
 export function shellWrites(command, cwd, env) {
   const found = { dynamic: [], links: [], programs: [], manifests: [], removed: [], text: command };
-  for (const { segment, invocation, folder } of walkCommands(command, cwd)) {
+  for (const { segment, invocation, folder, scope } of walkCommands(command, cwd)) {
     checkDeadline();
     const { program, args } = invocation;
+    // Each word is read as the shell that runs this command expands it.
+    const read = (text) => expand(text, env, scope);
     segment.forEach((token, i) => {
       const next = segment[i + 1];
       if ((token.operator !== '>' && token.operator !== '>>') || !next || next.fdDup || next.operator) return;
-      if (next.dynamic && /[$`]/u.test(next.text)) found.dynamic.push(...targetReadings(next.text, env, command).map((text) => ({ text, folder })));
+      if (next.dynamic && /[$`]/u.test(next.text)) found.dynamic.push({ text: read(next.text), folder });
       else found.manifests.push({ text: next.text, folder, how: 'redirect' });
     });
     if (WRITERS.has(program)) {
@@ -103,22 +101,23 @@ export function shellWrites(command, cwd, env) {
       for (const token of written(program, args, WRITERS.get(program), invocation)) {
         // An uncertain joined name (writers.mjs joinedNames) stays only when its destination, expanded, is a folder.
         const unsure = token.joined?.certain === false ? token.joined.into : null;
-        const into = unsure ? targetReadings(unsure.text, env, unsure.dynamic ? command : '') : [];
-        if (unsure && !into.some((each) => !/[$`*?[{]/u.test(each) && isFolderIn(each, dirs))) continue;
-        if (token.dynamic && /[$`]/u.test(token.text)) found.dynamic.push(...targetReadings(token.text, env, command).map((text) => ({ text, folder })));
+        const into = unsure && read(unsure.text);
+        if (unsure && (/[$`*?[{]/u.test(into) || !isFolderIn(into, dirs))) continue;
+        if (token.dynamic && /[$`]/u.test(token.text)) found.dynamic.push({ text: read(token.text), folder });
         else found.manifests.push({ text: token.text, folder, how: program, sources: copySources(program, args), ...(mode ? { mode } : {}) });
       }
     }
     if (program === 'rmdir') {
+      // A `~` its shell has no home folder for reads as `${HOME}`, a path built at run time too.
       for (const token of operandTokens(args)) {
-        const texts = targetReadings(token.text, env, token.dynamic ? command : '');
-        if (token.dynamic && /[$`]/u.test(token.text)) found.dynamic.push(...texts.map((text) => ({ text, folder })));
-        else found.removed.push(...texts.map((text) => ({ text, folder })));
+        const text = read(token.text);
+        if ((token.dynamic && /[$`]/u.test(token.text)) || (token.text.startsWith('~') && text.startsWith('${HOME}'))) found.dynamic.push({ text, folder });
+        else found.removed.push({ text, folder });
       }
     }
-    for (const cleared of [false, true]) found.links.push(...linksOf(program, args, folder, env, command, cleared));
+    found.links.push(...linksOf(program, args, folder, read));
     for (const write of programWrites(segment, invocation, folder)) {
-      found.programs.push(...(write.file && !write.literal ? targetReadings(write.file, env, command).map((file) => ({ ...write, file })) : [write]));
+      found.programs.push(write.file && !write.literal ? { ...write, file: read(write.file) } : write);
     }
   }
   return found;
@@ -158,10 +157,10 @@ function copySources(program, args) {
 // The paths each link `ln`, `cp -s` or `cp -l`, or `link`, makes points at: { from, to, folder }, `to` as the link's
 // folder resolves a symbolic link's relative target, and the command's folder a hard link's. `link A B` makes a hard
 // link to A, as `ln A B` does.
-// `cleared` is expand's option: each call is read both ways (targetReadings).
-function linksOf(program, args, folder, env, command, cleared) {
+// `read` expands a word as the shell that runs the call does.
+function linksOf(program, args, folder, read) {
   if (program !== 'ln' && program !== 'cp' && program !== 'link') return [];
-  const words = args.map((token) => expand(token.text, env, token.dynamic ? command : '', { cleared }));
+  const words = args.map((token) => read(token.text));
   if (program === 'link') {
     const [from] = words.filter((text) => text !== '--');
     if (from === undefined) return [];

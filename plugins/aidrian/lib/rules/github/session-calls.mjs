@@ -109,15 +109,14 @@ function submitsPlainly(flags) {
 }
 
 // The head a branch row of a `gh pr create` may name (lib/session-prs.mjs createdBranchRows): false for a create that
-// does not submit plainly (submitsPlainly), or whose last `-H` or `--head` is empty, an `<owner>:<branch>`, or any
-// value the reader cannot read as a branch; null for none; else `{ branch }`, its text as written, a number included,
-// which the adapter's ref check judges.
+// does not submit plainly (submitsPlainly), or whose last `-H` or `--head` has no value the reader can read; null for
+// none; else `{ branch }`, its text as written, a number included. The adapter's ref check then refuses an empty one
+// and an `<owner>:<branch>`, since no branch name holds `:`, so neither records a row.
 function headOf(flags) {
   if (!submitsPlainly(flags)) return false;
   const flag = flags.filter(({ name }) => name === '-H' || name === '--head').at(-1);
   if (!flag) return null;
-  if (flag.value === null || unreadable(flag.value) || flag.value.text === '' || flag.value.text.includes(':')) return false;
-  return { branch: flag.value.text };
+  return flag.value === null || unreadable(flag.value) ? false : { branch: flag.value.text };
 }
 
 // The ledger call of one invocation (shell-lex readInvocation), or null when it is none or the reader cannot read it:

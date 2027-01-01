@@ -698,35 +698,36 @@ test('records the session that marked the plan, on each host, for set and record
   }
 });
 
-// The longest plan names `aidrian plan` can mark on a file system whose names hold 255 bytes. Every mark takes the
-// plan's lock and releases it, `<name>.lock.<generation>.released`, 16 bytes past the name at a one-digit generation,
-// a fresh plan's, and a byte more for each later digit: so a `set` that changes nothing, which writes no temporary
-// file, marks a name of up to 239 bytes. An edit also writes `.<name>.<pid>.<12 hex>.tmp`, 26 bytes past the name for
-// a 7-digit process id, so it marks one of up to 229. The record itself takes 255 (isPlanName); the floors the docs
-// state are for LONGEST_MARKED.
-const LONGEST_MARKED = 255 - '.lock.1.released'.length;
+// The longest plan names `aidrian plan` marks on a file system whose names hold 255 bytes. Every mark releases the
+// plan's lock as `<name>.lock.<generation>.released`, so a name of up to 238 bytes can be marked repeatedly, through
+// lock generation 99. An edit also writes `.<name>.<pid>.<12 hex>.tmp`: 229 bytes for a seven-digit process id. The
+// floors the docs state are for LONGEST_MARKED.
+const LONGEST_MARKED = 255 - '.lock.99.released'.length;
 const LONGEST_EDITED = 255 - '..0000000.000000000000.tmp'.length;
 const QUOTE_NAMES = process.platform === 'win32' && `${SKIP_REQUIRES}a double quote in a file name`;
 
-test('plan set marks a plan of the longest name each path can write, all `"`, and records its row', { skip: QUOTE_NAMES }, async (t) => {
+test('plan set marks a 238-byte name repeatedly, past lock generation 9, and an edit a name of 229 bytes for a seven-digit process id', { skip: QUOTE_NAMES }, async (t) => {
+  assert.deepEqual([LONGEST_EDITED, LONGEST_MARKED], [229, 238]);
   const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_long' };
-  for (const [length, status, path_] of [[LONGEST_EDITED, 'in_progress', 'an edit'], [LONGEST_MARKED, 'pending', 'a set that changes nothing']]) {
-    const name = `${'"'.repeat(length - 3)}.md`;
-    const fx = fixture(t, PLAN, name);
-    const set = await fx.run.as(env, 'set', fx.file, 'S1', status);
-    assert.deepEqual([set.status, set.stderr], [0, ''], `${path_}: the plan is marked`);
-    assert.deepEqual(planMarks(fx, 'ses_long').map(({ plan }) => plan), [name], `${path_}: and the mark recorded`);
+  const edited = fixture(t, PLAN, `${'"'.repeat(LONGEST_EDITED - 3)}.md`);
+  const edit = await edited.run.as(env, 'set', edited.file, 'S1', 'in_progress');
+  assert.deepEqual([edit.status, edit.stderr, planMarks(edited, 'ses_long').length], [0, '', 1], 'an edit: marked and recorded');
+  const marked = fixture(t, PLAN, `${'"'.repeat(LONGEST_MARKED - 3)}.md`);
+  const times = 12;
+  for (let n = 1; n <= times; n += 1) {
+    const set = await marked.run.as(env, 'set', marked.file, 'S1', 'pending');
+    assert.deepEqual([set.status, set.stderr], [0, ''], `a set that changes nothing, at lock generation ${n}`);
   }
-  assert.deepEqual([LONGEST_EDITED, LONGEST_MARKED], [229, 239]);
+  assert.equal(planMarks(marked, 'ses_long').length, times, 'each recorded');
 });
 
 // Every mark appends, so one plan marked again and again brings on the rewrite at 16 KiB, which keeps the new row and
 // the newest earlier rows that fit in 8 KiB, counted as serialized JSON lines: another plan's only row, of p bytes,
 // goes once k repeat rows of r bytes after it pass k * r + p > 8192. docs/project-folder.md#marking-a-plan states the
 // floor, the fewest repeats after it that can drop it, whatever the record held before, floor((8192 - p) / r) + 2,
-// for names of at most LONGEST_MARKED bytes, the longest the CLI marks (the case above): 16 for 236 `"` and `.md`,
-// which JSON escapes to 533 bytes, beside 235 `"` and `a.md`, 532 bytes; 28 for two 239-byte names of no `"`
-// (297 bytes); 86 for 96-byte rows. The case pins each by running the writer:
+// for names of at most LONGEST_MARKED bytes, the longest the CLI marks (the case above): 16 for 235 `"` and `.md`,
+// which JSON escapes to 531 bytes, beside 234 `"` and `a.md`, 530 bytes; 28 for two 238-byte names of no `"`
+// (296 bytes); 86 for 96-byte rows. The case pins each by running the writer:
 // over every size the record can hold before the other plan's mark for the long rows, and for the short ones over
 // the sizes whose first rewrite comes near the floor, since a record that rewrites sooner keeps the row and then
 // needs half the cap's worth of repeats more.
@@ -759,8 +760,8 @@ test('repeats of one plan drop another plan`s only row no sooner than the floor 
     return Infinity;
   };
   const cases = [
-    [`${'"'.repeat(LONGEST_MARKED - 3)}.md`, `${'"'.repeat(LONGEST_MARKED - 4)}a.md`, 533, 532, 16, 'all'],
-    [`${'x'.repeat(LONGEST_MARKED - 3)}.md`, `${'x'.repeat(LONGEST_MARKED - 4)}a.md`, 297, 297, 28, 'all'],
+    [`${'"'.repeat(LONGEST_MARKED - 3)}.md`, `${'"'.repeat(LONGEST_MARKED - 4)}a.md`, 531, 530, 16, 'all'],
+    [`${'x'.repeat(LONGEST_MARKED - 3)}.md`, `${'x'.repeat(LONGEST_MARKED - 4)}a.md`, 296, 296, 28, 'all'],
     [`${'y'.repeat(35)}.md`, 'other-plan.md', 96, 71, 86, 'near'],
     [`${'y'.repeat(31)}"""".md`, `${'y'.repeat(30)}""""z.md`, 100, 100, 82, 'near'],
   ];

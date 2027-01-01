@@ -1199,13 +1199,12 @@ A decision that changes what any slice must do is content, so it never goes in a
   plan name, and one more for each `"` in it, which JSON escapes. Another plan's only row, of `p` bytes, stays while
   the `k` rows of repeats after it, each of `r` bytes, leave room for it, `k × r + p ≤ 8192`. So it can go at the
   repeat after `⌊(8192 − p) / r⌋ + 1` of them, whatever the record held before. On a file system whose names hold 255
-  bytes, the plan's lock limits every mark: its released lock `<name>.lock.<generation>.released` is 16 bytes longer
-  than the name at a one-digit generation, so a name of up to 239 bytes can be marked, by a `set` that changes
-  nothing, and a byte less for each later digit. An edit also writes a temporary file `.<name>.<pid>.<12 hex>.tmp`,
-  26 bytes longer for a 7-digit process id, so it marks a name of up to 229. A longer name fails before any mark.
-  So the row can go after as few as 16 repeats, where the repeated plan's name is 236 `"` and `.md`, and the other's
-  235 `"` and `a.md`, rows of 533 and 532 bytes; 28 with two 239-byte names of no `"`, 297-byte rows; and 86 with
-  96-byte rows, a 38-byte name, a common length. Shorter names only raise these numbers. Within 2 hours, the
+  bytes, the plan's released lock `<name>.lock.<generation>.released` limits every mark: a name of up to 238 bytes
+  can be marked repeatedly, through lock generation 99. An edit also writes a temporary file beside the plan, which
+  holds it to 229 bytes for a seven-digit process id. So the row can go after as few as 16 repeats, where the
+  repeated plan's name is 235 `"` and `.md` and the other's 234 `"` and `a.md`, rows of 531 and 530 bytes; 28 with
+  two 238-byte names of no `"`, 296-byte rows; and 86 with 96-byte rows, a 38-byte name. Shorter names only raise
+  these numbers. Within 2 hours, the
   warning then misses that session for the other plan, and the snapshot counts one plan where it marked two.
   Exit 0 then prints the [warning](#another-session-marked-the-plan) on stderr, when it names anything, and nothing more.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),

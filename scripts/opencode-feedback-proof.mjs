@@ -114,8 +114,9 @@ export function verifyFeedback(auto, output, calls, before, after) {
 }
 
 // pr-review-loop's ready decision, verbatim from its Summary heading to the draft rule for owed product feedback.
-// The text the model received must hold it exactly once: a changed rule, a lost status command or a second copy
-// elsewhere fails the proof's first step, and a wording change in the skill means updating this copy.
+// Outside code fences, the text the model received must hold one Summary heading whose section starts with it: a
+// changed rule, a lost status command or a copy elsewhere fails the proof's first step, and a wording change in the
+// skill means updating this copy.
 const READY = ['## 7. Summary', '',
   'Report, in this order: the triage table; what changed per file, with triage numbers; the exact verification',
   'commands, pass or fail; the replies posted, and any that failed; and a sign-off naming the addressed,',
@@ -128,7 +129,10 @@ const READY = ['## 7. Summary', '',
 ].join('\n');
 
 export function verifySkillText(text) {
-  assert.equal(text.split(READY).length - 1, 1, 'the skill text must hold pr-review-loop\'s ready decision exactly once');
+  const live = text.replace(/^(```|~~~)[^]*?(?:^\1|(?![^]))/gmu, '').split(/^(?=## )/mu);
+  const sections = live.filter(part => part.startsWith(`${READY.split('\n')[0]}\n`));
+  assert.equal(sections.length, 1, 'the skill text must hold one Summary heading outside code fences');
+  assert.ok(sections[0].startsWith(READY), 'pr-review-loop\'s Summary must start with its ready decision');
 }
 
 function prepare(project, auto) {

@@ -1018,10 +1018,6 @@ const refuseOwner = (reason) => ({ exitCode: 1, out: [], err: [`aidrian handoff 
 
 const STARTED_NEXT = 'this session started the next one, whose handoff gate already decided how it ends, or is starting a session right now, whose gate decides it';
 const REQUEST_THERE = 'a request to end this session is there already, and this command never replaces one: the session ends as that request says, and once a stop has taken it, this command may run again';
-// The last line of `aidrian handoff end` on a host that cannot end a session from inside it, with which the
-// session-continue skill ends its final report. True on every such host: it says neither that the session ended nor
-// that it is still open, since a Codex session exits once its turn ends.
-export const SAFE_TO_CLOSE = 'safe to close: this session\'s work is done; close it if it is still open.';
 const NO_TRANSCRIPT = 'the host keeps this session\'s transcript nowhere the Stop hook can trust, as under a config folder of its own, so the stop could never confirm that this session ran the command';
 
 // `aidrian handoff end`: the last hop of a background chain, whose work ended with its final report and no successor,
@@ -1032,17 +1028,14 @@ const NO_TRANSCRIPT = 'the host keeps this session\'s transcript nowhere the Sto
 // session the background route started, by its chain floor, that no Human attends (unattendedHere) and whose host does
 // not say a Human attends it, whose host keeps its transcript where the Stop hook can trust it (trustedTranscript), that
 // is no project run's issue session, and that started no successor and starts no session right now (startedNext): a
-// project run's start, of an issue a driver started, is no successor once it started. Every other session gets `end: stays` and the reason, exit 0, and nothing is written.
-// A host that cannot end a session from inside it gets that reason, and nothing is written, but SAFE_TO_CLOSE follows it
-// only when the checks that need no host capability (notLastHop) show a finished last hop: the background route started
-// it, no Human typed into it since, and it started no successor. The
+// project run's start, of an issue a driver started, is no successor once it started. Every other session gets `end: stays` and the reason, exit 0, and nothing is written. The
 // request is made only where none is, so a gate's request noted before it stands, and one noted after it replaces it;
 // it never removes a request, even one that lapsed, so it cannot erase one a successor's gate writes meanwhile.
 // The agent gates hook refuses it to a subagent, whose shell carries the main session's id (lib/handoff-guard.mjs
 // handoffContinueDenial). It reads the project in the folder the session's unattended mark says the gate started it
 // in, or the mark's main checkout, so it runs from any folder; with no such mark, in `cwd`. `home` as continueBrief.
 export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Date.now(), home } = {}) {
-  const stays = (why, after = []) => ({ exitCode: 0, out: ['end: stays', `reason: ${why}`, ...after], err: [] });
+  const stays = (why) => ({ exitCode: 0, out: ['end: stays', `reason: ${why}`], err: [] });
   const { session } = sessionIdentity(env);
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return stays('this host tells the command no session id');
   const mark = markRead(session, { env, home, now });
@@ -1051,35 +1044,21 @@ export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Da
   const config = commandConfig(project, { exitCode: 2 });
   const host = detectHost({ env });
   const replace = replacer(host);
-  const notLast = (store) => notLastHop(store, session, mark, { env, home, now });
-  if (typeof replace?.endOwn !== 'function') {
-    // A check that throws is no evidence, so it prints no line.
-    const last = safely(() => notLast(projectStore(project, config, env)) === null) === true;
-    return stays(CANNOT_END, last ? [SAFE_TO_CLOSE] : []);
-  }
+  if (typeof replace?.endOwn !== 'function') return stays(CANNOT_END);
   if (safely(() => replace.attended(env)) !== false) return stays('the host says a Human attends this session');
   if (!trustedTranscript(host, { session, cwd, env, home })) return stays(NO_TRANSCRIPT);
   const store = projectStore(project, config, env);
-  const why = notLast(store);
-  if (why !== null) return stays(why);
+  if (store.refused) return stays(store.refused);
+  if (confinedIssue(mark)) return stays('this is the session of a project run\'s issue, which the run itself ends');
+  if (safely(() => startedInBackground(store, session, { now })) !== true) return stays('the handoff route did not start this session in the background');
+  if (!unattendedHere(session, { store, env, home, now })) return stays('a Human typed into this session since the handoff route started it');
+  if (startedNext(store, session, { now })) return stays(STARTED_NEXT);
   const noted = safely(() => noteLastEnding(store, session, { now }));
   if (noted === 'held') return stays(REQUEST_THERE);
   if (typeof noted?.token !== 'string') {
     return { exitCode: 1, out: [], err: ['aidrian handoff end: the continuation store could not record the request to end'] };
   }
   return { exitCode: 0, out: [endLine(noted.token), END_SAY], err: [] };
-}
-
-// Why `session`, whose unattended mark is `mark`, is no finished last hop no Human attends, by the checks that need no
-// host capability, or null when it is one: the project's store opens, it is no project run's issue session, the
-// background route started it, no Human typed into it since, and it started no successor and starts none right now.
-function notLastHop(store, session, mark, { env, home, now }) {
-  if (store.refused) return store.refused;
-  if (confinedIssue(mark)) return 'this is the session of a project run\'s issue, which the run itself ends';
-  if (safely(() => startedInBackground(store, session, { now })) !== true) return 'the handoff route did not start this session in the background';
-  if (!unattendedHere(session, { store, env, home, now })) return 'a Human typed into this session since the handoff route started it';
-  if (startedNext(store, session, { now })) return STARTED_NEXT;
-  return null;
 }
 
 // The detached helper's last check for the last hop's stop (scripts/end-host.mjs), right before it stops the session

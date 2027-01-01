@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { endOwnSession, lastHopFinal, projectStore, SAFE_TO_CLOSE } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { endOwnSession, lastHopFinal, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffContinueDenial, handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { ENDING_SKEW, noteEnding, noteFrom, noteLastEnding, noteStarted, openStore, readFollow, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stopOwnBackground } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
@@ -23,7 +23,6 @@ import { TEST_HOME } from './fixtures/test-home.mjs';
 const { endsTerminal } = await import('../plugins/aidrian/scripts/hook-stop.mjs');
 const claudeCode = HOSTS.find((host) => host.id === 'claude-code');
 const SESSION = 'abcd1234-0000-4000-8000-000000000001';
-const OPENCODE_SESSION = 'ses_0123456789abcdefABCDEF';
 const NAMES = { names: { human: 'the Human' } };
 // This copy's own command by its absolute path, the one way the last hop's end counts (terminal-replace.mjs endsAlone).
 const AIDRIAN = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
@@ -41,29 +40,24 @@ const noted = (answer) => tokenOf(answer) !== null;
 // A project whose store holds SESSION as a session the background route started, with its chain floor and, unless
 // `mark` is false, its unattended mark, and the environment of that session on Claude Code. Its own transcript is where
 // Claude Code keeps it under the account home, unless `own` is false; `end()` keeps the token the command printed.
-// With `openCode`, the session is OPENCODE_SESSION on OpenCode, a host that cannot end a session from inside it, and
-// every record is filed under that id.
-function lastHop(t, { mark = true, floor = true, tags = null, own = true, openCode = false, env: extra = {} } = {}) {
+function lastHop(t, { mark = true, floor = true, tags = null, own = true, env: extra = {} } = {}) {
   const dir = folder(t, 'aidrian-handoff-end-');
   mkdirSync(path.join(dir, '.aidrian'));
   // Its own state folder, so the store the command opens with the session's environment is the one the Stop hook opens.
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: folder(t, 'aidrian-state-') } }));
   const project = findProject(dir);
   const { config } = loadConfig(project);
-  const id = openCode ? OPENCODE_SESSION : SESSION;
-  const hostEnv = openCode ? { OPENCODE: '1', OPENCODE_SESSION_ID: id } : { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: id, CLAUDE_CODE_SESSION_ATTENDED: '0' };
-  const env = { ...process.env, ...hostEnv, XDG_STATE_HOME: folder(t, 'aidrian-xdg-'), ...extra };
+  const env = { ...process.env, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CODE_SESSION_ATTENDED: '0', XDG_STATE_HOME: folder(t, 'aidrian-xdg-'), ...extra };
   if (!('CLAUDE_CONFIG_DIR' in extra)) delete env.CLAUDE_CONFIG_DIR;
-  if (openCode) for (const name of Object.keys(env)) if (name.startsWith('CLAUDE')) delete env[name];
   if (own) {
     const projects = path.join(TEST_HOME, '.claude', 'projects', dir.replace(/[^A-Za-z0-9]/gu, '-'));
     mkdirSync(projects, { recursive: true });
-    writeFileSync(path.join(projects, `${id}.jsonl`), `${JSON.stringify({ type: 'user', timestamp: new Date().toISOString() })}\n`);
+    writeFileSync(path.join(projects, `${SESSION}.jsonl`), `${JSON.stringify({ type: 'user', timestamp: new Date().toISOString() })}\n`);
   }
   const store = projectStore(project, config, env);
-  if (floor) assert.ok(noteFrom(store, id, { slug: 'widget', chain: 2, brief: path.join(dir, '2026-12-17-widget.md'), route: 'background' }));
-  if (mark) assert.ok(markUnattended(id, { root: dir, env, tags }));
-  const hop = { dir, project, config, env, store, session: id, token: null };
+  if (floor) assert.ok(noteFrom(store, SESSION, { slug: 'widget', chain: 2, brief: path.join(dir, '2026-12-17-widget.md'), route: 'background' }));
+  if (mark) assert.ok(markUnattended(SESSION, { root: dir, env, tags }));
+  const hop = { dir, project, config, env, store, token: null };
   hop.end = () => {
     const answer = endOwnSession({ env, cwd: dir, home: TEST_HOME });
     hop.token = tokenOf(answer) ?? hop.token;
@@ -138,55 +132,6 @@ test('a session the handoff route did not start in the background, or one a Huma
     assert.equal(answer.out[0], 'end: stays', name);
     assert.match(answer.out[1], reason, name);
     assert.equal(takeEnding(hop.store, SESSION), null, `${name}: no request is noted`);
-  }
-});
-
-test('on a host that cannot end a session from inside it, a finished background last hop ends with the safe-to-close line', (t) => {
-  const hop = lastHop(t, { openCode: true });
-  const answer = hop.end();
-  assert.equal(answer.exitCode, 0);
-  assert.deepEqual(answer.out, ['end: stays', 'reason: this host cannot end a session from inside it', SAFE_TO_CLOSE]);
-  assert.equal(takeEnding(hop.store, hop.session), null, 'nothing is noted');
-  assert.equal(SAFE_TO_CLOSE, 'safe to close: this session\'s work is done; close it if it is still open.');
-  // The skill's text for an error names the very same line.
-  const skill = readFileSync(path.resolve(import.meta.dirname, '../plugins/aidrian/skills/session-continue/SKILL.md'), 'utf8');
-  assert.ok(skill.includes(`\`${SAFE_TO_CLOSE}\``), 'session-continue quotes the line for a command that errs');
-  // On a host that can, no reason prints it.
-  for (const other of [lastHop(t, { floor: false }), lastHop(t, { env: { CLAUDE_CODE_SESSION_ATTENDED: '1' } }), lastHop(t, { own: false })]) {
-    const stays = other.end();
-    assert.equal(stays.out[0], 'end: stays');
-    assert.equal(stays.out.length, 2, `${stays.out[1]}: only a finished last hop on a host that cannot end it prints the safe-to-close line`);
-  }
-});
-
-test('on a host that cannot end a session from inside it, a session that is no finished background last hop gets no safe-to-close line', (t) => {
-  const ordinary = () => lastHop(t, { openCode: true, floor: false, mark: false });
-  const typed = () => {
-    const hop = lastHop(t, { openCode: true });
-    const transcript = path.join(hop.dir, `${hop.session}.jsonl`);
-    writeFileSync(transcript, `${JSON.stringify({ type: 'user', timestamp: new Date().toISOString() })}\n`);
-    assert.equal(liftAttended(hop.session, transcript, { env: hop.env, home: TEST_HOME, isHuman: () => true }), true);
-    return hop;
-  };
-  const handed = () => {
-    const hop = lastHop(t, { openCode: true });
-    assert.ok(noteStarted(hop.store, hop.session, { sha256: 'a'.repeat(64), slug: 'widget', brief: path.join(hop.dir, '2026-12-17-widget.md'), chain: 3, id: 'bb0a9173', session: null, name: null, cwd: hop.dir }));
-    return hop;
-  };
-  const cases = [
-    ['an ordinary session, with no chain floor and no mark', ordinary],
-    ['a session the background route did not start, though marked', () => lastHop(t, { openCode: true, floor: false })],
-    ['a session a Human typed into', typed],
-    ['a session that started its successor', handed],
-    ['a project run\'s issue session', () => lastHop(t, { openCode: true, tags: { project: 'launch', issue: 'ENG-1' } })],
-  ];
-  for (const [name, make] of cases) {
-    const hop = make();
-    const answer = hop.end();
-    assert.equal(answer.exitCode, 0, name);
-    assert.deepEqual(answer.out, ['end: stays', 'reason: this host cannot end a session from inside it'], name);
-    assert.deepEqual(answer.err, [], name);
-    assert.equal(takeEnding(hop.store, hop.session), null, `${name}: nothing is noted`);
   }
 });
 

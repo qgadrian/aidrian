@@ -1350,10 +1350,7 @@ a `reason:` line, exit 0, for a session that:
 - has no session id the host tells the command;
 - runs on a host that cannot end a session from inside it: Codex, where a background session exits once its turn ends,
   and OpenCode, where a session the background route started stays open after its work
-  ([Idle sessions](#idle-sessions)). A third line follows this reason, and no other, only for a session the
-  background route started, by its chain floor, that no Human typed into since, that is no project run's issue
-  session, and that started no successor and starts none right now, each read as in the list below:
-  `safe to close: this session's work is done; close it if it is still open.`;
+  ([Idle sessions](#idle-sessions));
 - a Human attends, as the host tells it;
 - has no transcript the host keeps where the Stop hook can trust it (the adapter's `trustedTranscript`), as on Claude
   Code under a `CLAUDE_CONFIG_DIR` of its own or a `HOME` that is not the account's, so the stop could never confirm
@@ -1367,13 +1364,12 @@ a `reason:` line, exit 0, for a session that:
 
 An issue a project run's driver started is no next hop: a driver that ends its run as the last hop still ends.
 
-The `session-continue` skill ends its final report with the `safe to close:` line when the command prints it, so the
-person reading the session sees that closing it loses nothing. The line never says the session ended, and never tells
-anyone to close one that exited already. No other reason prints it, and on such a host neither does a session the
-handoff route did not start in the background, an ordinary one included: a session a Human typed into, or one whose
-successor decides how it ends, is not the person's to close. When the command exits with an error, the skill says so
-and ends the report with the same line, since the skill's own step runs only in a background continuation whose work
-ended with its final report and no new handoff, so the work is done and the session may stay open.
+On a host that cannot end a session from inside it, the `session-continue` skill ends its final report with a fixed
+last line, `Done: this session's work ended with no handoff; it stays open until closed.`, so a person who finds the
+session open can tell its work is over. It prints the same line when the command exits with an error. The skill, not
+the command, writes it: only the session knows its work ended with no new handoff, and the command cannot tell on such
+a host whether a Human took the session over. The line states what the session did, and gives no advice to close it.
+No other `end: stays` reason ends the report with it.
 
 A request the store cannot record exits 1. A subagent may not run it, and neither a subagent nor a session no Human
 attends may run it with a variable the command line sets, since a session id it chooses would end another session

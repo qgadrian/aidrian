@@ -1495,6 +1495,14 @@ worktree too, where an unread target passes.
 A target that still holds a `$` or a backtick, such as `cat > "$S/x"`, a loop's variable, or `$(…)`, is blocked
 while the shell may be in the main checkout, unless the literal path before its first `$` is an absolute folder
 outside it, as `/tmp/$x` is: it may name a tracked file.
+An unquoted leading `~` is judged as both the hook's `HOME` and the account's home folder: from a linked worktree,
+`rm -rf ~/<path to the main checkout>` is blocked as `rm -rf "$HOME/…"` is. A line that only clears `HOME`, as
+`env -i sh -c 'echo x > ~/a'` does, still reads `~` as a home folder, since a shell with no `HOME` uses the account's;
+only a line that sets `HOME`, as `HOME=/x; echo x > ~/a` does, leaves `~/x` unread.
+A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
+as bash, zsh, and sh read it: `rm -rf "~"` removes no home folder, `echo x > "~/t.txt"` is a
+write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built from a variable. Accepted residual: a
+partly quoted `~"/x"`, `~\/x`, or `""~/x`, which zsh expands and bash and sh do not, is read as the home folder.
 A variable the line assigns is not read, `S=/tmp/x; echo x > "$S/a"` included, since whether an assignment runs,
 and in which shell, the text does not say: name the path literally.
 A file edit whose payload names no file the host's adapter can read, such as a Write with no path or a patch it cannot

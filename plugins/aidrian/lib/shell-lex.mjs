@@ -1,8 +1,9 @@
 // The one shell lexer behind the Bash rules. It reads a command line the way bash splits it, without running anything:
 // quotes, escapes, comments, operators, redirections, heredocs, and command substitutions.
 //
-// A token is { text, dynamic, expands?, closes?, operator?, fd?, fdDup? }: `text` without its quotes; `dynamic` when it holds `$`, a
-// backtick, or a glob, so a rule never guesses at its value; `expands` when an unquoted `*`, `?`, `[`, or a brace list or
+// A token is { text, dynamic, expands?, closes?, quotedTilde?, operator?, fd?, fdDup? }: `text` without its quotes; `dynamic` when it holds `$`, a
+// backtick, or a glob, so a rule never guesses at its value; `quotedTilde` when its leading `~` came from inside quotes
+// or after a backslash (`"~/x"`, `'~'`, `\~/x`), so the shell leaves it a folder named `~`; `expands` when an unquoted `*`, `?`, `[`, or a brace list or
 // range (`{a,b}`, `{1..3}`) in it makes the shell turn it into other words, or several; `closes` when its last character is
 // an unquoted `)` outside any substitution, as a case arm's pattern ends (`*)`, `"$x")`), and a quoted `"$(which gh)"` never
 // does; `operator` for a redirection (`>`, `>>`, `<`); `fd` for the
@@ -334,6 +335,7 @@ function lexSegments(command) {
         j += 1;
       }
       const token = start();
+      if (token.text === '' && body.startsWith('~')) token.quotedTilde = true;
       token.text += body;
       shape(token, '_'.repeat(body.length));
       quoted.add(token);
@@ -370,7 +372,8 @@ function lexSegments(command) {
     if (ch === '\\') {
       if (i + 1 < command.length) {
         if (command[i + 1] !== '\n') {
-          start().text += command[i + 1];
+          if (start().text === '' && command[i + 1] === '~') current.quotedTilde = true;
+          current.text += command[i + 1];
           shape(current, '_');
           quoted.add(current);
         }

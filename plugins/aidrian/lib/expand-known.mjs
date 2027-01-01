@@ -29,13 +29,14 @@ function changedNames(command) {
 }
 
 // `text` with each of EXPANDED expanded from `env`, an absolute value alone, unless the command `command` sets,
-// clears, or removes that variable itself (changedNames); a leading `~` is the home folder `env` names. The rest is kept
+// clears, or removes that variable itself (changedNames); a leading `~` is the home folder `env` names, unless `home`
+// is false, as for a word whose `~` the lexer marks quoted (shell-lex.mjs quotedTilde). The rest is kept
 // as spelled. `cleared: false` reads a variable the line only clears or removes from `env` too: the outer shell expands
 // `env -i rm "$HOME"` with the session's HOME before env runs, so a guard judges both readings.
-export function expandKnown(text, env, command, { cleared = true } = {}) {
+export function expandKnown(text, env, command, { cleared = true, home = true } = {}) {
   const sets = (name) => new RegExp(String.raw`(?<![\w$])${name}\+?=|\b(?:export|unset|declare|typeset|local|readonly|read)\b[^;&|\n]*\b${name}\b`, 'u').test(command)
     || (cleared && changedNames(command).has(name));
   const value = (name) => (EXPANDED.includes(name) && typeof env[name] === 'string' && path.isAbsolute(env[name]) && !sets(name) ? env[name] : null);
   const out = text.replace(/\$\{(\w+)\}|\$(\w+)/gu, (whole, braced, bare) => value(braced ?? bare) ?? whole);
-  return /^~(?=\/|$)/u.test(out) && value('HOME') ? `${value('HOME')}${out.slice(1)}` : out;
+  return home && /^~(?=\/|$)/u.test(out) && value('HOME') ? `${value('HOME')}${out.slice(1)}` : out;
 }

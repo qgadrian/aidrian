@@ -208,6 +208,60 @@ test('a write to the home folder through ~ is not a write in the main checkout',
   for (const command of ['touch a~/p.txt', 'touch ~other/p.txt', 'cd ~ && echo x > a.txt', 'cp src/app.js -t~/d', 'cp src/app.js -ft~/d', 'cp src/app.js --target-directory=~/d', 'cp src/app.js --target=~/d', 'mv src/app.js -t~/d', 'dd if=a of=~/x', "perl -i'~/*' -pe 's/a/b/' /tmp/a.txt", "perl -i'~/backup/*' -pe x ~/p.txt", "perl -i'old/*' -pe x ~/p.txt"]) assert.match(at(command), /^Blocked/u, command);
 });
 
+// `"~/x"`, `'~/x'`, and `\~/x` name a folder called `~` in the shell's folder in bash, zsh, and sh alike. HOME points at
+// the fixture's base, so reading the quoted `~` as home would remove the folder that holds the main checkout.
+test('a quoted tilde names a folder called ~ in the shell folder', (t) => {
+  const home = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = home;
+  });
+  const { base, repo } = fixture(t);
+  mkdirSync(path.join(repo, '~'));
+  writeFileSync(path.join(repo, '~/t.txt'), 'x\n');
+  // process-proof: git add makes `~/t.txt` a tracked file, which only git's index can; one call for the whole test.
+  execFileSync('git', ['-C', repo, 'add', '~/t.txt'], { stdio: 'pipe' });
+  process.env.HOME = base;
+  const at = (command) => check(command, { cwd: repo, env: { HOME: base } });
+  for (const command of ['rm -rf "~"', "rm -rf '~'", 'rm -rf \\~']) assert.doesNotMatch(at(command) ?? '', /holds the main checkout/u, command);
+  assert.match(at('rm -rf ~') ?? '', /which holds the main checkout/u, 'an unquoted ~ is the home folder');
+  for (const command of ['echo x > "~/t.txt"', "cp src/app.js '~/t.txt'", 'tee \\~/t.txt', 'rm "~/t.txt"']) {
+    assert.match(at(command) ?? '', /^Blocked: this command writes '~\/t\.txt', a tracked file/u, command);
+  }
+  assert.match(at('echo x > "~/$x"') ?? '', /a path built from a variable this rule cannot read/u, 'a quoted ~ before a variable');
+  assert.equal(at('echo x > ~/t.txt'), null, 'an unquoted ~/t.txt is in the home folder');
+});
+
+// An unquoted leading `~` is the home folder the hook's environment names, as `$HOME` is: from a linked worktree, a
+// removal of the main checkout or a folder above it through `~/…` is blocked as through `"$HOME/…"`. The process HOME
+// points elsewhere, so a reading of `~` from it alone misses the removal.
+test('a removal through ~ is judged by the hook HOME from a linked worktree', (t) => {
+  const home = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = home;
+  });
+  const { base, repo } = fixture(t);
+  process.env.HOME = path.join(base, 'beside');
+  const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: base } });
+  for (const command of ['rm -rf ~/repo', 'rm -rf ~', 'mv ~/repo /tmp/x', 'rm -rf "$HOME/repo"']) assert.match(at(command) ?? '', /which holds the main checkout/u, command);
+  assert.match(at('rm -rf ~/repo/src/app.js') ?? '', /a tracked file/u, 'a tracked file through ~');
+  assert.equal(at('rm -rf ~/repo/wt/task/build'), null, 'a worktree path through ~');
+  assert.equal(at('rm -rf "~/repo"'), null, 'a quoted ~ is a folder in the worktree');
+});
+
+// Clearing HOME, by `env -i`, `env -u HOME`, or a sudo reset, leaves `~` a home folder: the outer shell expands it with
+// its own HOME, and a shell with none with the account's. Only a line that sets HOME leaves `~/x` unread.
+test('a line that only clears HOME still reads ~ as a home folder', (t) => {
+  const { base, repo } = fixture(t);
+  const at = (command, env = { HOME: base }) => check(command, { cwd: repo, env });
+  for (const command of ['env -i true; echo x > ~/log', "env -i sh -c 'echo x > ~/a'", "env -u HOME sh -c 'echo x > ~/a'", "sudo sh -c 'echo x > ~/a'"]) {
+    assert.equal(at(command), null, command);
+  }
+  assert.equal(at('echo x > ~/a', {}), null, 'no HOME in the hook environment is the account home folder');
+  for (const command of ['HOME=/x; echo x > ~/a', 'export HOME=/x; echo x > ~/a']) {
+    assert.match(at(command) ?? '', /^Blocked: this command writes '~\/a', a path built from a variable this rule cannot read/u, command);
+  }
+});
+
 test('in a repository whose git folder is separate, the main checkout is still guarded', (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-guard-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));

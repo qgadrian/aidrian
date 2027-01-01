@@ -17,6 +17,7 @@
 // git cannot tell, a tool write is denied to be safe and a Bash command runs: a command line is never as certain as a
 // file path.
 
+import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { expandKnown } from '../expand-known.mjs';
@@ -50,9 +51,16 @@ export function check(command, { cwd = process.cwd(), env = process.env } = {}) 
 // A target that still holds a `$` or a backtick, as `"$S/x"`, a loop's variable, or `$(…)`, is blocked, unless the literal path before its first `$` is an absolute folder outside every guarded main
 // checkout, as `/tmp/$x` is: it may name a tracked file. A variable the line assigns is not read, since whether the
 // assignment runs, and in which shell, the command text does not say.
+// An unquoted leading `~` is the home folder, as `$HOME` is: `~/x` is judged as `${HOME}/x`, so from a linked worktree a
+// removal through `~/…` is blocked where `"$HOME/…"` is. A quoted or escaped one (shell-lex.mjs quotedTilde) is a folder
+// named `~` in the shell's folder, so `"~/$x"` is a relative path built from a variable. A `~` is judged both from the
+// hook's HOME and as the account's home folder, since a shell with no HOME, as under `env -i sh -c`, expands it to that
+// folder: a line that only clears or removes HOME leaves `~` read, and only one that sets HOME, as `HOME=…` or
+// `export HOME` does, leaves it unread.
 function expansionDenial(command, cwd, env) {
-  for (const write of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true })) {
-    if (!write.expansion) continue;
+  for (const found of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true })) {
+    if (!found.expansion && (found.tilde === undefined || found.glob)) continue;
+    const write = found.tilde === undefined ? found : { ...found, text: found.tilde };
     // After a directory change, the shell is where the rule's own walk says (afterChanges), a worktree's trusted `cd`
     // taken as done; none when the line starts in no guarded main checkout.
     const walk = write.cds.length ? afterChanges(write.cds) : null;
@@ -60,17 +68,29 @@ function expansionDenial(command, cwd, env) {
     // A wrapper's `env -C` or git's `-C` after the last change moves the target, as afterCdDenial reads it; with one that
     // may expand, the target is judged at the shell's folders.
     const through = (dir) => write.via.reduce((at, token) => path.resolve(at, token.text), dir);
-    let dirs = write.dirs.length ? write.dirs : [cwd];
+    let dirs = write.dirs?.length ? write.dirs : [cwd];
     if (walk) dirs = write.via.some((token) => token.dynamic) ? walk.at : walk.at.map(through);
     // A variable the line clears for what a command runs may still be expanded by the outer shell with the session's
     // value, as in `env -i rm -rf "$HOME"`: the target is judged both ways, and either reading's denial stands.
-    const texts = new Set([expandKnown(write.text, env, command), expandKnown(write.text, env, command, { cleared: false })]);
+    const home = !write.quotedTilde;
+    const texts = new Set(tildeReadings(found, env, command).flatMap((spelled) => [expandKnown(spelled, env, command, { home }), expandKnown(spelled, env, command, { cleared: false, home })]));
     for (const text of texts) {
       const denial = expandedDenial(write, text, dirs, cwd);
       if (denial) return denial;
     }
   }
   return null;
+}
+
+// The spellings of `found` to judge: the word itself, or for a home `~` word (bash-writes.mjs tilde) the word with `~`
+// replaced by each home folder the shell may use, the hook's HOME and the account's, or left as `${HOME}` when the line
+// assigns or exports HOME. HOME is read with `cleared: false`: clearing it leaves the outer shell its HOME and a shell
+// with none the account's home folder.
+function tildeReadings(found, env, command) {
+  if (found.tilde === undefined) return [found.text];
+  const rest = found.tilde.slice(1);
+  const homes = [env.HOME, homedir()].map((value) => expandKnown(`\${HOME}`, { HOME: value }, command, { cleared: false })).filter((value) => path.isAbsolute(value));
+  return homes.length ? [...new Set(homes.map((value) => `${value}${rest}`))] : [`\${HOME}${rest}`];
 }
 
 // One reading `text` of a variable target `write`, from the shell's folders `dirs`: the deny reason, or null.

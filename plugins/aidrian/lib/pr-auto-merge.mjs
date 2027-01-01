@@ -366,11 +366,24 @@ export function branchPolicies(forge, pr, prefix = '') {
     unread ??= unreadConfig(config, text, file, `${pr.repo} ${branch}`);
     return config;
   };
-  const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
+  // A read of `branch` that fails after its pointer file failed to read strictly on its own, such as the default folder's
+  // config.json that pointer falls back to: the error still throws, and carries `policies`, every key the defaults and
+  // the reads kept, so a caller that refuses on the pointer (policiesOrPointer, pointerProblem) names it, not the read.
+  const guarded = (branch, readIt) => {
+    try {
+      return readIt();
+    } catch (error) {
+      if (strictPointerOf(texts, branch)?.problem && error && typeof error === 'object') {
+        error.policies = { main, policy: DEFAULTS, basePolicy: DEFAULTS, policyFiles: [...new Set(seen)], policyErrors: [], baseErrors: [], configFile: seen.at(-1) ?? null, texts, unread: null };
+      }
+      throw error;
+    }
+  };
+  const policy = guarded(main, () => branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) }));
   // branchConfig reads the located config.json last.
   const configFile = seen.at(-1);
   const baseErrors = base === main ? policyErrors : [];
-  const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
+  const basePolicy = base === main ? policy : guarded(base, () => branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) }));
   return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
 }
 
@@ -484,22 +497,44 @@ const POINTER = trailPaths('').pointer;
 export function pointerProblem({ main, texts }, base = main) {
   if (!Array.isArray(texts)) return 'the reads of the team\'s config were not kept';
   for (const branch of new Set([main, base])) {
-    const read = texts.filter((each) => each?.branch === branch);
-    // branchConfig reads the pointer file first.
-    const pointer = read[0]?.file;
-    if (typeof pointer !== 'string' || !pointer.endsWith(POINTER)) return `the reads of ${branch} were not kept`;
-    const prefix = pointer.slice(0, -POINTER.length);
-    try {
-      strictConfigPathIn((name) => {
-        const hit = read.find((each) => each.file === `${prefix}${name}`);
-        if (!hit) throw new Error(`${prefix}${name} was not read`);
-        return hit.text;
-      });
-    } catch (error) {
-      return `${String(error?.message ?? error).split('\n')[0]}, on ${branch}`;
-    }
+    const found = strictPointerOf(texts, branch);
+    if (found) return found.problem ?? found.unread;
   }
   return null;
+}
+
+// pointerProblem for one branch: { problem } when its kept reads in `texts` do not read strictly, { unread } when a read
+// the strict check needs was not kept, or null.
+function strictPointerOf(texts, branch) {
+  const read = texts.filter((each) => each?.branch === branch);
+  // branchConfig reads the pointer file first.
+  const pointer = read[0]?.file;
+  if (typeof pointer !== 'string' || !pointer.endsWith(POINTER)) return { unread: `the reads of ${branch} were not kept` };
+  const prefix = pointer.slice(0, -POINTER.length);
+  let missing = null;
+  try {
+    strictConfigPathIn((name) => {
+      const hit = read.find((each) => each.file === `${prefix}${name}`);
+      if (!hit) throw new Error(missing = `${prefix}${name} was not read`);
+      return hit.text;
+    });
+  } catch (error) {
+    const line = `${String(error?.message ?? error).split('\n')[0]}, on ${branch}`;
+    return missing ? { unread: line } : { problem: line };
+  }
+  return null;
+}
+
+// branchPolicies' answer, or the one its failed read carries when that branch's pointer file did not read strictly on
+// its own (branchPolicies `error.policies`): the pointer is then why, and pointerProblem says so, where the read's
+// failure would hide it. Any other failure throws as branchPolicies does.
+export function policiesOrPointer(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error?.policies) return error.policies;
+    throw error;
+  }
 }
 
 // Whether the team runs the project solo (config.json `solo`): true only when the default branch and the base both commit
@@ -1343,7 +1378,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // is off with reason `team`, and every key reads as the defaults, a flow list and a required check included.
   let pointer = null;
   try {
-    policies = branchPolicies(forge, pr, prefix ?? '');
+    policies = policiesOrPointer(() => branchPolicies(forge, pr, prefix ?? ''));
     pointer = pointerProblem(policies, pr.base);
     if (pointer) policies = { ...policies, policy: DEFAULTS, basePolicy: DEFAULTS, policyErrors: [], baseErrors: [] };
     ({ main, policy, policyFiles } = policies);

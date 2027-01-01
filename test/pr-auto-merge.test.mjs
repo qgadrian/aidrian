@@ -1478,6 +1478,13 @@ test('a pointer file that does not read strictly, on the default branch or the b
       assert.ok(!(got.others ?? []).some((each) => /github\.autoMerge\.allow on|github\.requiredChecks/u.test(JSON.stringify(each))), `${name}: others ${JSON.stringify(got.others)}`);
       // It stops before the gh user or the review record is read.
       assert.deepEqual(userCalls(result.calls), [], `${name}: no viewer read`);
+      // A fallback config.json the forge cannot read is still the pointer's refusal, not a failed read (exit 3).
+      const broken = () => {
+        throw Object.assign(new Error('Command failed: gh api'), { stderr: 'gh: Server Error (HTTP 500)\n' });
+      };
+      const unread = run(t, r, ['7', '--check', '--json'], { files: { ...stale, [`acme/notes@${branch}:.aidrian/config.json`]: broken, [`acme/notes@${branch}:.aidrian.json`]: text }, view });
+      assert.equal(unread.code, 1, `${name}, the fallback unreadable: ${unread.err.join('\n')}`);
+      assert.deepEqual([json(unread).reason, json(unread).why], ['team', got.why], `${name}, the fallback unreadable`);
     }
   }
 });

@@ -1266,15 +1266,18 @@ test('for a session no Human attends, a pointer file that does not read strictly
   const r = trustRepo(t);
   r.record(forged());
   const merge = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
-  // `pointers` maps a branch to its `.aidrian.json`, `extra` `<branch>:<file>` to a file only REST reads give.
-  const guard = (base, pointers, extra = {}) => {
+  // `pointers` maps a branch to its `.aidrian.json`, `extra` `<branch>:<file>` to a file only REST reads give. `broken`
+  // names a branch whose default folder's config.json neither the trail nor the forge can give.
+  const guard = (base, pointers, extra = {}, broken = null) => {
+    const config = (branch) => (branch === broken ? false : r.text);
     const trail = trailOf(r.text, {
       base,
-      branches: { default: { name: 'main', pointer: pointers.main ?? null, config: r.text, knowledge: null }, base: { name: base, pointer: pointers[base] ?? null, config: r.text } },
+      branches: { default: { name: 'main', pointer: pointers.main ?? null, config: config('main'), knowledge: null }, base: { name: base, pointer: pointers[base] ?? null, config: config(base) } },
     });
     // The REST reads a pointer to another folder needs, which the trail did not read; a head commit's config is the same.
     const contents = (repoName, file, ref) => {
       const branch = ref.replace(/^refs\/heads\//u, '');
+      if (file === '.aidrian/config.json' && branch === broken) throw Object.assign(new Error('gh: Server Error (HTTP 500)'), { stderr: 'gh: Server Error (HTTP 500)\n' });
       const text = file === '.aidrian/config.json' ? r.text : file === '.aidrian.json' ? pointers[branch] ?? null : extra[`${branch}:${file}`] ?? null;
       if (text === null) throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)\n' });
       return { type: 'file', encoding: 'base64', content: Buffer.from(text).toString('base64') };
@@ -1293,9 +1296,11 @@ test('for a session no Human attends, a pointer file that does not read strictly
       ['a folder outside the project', JSON.stringify({ dir: '../elsewhere' }), '"dir" must be a relative folder inside the project'],
       ['a folder with no config.json', JSON.stringify({ dir: 'team' }), 'it names team, which holds no config.json'],
     ]) {
-      const denied = guard(base, { [base]: text }) ?? '';
-      assert.ok(denied.startsWith('Blocked: no Human attends this session, and this merges pull request #7, but the team\'s github.autoMerge could not be read (.aidrian.json: '), `${kind} on ${base}: ${denied}`);
-      assert.ok(denied.includes(error) && denied.includes(`, on ${base}), which a merge no Human asks for needs`), `${kind} on ${base}: ${denied}`);
+      // With the fallback config.json readable, and with it unreadable, which is still the pointer's refusal.
+      for (const [how, denied] of [['', guard(base, { [base]: text }) ?? ''], [', the fallback unreadable', guard(base, { [base]: text }, {}, base) ?? '']]) {
+        assert.ok(denied.startsWith('Blocked: no Human attends this session, and this merges pull request #7, but the team\'s github.autoMerge could not be read (.aidrian.json: '), `${kind} on ${base}${how}: ${denied}`);
+        assert.ok(denied.includes(error) && denied.includes(`, on ${base}), which a merge no Human asks for needs`), `${kind} on ${base}${how}: ${denied}`);
+      }
     }
   }
 });

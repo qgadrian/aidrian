@@ -711,14 +711,15 @@ test('plan set marks a 238-byte name repeatedly, past lock generation 9, and an 
   const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_long' };
   const edited = fixture(t, PLAN, `${'"'.repeat(LONGEST_EDITED - 3)}.md`);
   const edit = await edited.run.as(env, 'set', edited.file, 'S1', 'in_progress');
-  assert.deepEqual([edit.status, edit.stderr, planMarks(edited, 'ses_long').length], [0, '', 1], 'an edit: marked and recorded');
+  assert.deepEqual([edit.status, edit.stderr], [0, ''], 'an edit: marked');
+  assert.deepEqual(planMarks(edited, 'ses_long').map(({ plan }) => plan), [path.basename(edited.file)], 'an edit: recorded under its name');
   const marked = fixture(t, PLAN, `${'"'.repeat(LONGEST_MARKED - 3)}.md`);
   const times = 12;
   for (let n = 1; n <= times; n += 1) {
     const set = await marked.run.as(env, 'set', marked.file, 'S1', 'pending');
     assert.deepEqual([set.status, set.stderr], [0, ''], `a set that changes nothing, at lock generation ${n}`);
   }
-  assert.equal(planMarks(marked, 'ses_long').length, times, 'each recorded');
+  assert.deepEqual(planMarks(marked, 'ses_long').map(({ plan }) => plan), Array(times).fill(path.basename(marked.file)), 'each recorded under its name');
 });
 
 // Every mark appends, so one plan marked again and again brings on the rewrite at 16 KiB, which keeps the new row and

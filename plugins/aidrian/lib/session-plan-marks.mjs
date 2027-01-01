@@ -54,8 +54,8 @@ export const isPlanRow = (row) => row !== null && typeof row === 'object' && !Ar
 // bring that rewrite on: another plan's row of p bytes goes once k repeat rows of r bytes after it pass
 // k * r + p > PLANS_MAX_BYTES / 2. `aidrian plan` can mark a name of up to 238 bytes repeatedly, through
 // lock generation 99, where `<name>.lock.99.released` fills a 255-byte file name (an edit: 229 bytes for a
-// seven-digit process id), so as few as 16 repeats can drop it: 235 `"` and `.md` make a 531-byte row
-// (docs/project-folder.md#marking-a-plan).
+// seven-digit process id), so as few as 16 repeats can drop it: 235 `"` and `.md` make a 531-byte row. Longer
+// serialized rows give lower floors, so 16 is the lowest `aidrian plan` can reach (docs/project-folder.md#marking-a-plan).
 // Returns whether the record holds the mark. Never throws.
 export function recordPlanMark({ state, checkouts, session, plan, now = new Date() }) {
   try {

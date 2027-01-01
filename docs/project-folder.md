@@ -1203,8 +1203,8 @@ A decision that changes what any slice must do is content, so it never goes in a
   can be marked repeatedly, through lock generation 99. An edit also writes a temporary file beside the plan, which
   holds it to 229 bytes for a seven-digit process id. So the row can go after as few as 16 repeats, where the
   repeated plan's name is 235 `"` and `.md` and the other's 234 `"` and `a.md`, rows of 531 and 530 bytes; 28 with
-  two 238-byte names of no `"`, 296-byte rows; and 86 with 96-byte rows, a 38-byte name. Shorter names only raise
-  these numbers. Within 2 hours, the
+  two 238-byte names of no `"`, 296-byte rows; and 86 with 96-byte rows. Longer serialized rows give lower
+  floors, so 16, for the 531- and 530-byte rows, is the lowest `aidrian plan` can reach. Within 2 hours, the
   warning then misses that session for the other plan, and the snapshot counts one plan where it marked two.
   Exit 0 then prints the [warning](#another-session-marked-the-plan) on stderr, when it names anything, and nothing more.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),

@@ -192,6 +192,20 @@ test('a readable copy that lacks the reply hands over to the next, and not in tr
   assert.deepEqual(await reader.lifetime('sess r2', 2), { key: 'sess r2', failure: NOT_IN_TRANSCRIPT }, 'a readable copy without the row is more specific than a locked one');
 });
 
+test('a written bucket in any copy wins over a copy that holds only the requested lifetime, or none', async () => {
+  const reply = (extra) => JSON.stringify({ type: 'assistant', uuid: 'r1', requestId: 'req-r1', message: { id: 'msg-r1', usage: {} }, ...extra });
+  const requestedOnly = reply({ promptCacheRequested: '1h' });
+  const written = reply({ promptCacheRequested: '1h', message: { id: 'msg-r1', usage: { cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 40 } } } });
+  const bare = reply({});
+  const copies = (...lines) => lines.map(line => configDir({ 'sess.jsonl': [line] }));
+
+  assert.deepEqual(await claudeTranscripts({ dirs: () => copies(requestedOnly, written) }).lifetime('sess r1'), { key: 'sess r1', ttl: 300_000 }, 'the second copy`s write, not the first copy`s request');
+  assert.deepEqual(await claudeTranscripts({ dirs: () => copies(bare, written) }).lifetime('sess r1'), { key: 'sess r1', ttl: 300_000 }, 'a copy with no lifetime hands over too');
+  assert.deepEqual(await claudeTranscripts({ dirs: () => copies(requestedOnly, requestedOnly.replace('"1h"', '"5m"')) }).lifetime('sess r1'), { key: 'sess r1', ttl: 3_600_000 }, 'with no write anywhere, the first requested lifetime');
+  assert.deepEqual(await claudeTranscripts({ dirs: () => copies(bare, requestedOnly) }).lifetime('sess r1'), { key: 'sess r1', ttl: 3_600_000 });
+  assert.deepEqual(await claudeTranscripts({ dirs: () => copies(bare, row('other', '1h')) }).lifetime('sess r1'), { key: 'sess r1', failure: NOT_RECORDED }, 'a row with no lifetime outranks a copy that lacks the row');
+});
+
 test('a refresh reads a kept lifetime again, once for every view that asks at the new refresh', async () => {
   const dir = configDir({ 'fresh.jsonl': [row('r1', '1h')] });
   const file = path.join(dir, 'projects', '-work-fresh', 'fresh.jsonl');

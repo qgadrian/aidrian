@@ -108,13 +108,15 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
     return answer;
   }
 
-  // The first copy that holds the reply's row answers. A copy that cannot be read, as a permission-denied file that
-  // passed `stat`, or that lacks the row, as a backup that fell behind, hands over to the next. Once every copy was
-  // tried, the most specific failure is the answer: a copy that lacks the row, then one that could not be read, then
-  // not found, when every root answered that it has no copy.
+  // A copy with the server's written bucket for the reply answers. A copy that cannot be read, as a permission-denied
+  // file that passed `stat`, that lacks the row, as a backup that fell behind, or that holds only the lifetime asked for
+  // or none, hands over to the next. Once every copy was tried, the first requested lifetime answers, else the most
+  // specific failure: a copy with the row but no lifetime, then one that lacks the row, then one that could not be
+  // read, then not found, when every root answered that it has no copy.
   async function read(key) {
     const [session, reply] = key.split(' ');
-    const seen = { unreadable: false, behind: false };
+    const seen = { unreadable: false, behind: false, unrecorded: false };
+    let requested;
     for await (const path of candidates(session, seen)) {
       let answer;
       try {
@@ -123,13 +125,13 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
         seen.unreadable = true;
         continue;
       }
-      if (!answer.found) {
-        seen.behind = true;
-        continue;
-      }
-      if (answer.ttl === null) return { key, failure: NOT_RECORDED };
-      return { key, ttl: answer.ttl };
+      if (answer.source === 'written') return { key, ttl: answer.ttl };
+      if (answer.source === 'requested') requested ??= answer.ttl;
+      else if (answer.found) seen.unrecorded = true;
+      else seen.behind = true;
     }
+    if (requested !== undefined) return { key, ttl: requested };
+    if (seen.unrecorded) return { key, failure: NOT_RECORDED };
     if (seen.behind) return { key, failure: NOT_IN_TRANSCRIPT };
     return { key, failure: seen.unreadable ? UNREADABLE : NOT_FOUND };
   }

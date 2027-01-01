@@ -2108,11 +2108,13 @@ estimates for the direct `anthropic` provider, which has no transcript. These se
 provider caching. With neither, the row says `TTL unknown`, and names the read that failed when one
 did: `TTL unknown · transcript not found`, `· reply not in transcript`, `· transcript unreadable`, or
 `· lifetime not recorded`, or `· transcript reader unavailable` when the reader itself could not load.
-The first copy that holds the reply's row answers. A copy that cannot be listed, examined or opened, such
-as one denied permission, or that lacks the row, such as a backup that fell behind, hands the search to
-the next. Once every copy was tried, the most specific failure is shown: `reply not in transcript` when a
-readable copy lacked the row, then `transcript unreadable` when a copy could not be read, then
-`transcript not found` when every config folder answered that it holds no copy.
+The first copy that holds the server's written bucket for the reply answers. A copy that cannot be listed,
+examined or opened, such as one denied permission, that lacks the row, such as a backup that fell behind,
+or that holds only the requested lifetime or none, hands the search to the next. Once every copy was
+tried, the first requested lifetime is shown, else the most specific failure: `lifetime not recorded`
+when a copy had the row with no lifetime, then `reply not in transcript` when a readable copy lacked the
+row, then `transcript unreadable` when a copy could not be read, then `transcript not found` when every
+config folder answered that it holds no copy.
 A failed read is never shown as a lifetime, and a reply still being read never shows the lifetime of
 the reply before it. The countdown runs from the request start and the server can evict early, so
 `left` is a maximum.

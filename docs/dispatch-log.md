@@ -280,7 +280,7 @@ join is a hook's silence, not a merge proof, and the floor's proof is untouched.
 conservative direction, and the one residual of this join.
 
 **The read is bounded, and it fails open.** The window is the owed reader's: the last 512 KiB of `dispatch-log.jsonl`,
-never the rotated part, with a partial first line dropped, and the two readers share one read of it a stop rather than
+never the rotated part, with its first line dropped, even a whole row that begins exactly on the tail's first byte, and the two readers share one read of it a stop rather than
 reading it twice. The reader answers no obligation when `telemetry.enabled` is `false`, which also means no closing row
 could have been written; when the log's path is no regular file, so a named pipe there makes no stop wait; when a line
 of the window does not parse, or the window holds no whole line; when the row is older than a day, which is how long
@@ -325,7 +325,7 @@ is the three fields the continuation store validates, with no repository name an
 reaches the model as words.
 
 **The read is bounded.** It falls on nearly every settled main-session stop, so the hook reads the last 512 KiB of
-`dispatch-log.jsonl` alone, never the rotated part, dropping a partial first line. An owed row of the last day, with the
+`dispatch-log.jsonl` alone, never the rotated part, dropping its first line, even a whole row that begins exactly on the tail's first byte. An owed row of the last day, with the
 rows after it, is far inside that window; one pushed out of it, or into the rotated part at `telemetry.maxMb`, yields no
 obligation, which is a missed reminder and never a false one. The log is opened once, non-blocking, and read only as a
 regular file on that same descriptor, so a named pipe at its path makes no stop wait on it.

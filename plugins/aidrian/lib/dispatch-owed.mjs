@@ -439,8 +439,8 @@ function tailOf(file, tail) {
 
 // The rows of the window, in log order, as { rows, starts }, where `starts` holds the offset in the log at which each
 // row begins, or null when a line of it does not hold a JSON object: a torn or partly unreadable window proves nothing
-// about what is owed, the direction review/residual-filed.mjs takes for the whole log. A window that starts inside a row
-// drops that first line, and one that holds no whole line at all reads as unparsable. Lines are cut on the bytes, so an
+// about what is owed, the direction review/residual-filed.mjs takes for the whole log. A window that starts past the log's
+// first byte drops its first line, even a whole row that begins exactly there, and one that holds no whole line at all reads as unparsable. Lines are cut on the bytes, so an
 // offset counts bytes and never characters.
 function parseWindow({ bytes, partial, from }) {
   const NEWLINE = 0x0a;

@@ -54,7 +54,8 @@ Record each verdict with the item's command and `--by product-manager`, never `-
    reason, shell-quoted as one argument.
    That reason is the record of it, and the comment prints it. Never `confirmed`, which would say a fix holds that
    nobody made. Where the acceptance is the Human's, report it as a decision for them, with that command, and leave
-   the draft: no session records it for them.
+   the draft: no session records it for them. On `human_answer` `own-shell` with the Human present, ask for that
+   acceptance first, then hand the `accepted` command filled with their reason, for their own shell.
 5. Last, once the feedback is clear, run `aidrian pr reviewed-head <n>`, the coverage check. Green checks say nothing of
    whether the review covered this head, and ready says it did. A fix the steps above pushed moves the head, so this
    step always comes after them. Exit 0: the review record certifies this head, so mark it ready as the flow says.
@@ -67,9 +68,10 @@ A product choice is the Human's, unless `decided_by` is `product-manager`, as §
 - `session`: the answer rule can read a verified question answer here. With the Human present, ask with the verified
   question tool (such as `AskUserQuestion`), as the `pr-product-feedback` skill's step 5 says.
 - `own-shell`: this host writes no answer that rule can read, and the CLI refuses `--by human` from every session here,
-  whatever question was asked and whatever the Human picked. Asking it again records nothing either. Hand the Human the
-  command the refusal prints, for their own shell, and leave the draft until they run it. Leave limited posting there too,
-  even in an attended run.
+  whatever question was asked and whatever the Human picked. Asking it again records nothing either. With the Human
+  present, ask each decision first all the same, then hand one filled command per item for their own shell, as the
+  skill's `references/post-and-ask.md` says, and leave the draft until they run them; unattended, as below. Leave
+  limited posting there too, even in an attended run.
 
 In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command and
 each decision with the value it `needs`, as a decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.

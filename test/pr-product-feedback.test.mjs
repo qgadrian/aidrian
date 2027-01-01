@@ -1868,6 +1868,14 @@ test('items prints for each open item a question and labels that record on the f
   const stored = () => [recordOf(r), readTriage(r.audits)];
   // The value a decision needs is the Human's: a session fills each placeholder in before it hands the command over.
   const filled = (command) => command.replace('<key>', 'A-1').replace('<why>', 'not worth it').replace('<path#section>', 'docs/rules.md#Cancelling');
+  // The skill has an attended own-shell session replace the command's `<...>` with the Human's value and hand it over as
+  // printed (issue #1455): that holds only while each command carries one placeholder at most, and filling leaves none.
+  for (const { ask } of listed()) {
+    for (const { command } of ask.options) {
+      assert.ok((command.match(/<[^<>]+>/gu) ?? []).length <= 1, `one placeholder at most: ${command}`);
+      assert.doesNotMatch(filled(command), /<[^<>]+>/u, `filling leaves no placeholder: ${command}`);
+    }
+  }
   for (const { ask } of listed()) {
     writeFileSync(transcript, '');
     assert.match(held(ask.options[0].command) ?? '', /no such answer/u, 'not answered yet');

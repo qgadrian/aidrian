@@ -1,7 +1,8 @@
 # Posting and decisions
 
 Apply the authority check in step 5 first: `human_answer` in `items --json` says which case this is. On `own-shell`,
-leave limited posts and decisions on behalf of the Human to the Human's independent shell.
+leave limited posts to the Human's independent shell, and record no decision on behalf of the Human: the Human's own
+shell records each one, from the command this session hands over.
 
 On `human_answer` `session`, follow this rule for limited comments:
 When `limited` is true, show the Human the comment and ask before posting: the change comes from outside the team,
@@ -29,6 +30,13 @@ note go in an option's description, never in the question or a label. Record the
 Run one command for each item, with the URL, the id, and the decision written out: the hook refuses one it cannot read, such
 as a shell variable or a loop's word. Ask the Human for the value a decision needs too, put it in place of the command's
 `<...>` placeholder, and add `--reason` with the Human's words to any other decision.
-With no Human present, or on `human_answer` `own-shell`, ask nothing:
+
+On `human_answer` `own-shell` with the Human present, ask first all the same: one question at a time, with the item's
+`ask`, exactly as the paragraph above says, and ask for the value the picked decision needs. The answer in the dialog
+records nothing, so run none of the commands. Print the picked option's `command` with its `<...>` replaced by the
+Human's value, shell-quoted as one argument, one line per item, in a single fenced block for the Human's own shell
+(another terminal, where no host session is detected). Say that the draft waits until the Human runs those lines.
+
+With no Human present, ask nothing:
 list each question with its command and each decision with what it needs, for the Human to run in their own shell.
 Take both from `ask`, and fill in or name each `<...>` value first, so each command runs as printed.

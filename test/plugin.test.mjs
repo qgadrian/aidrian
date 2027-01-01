@@ -2501,6 +2501,18 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.ok(skill.replace(/\s+/gu, ' ').includes(spoken), `the skill lists each final decision with what it needs: ${spoken}`);
   // A Human who runs the command by hand gets the value each decision needs, and the values a placeholder takes.
   assert.match(skill, /list each question with its command and each decision with what it needs, for the Human to run in their own shell\./u);
+  // Issue #1455: on own-shell an attended session asks first, as the session case does, then hands one filled command
+  // per item; it never skips the questions, and never runs what it hands over, since the dialog answer records nothing.
+  assert.doesNotMatch(main, /Skip those questions and commands even in an attended session/u);
+  assert.match(main, /with the Human present, ask as for `session`, then hand one filled command per item, as post-and-ask says/u);
+  const start = skill.indexOf('On `human_answer` `own-shell` with the Human present, ask first all the same');
+  const end = skill.indexOf('With no Human present, ask nothing:');
+  assert.ok(start >= 0 && start < end, 'the attended own-shell paragraph comes before the no-Human one');
+  const attended = skill.slice(start, end);
+  assert.match(attended, /one question at a time, with the item's `ask`, exactly as the paragraph above says/u);
+  assert.match(attended, /The answer in the dialog records nothing, so run none of the commands\./u);
+  assert.match(attended, /Print the picked option's `command` with its `<\.\.\.>` replaced by the Human's value, shell-quoted as one argument, one line per item/u);
+  assert.match(attended, /for the Human's own shell \(another terminal, where no host session is detected\)/u);
   assert.ok(skill.replace(/\s+/gu, ' ').includes('with its `command` from `items --json` and each value its `decisions` or `outcomes` lists, with what it `needs`.'), 'the reply relays what each placeholder takes');
   // A later run re-checks the fixes alone; --full runs everything.
   assert.match(skill, /with `recorded` false, `stale_read` true, or `--full`, do the full run; else the re-check run/u);

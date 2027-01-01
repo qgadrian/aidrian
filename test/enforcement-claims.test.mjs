@@ -154,5 +154,11 @@ test('the verified-question path runs through human_answer, which a session can 
   }
   assert.match(flow, /`own-shell`: this host writes no answer that rule can read, and the CLI refuses `--by human` from every session here/u);
   assert.match(flow, /Asking it again records nothing either\./u);
+  // Issue #1455: the session never runs the refused command to harvest its echo; attended, it asks first, then hands one
+  // filled command per item, and the Human's acceptance of a reopened fix goes the same way.
+  assert.doesNotMatch(flow, /the command the refusal prints/u);
+  assert.match(flow, /With the Human present, ask each decision first all the same, then hand one filled command per item for their own shell, as the skill's `references\/post-and-ask\.md` says/u);
+  assert.match(flow, /Leave limited posting there too, even in an attended run\./u);
+  assert.match(flow, /On `human_answer` `own-shell` with the Human present, ask for that acceptance first, then hand the `accepted` command filled with their reason/u);
   assert.match(skill, /Never guess it, and never test it by running a command to see whether it is refused\./u);
 });

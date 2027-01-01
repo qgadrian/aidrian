@@ -19,8 +19,10 @@ export function agentModel(messages, session) {
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
 
 // The transcript row a reply names: the last content part whose `native` has a Claude session and row, else the
-// reply's own. Returns `<session> <row>` as one key, or null for a reply no transcript can answer for, such as one
-// from another provider.
+// reply's own. Returns `<session> <row>` as one key, or null for a reply that names none. In the TUI's live store only
+// tool and reasoning parts carry `native`: OpenCode 2.7.0's `session.text.ended` handler returns for a text part before
+// it copies `native`, and the reply's own `native` from `session.step.ended` holds only the provider's rate limit. The
+// stored reply, read back from the server, has it on its text parts too.
 export function transcriptKey(reply) {
   const parts = Array.isArray(reply?.content) ? reply.content : [];
   for (const native of [...parts.map(part => part?.native).reverse(), reply?.native]) {
@@ -48,10 +50,22 @@ export function cacheReply(messages, session) {
   return reply;
 }
 
-// The transcript row the countdown's reply names, or null when none can be read for it. A view reads the lifetime
-// when this key changes, never on the clock.
+// OpenCode's provider whose replies a local Claude transcript holds. A reply from any other provider reads nothing.
+export const CLAUDE_AGENT = 'claude-agent';
+
+// What a view reads the countdown's reply by: the transcript row it names, `<session> <row>`; else, for a Claude reply
+// whose live copy names no row, as a text-only reply does, `stored <message>`, its OpenCode message ID, which the reader
+// resolves through the stored reply; else null, when nothing can be read for it. A view reads the lifetime when this
+// key changes, never on the clock.
+function readKey(reply) {
+  const row = transcriptKey(reply);
+  if (row !== null) return row;
+  if (reply?.model?.providerID !== CLAUDE_AGENT || typeof reply.id !== 'string' || !SESSION_ID.test(reply.id)) return null;
+  return `stored ${reply.id}`;
+}
+
 export function cacheReadKey(messages, session) {
-  return transcriptKey(cacheReply(messages, session));
+  return readKey(cacheReply(messages, session));
 }
 
 // OpenCode reports cache tokens without their lifetime. In order: the lifetime `measured` for this very reply, read
@@ -61,7 +75,7 @@ export function cacheReadKey(messages, session) {
 export function promptCache(messages, session, lifetimes, now, measured) {
   const reply = cacheReply(messages, session);
   if (!reply) return;
-  const key = transcriptKey(reply);
+  const key = readKey(reply);
   const reading = key !== null && measured?.key === key ? measured : undefined;
   const at = reply.time?.created;
   const timed = Number.isFinite(at) && at <= now;

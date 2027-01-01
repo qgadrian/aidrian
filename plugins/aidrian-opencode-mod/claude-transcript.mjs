@@ -21,6 +21,8 @@ export const NOT_FOUND = 'transcript not found';
 export const NOT_IN_TRANSCRIPT = 'reply not in transcript';
 export const UNREADABLE = 'transcript unreadable';
 export const NOT_RECORDED = 'lifetime not recorded';
+export const STORED_UNREADABLE = 'stored reply unreadable';
+export const NO_ROW = 'reply names no transcript row';
 
 const expand = (dir, home) => (dir === '~' ? home : dir.startsWith('~/') ? join(home, dir.slice(2)) : dir);
 
@@ -55,9 +57,15 @@ async function readTail(fs, path, bytes) {
 // makes only for a new reply or an explicit refresh, and a refresh reads a kept lifetime again. `lifetime(key)` never
 // rejects: it answers `{ key, ttl }` or `{ key, failure }`, stamped with the key it answers, so a caller can refuse an
 // answer owed to an older reply.
-export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES, wideTailBytes = WIDE_TAIL_BYTES } = {}) {
+//
+// A `stored <message>` key is a Claude reply whose live copy names no transcript row. `storedReply(session, message)`
+// reads that reply back from the OpenCode server, whose copy has `native` on its text parts, and the row it names is
+// read as any other; the answer keeps the `stored` key it was asked for. The row a stored reply names is kept, since
+// it never changes.
+export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES, wideTailBytes = WIDE_TAIL_BYTES, storedReply } = {}) {
   const paths = new Map();
   const measured = new Map();
+  const rows = new Map();
 
   // The session's transcript as `{ path }`, or `{ failure }`: not found when every root answered that it has no copy,
   // unreadable when no copy was found and a root or a candidate could not be read, as with a permission-denied folder.
@@ -120,7 +128,36 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
 
   // `generation` is the cockpit's refresh count: a lifetime kept from an older one is read again, once for every view
   // that asks at the new count.
-  function lifetime(key, generation = 0) {
+  async function storedRow(session, message) {
+    const known = rows.get(message);
+    if (known) return { row: known };
+    let reply;
+    try {
+      reply = await storedReply?.(session, message);
+    } catch {
+      return { failure: STORED_UNREADABLE };
+    }
+    if (!reply || typeof reply !== 'object') return { failure: STORED_UNREADABLE };
+    const row = transcriptKey(reply);
+    if (row === null) return { failure: NO_ROW };
+    rows.set(message, row);
+    if (rows.size > 256) rows.delete(rows.keys().next().value);
+    return { row };
+  }
+
+  function lifetime(key, generation = 0, session) {
+    if (typeof key === 'string' && key.startsWith('stored ')) {
+      const message = key.slice('stored '.length);
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(message) || typeof session !== 'string' || !session) {
+        return Promise.resolve({ key, failure: STORED_UNREADABLE });
+      }
+      return storedRow(session, message).then(({ row, failure }) =>
+        (row ? rowLifetime(row, generation).then(answer => ({ ...answer, key })) : { key, failure }));
+    }
+    return rowLifetime(key, generation);
+  }
+
+  function rowLifetime(key, generation = 0) {
     // Only a key `transcriptKey` would give is looked up, so no key can name a file outside `projects/`.
     const [sessionID, messageID] = typeof key === 'string' ? key.split(' ') : [];
     if (transcriptKey({ native: { sessionID, messageID } }) !== key) return Promise.resolve({ key, failure: NOT_FOUND });

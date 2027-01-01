@@ -33,11 +33,17 @@ export default Plugin.define({
     // One transcript reader for every clock, so the views of one reply share its read and each session's path. It loads
     // at the first Claude reply a clock measures, and a reader that cannot load names that as the failed read.
     type Lifetime = { key: string, ttl?: number, failure?: string }
-    let transcripts: Promise<{ lifetime(key: string, generation: number): Promise<Lifetime> }> | undefined
-    const lifetime = (key: string, generation: number): Promise<Lifetime> => {
+    // A Claude reply whose live copy names no transcript row, as a text-only one does, is read back from the server
+    // through the client's `session.message.get`, whose stored copy names it.
+    let transcripts: Promise<{ lifetime(key: string, generation: number, session: string): Promise<Lifetime> }> | undefined
+    const storedReply = async (sessionID: string, messageID: string) => {
+      const value = await context.client.session.message.get({ sessionID, messageID })
+      return value?.content ? value : value?.data
+    }
+    const lifetime = (key: string, generation: number, session: string): Promise<Lifetime> => {
       transcripts ??= load("./claude-transcript.mjs").then(reader =>
-        reader.claudeTranscripts({ dirs: () => reader.claudeConfigDirs(context.options.claudeConfigDirs) }))
-      return transcripts.then(reader => reader.lifetime(key, generation), () => {
+        reader.claudeTranscripts({ dirs: () => reader.claudeConfigDirs(context.options.claudeConfigDirs), storedReply }))
+      return transcripts.then(reader => reader.lifetime(key, generation, session), () => {
         transcripts = undefined
         return { key, failure: "transcript reader unavailable" }
       })
@@ -62,7 +68,7 @@ export default Plugin.define({
       const [reading, setReading] = createSignal<Lifetime>()
       const reader = contextReader(
         (value: Lifetime) => setReading(() => value),
-        (_sessionID: string, replyKey: string, generation: number) => lifetime(replyKey, generation),
+        (sessionID: string, replyKey: string, generation: number) => lifetime(replyKey, generation, sessionID),
       )
       createEffect(() => reader.update(props.id, key(), revision()))
       onCleanup(reader.dispose)

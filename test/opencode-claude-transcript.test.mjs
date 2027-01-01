@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { claudeConfigDirs, claudeTranscripts, NOT_FOUND, NOT_IN_TRANSCRIPT, NOT_RECORDED, UNREADABLE } from '../plugins/aidrian-opencode-mod/claude-transcript.mjs';
+import { claudeConfigDirs, claudeTranscripts, NOT_FOUND, NOT_IN_TRANSCRIPT, NOT_RECORDED, NO_ROW, STORED_UNREADABLE, UNREADABLE } from '../plugins/aidrian-opencode-mod/claude-transcript.mjs';
 import { transcriptKey } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 const row = (uuid, ttl) => JSON.stringify({
@@ -89,6 +89,29 @@ test('a failed read names what failed, and is tried again at the next ask', asyn
 
   writeFileSync(path.join(dir, 'projects', '-work-sess', 'sess.jsonl'), `${[row('r1', '1h'), row('late', '5m')].join('\n')}\n`);
   assert.deepEqual(await reader.lifetime('sess late'), { key: 'sess late', ttl: 300_000 }, 'a reply not yet written is found once it is');
+});
+
+test('a Claude reply with no live row is resolved through its stored copy, and each failure is named', async () => {
+  const dir = configDir({ 'claude-session.jsonl': [row('row-7', '1h')] });
+  const asked = [];
+  // The stored copy, as the server returns it: its text part carries `native`.
+  const stored = { id: 'msg_text', model: { providerID: 'claude-agent' }, content: [{ type: 'text', text: 'done', native: { sessionID: 'claude-session', messageID: 'row-7' } }] };
+  const storedReply = async (session, message) => {
+    asked.push([session, message]);
+    if (message === 'msg_text') return stored;
+    if (message === 'msg_bare') return { ...stored, content: [{ type: 'text', text: 'done' }] };
+    throw new Error('404');
+  };
+  const reader = claudeTranscripts({ dirs: () => [dir], storedReply });
+  assert.deepEqual(await reader.lifetime('stored msg_text', 0, 'ses_opencode'), { key: 'stored msg_text', ttl: 3_600_000 }, 'the answer keeps the key it was asked for');
+  assert.deepEqual(asked, [['ses_opencode', 'msg_text']]);
+  await reader.lifetime('stored msg_text', 1, 'ses_opencode');
+  assert.equal(asked.length, 1, 'the row a stored reply names is kept, so a refresh rereads only the transcript');
+
+  assert.deepEqual(await reader.lifetime('stored msg_bare', 0, 'ses_opencode'), { key: 'stored msg_bare', failure: NO_ROW });
+  assert.deepEqual(await reader.lifetime('stored msg_gone', 0, 'ses_opencode'), { key: 'stored msg_gone', failure: STORED_UNREADABLE });
+  assert.deepEqual(await reader.lifetime('stored ../x', 0, 'ses_opencode'), { key: 'stored ../x', failure: STORED_UNREADABLE });
+  assert.deepEqual(await claudeTranscripts({ dirs: () => [dir] }).lifetime('stored msg_text', 0, 'ses_opencode'), { key: 'stored msg_text', failure: STORED_UNREADABLE }, 'with no stored read there is no answer to pass off');
 });
 
 test('a refresh reads a kept lifetime again, once for every view that asks at the new refresh', async () => {

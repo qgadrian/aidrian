@@ -2078,8 +2078,14 @@ with the cache percentage, as `99.7% cached · 42m left`, and beside the context
 agent row. It warns at 25%, turns red at 10% and shows cold at expiry.
 
 On Claude the lifetime is measured, with no model call. The provider stores each reply's Claude
-session and transcript row on the reply's text, tool and reasoning parts as `native`, and the cockpit
-finds that session's `<session>.jsonl` under `projects/` of each Claude config folder:
+session and transcript row on the reply's text, tool and reasoning parts as `native`. The TUI's live
+copy of a reply keeps it on tool and reasoning parts only: in OpenCode 2.7.0 its handler for a finished
+text part returns before it copies `native`, and the reply's own `native` holds only the rate limit.
+So a reply whose live copy names no row, such as a text-only answer, is read back once from the server
+with the plugin client's `session.message.get`, whose stored copy names the row on its text part too;
+a failed read says `stored reply unreadable`, and a stored copy that still names none
+`reply names no transcript row`. The cockpit then finds that session's `<session>.jsonl` under
+`projects/` of each Claude config folder:
 `$CLAUDE_CONFIG_DIR`, then `~/.claude`, then any listed in `claudeConfigDirs` alongside `binary`, such
 as `"claudeConfigDirs": ["~/.claude-work"]`, for a provider that rotates accounts through
 `CLAUDE_CONFIG_DIR`. The lifetime is the bucket that request wrote tokens to, which is what the server

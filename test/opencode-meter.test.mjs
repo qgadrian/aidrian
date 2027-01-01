@@ -550,10 +550,19 @@ test('prompt cache countdown needs a measured reply and an explicit lifetime for
   assert.deepEqual([ttl, ttl / 4, ttl / 10, 0].map(value => cacheTone(value, ttl)), ['warm', 'warning', 'error', 'cold']);
 });
 
+// The live store's shape in OpenCode 2.7.0: a text part has no `native` (its `session.text.ended` handler returns before
+// it copies it), reasoning and tool parts do, and the reply's own `native` is the provider's rate limit alone.
+const claudeModel = { ...model, providerID: 'claude-agent' };
+const liveClaude = (id, content) => ({
+  ...reply, id, model: claudeModel, time: { created: 1000 }, native: { rateLimit: { status: 'allowed' } }, content,
+});
+
 test('a lifetime measured for this very reply wins over the estimate, and a failed read is named, never a value', () => {
   const native = { sessionID: 'claude-session', messageID: 'row-2' };
-  const claude = { ...reply, time: { created: 1000 }, content: [{ type: 'text', text: 'a', native: { ...native, messageID: 'row-1' } }, { type: 'tool', native }] };
-  const lifetimes = { root: { provider: 300 } };
+  const claude = liveClaude('msg_one', [
+    { type: 'reasoning', text: 'r', native: { ...native, messageID: 'row-1' } }, { type: 'text', text: 'a' }, { type: 'tool', native },
+  ]);
+  const lifetimes = { root: { 'claude-agent': 300 } };
   const now = 241000;
   const key = cacheReadKey([claude], {});
   assert.equal(key, 'claude-session row-2', 'the key is the last part that names a transcript row');
@@ -573,12 +582,28 @@ test('a lifetime measured for this very reply wins over the estimate, and a fail
   }
 
   // An answer owed to the reply before this one is never shown for it: the clock waits for its own read.
-  const newer = { ...claude, id: 'newer', content: [{ type: 'text', native: { ...native, messageID: 'row-3' } }] };
+  const newer = liveClaude('msg_two', [{ type: 'tool', native: { ...native, messageID: 'row-3' } }]);
   assert.equal(promptCache([claude, newer], {}, undefined, now, { key, ttl: 3_600_000 }), undefined);
   assert.equal(cacheClockLabel(promptCache([claude, newer], {}, undefined, now, { key, ttl: 3_600_000 })), 'TTL unknown');
   assert.deepEqual(promptCache([claude, newer], {}, lifetimes, now, { key, ttl: 3_600_000 }), { ttl: 300_000, left: 60_000, measured: false });
 
   // A reply with no transcript row, as from another provider, reads nothing and keeps the estimate alone.
   assert.equal(cacheReadKey([reply], {}), null);
-  assert.equal(cacheReadKey([{ ...claude, content: [{ type: 'text', native: { sessionID: '../etc', messageID: 'x' } }] }], {}), null, 'a session ID that could leave projects/ is refused');
+  assert.equal(cacheReadKey([{ ...reply, content: [{ type: 'text', native: { sessionID: '../etc', messageID: 'x' } }] }], {}), null, 'a session ID that could leave projects/ is refused');
+});
+
+test('a live text-only Claude reply is read through its stored copy, and its lifetime is never another reply`s', () => {
+  const textOnly = liveClaude('msg_text', [{ type: 'text', text: 'done' }]);
+  const key = cacheReadKey([textOnly], {});
+  assert.equal(key, 'stored msg_text', 'the reply names no row live, so the key names the stored reply');
+  assert.deepEqual(promptCache([textOnly], {}, undefined, 241000, { key, ttl: 3_600_000 }), { ttl: 3_600_000, left: 3_360_000, measured: true });
+  assert.deepEqual(promptCache([textOnly], {}, undefined, 241000, { key, failure: 'reply names no transcript row' }), { failure: 'reply names no transcript row' });
+
+  // The anchored reply before it must not lend it its lifetime.
+  const anchored = liveClaude('msg_tool', [{ type: 'tool', native: { sessionID: 'claude-session', messageID: 'row-1' } }]);
+  assert.equal(promptCache([anchored, textOnly], {}, undefined, 241000, { key: 'claude-session row-1', ttl: 3_600_000 }), undefined);
+
+  // Another provider's text-only reply reads nothing, and an ID that is not plain is never a key.
+  assert.equal(cacheReadKey([{ ...textOnly, model }], {}), null);
+  assert.equal(cacheReadKey([{ ...textOnly, id: '../msg' }], {}), null);
 });

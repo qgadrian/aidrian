@@ -25,21 +25,62 @@ export function expectedReason(child, markers, pr, head) {
     { reviewLoop: 'auto', dispatches: markers.map((marker) => ({ child, marker })), earlier: [] });
 }
 
-// What the root's own idle carried, as the Stop route reads it. The child's result arrives as a `synthetic` message,
-// which wakes the root and begins its next turn: the review step is read from that turn, so the strict child-evidence
-// rule, which counts a prompt alone as a boundary, reads no turn in this live shape at all. That is the negative
-// control of the fix in `call.mjs`: the recorded context fails the old rule and passes the new one.
-export function verifyIdle(rows, { root, pr, head }) {
+// Whether `message` is a completed result of `child`, in either shape this run reads: a `synthetic` message of the
+// session context, whose metadata and text must both name the child, or a `user` message of a provider request, which
+// carries the text alone. Every count and choice of child results in this probe goes through it, so another synthetic
+// message, such as a send-back, or another child's result is never read as this child's. The text must be one whole
+// envelope, as OpenCode 2.7.0 writes it in both shapes:
+// `<background-result kind="subagent" sessionID="<child>" state="completed" description="…">\n…\n</background-result>`,
+// so a message cut off before its opening tag closes, or before its closing tag, is no result.
+export function childResult(message, child) {
+  if (typeof child !== 'string' || !/^ses_[a-zA-Z0-9]+$/u.test(child)) return false;
+  const envelope = new RegExp(`^<background-result kind="subagent" sessionID="${child}" state="completed"(?: [a-z]+="[^"]*")*>\\n[\\s\\S]*\\n</background-result>$`, 'u');
+  if (message?.type === 'synthetic') {
+    const meta = message.metadata;
+    return meta?.source === 'subagent' && meta.state === 'completed' && meta.childID === child
+      && typeof message.text === 'string' && envelope.test(message.text);
+  }
+  return message?.role === 'user' && typeof message.content === 'string' && envelope.test(message.content);
+}
+
+// Whether the root still waits on its child at an idle whose context is `messages`: a `subagent` call, the launch or
+// a resume, whose `completed` result has not yet landed. Results are counted, not matched to calls, since the two
+// calls of this run dispatch the same child.
+const waiting = (messages, child) => messages.filter((m) => m.type === 'assistant' && Array.isArray(m.content))
+  .flatMap((m) => m.content).filter((p) => p?.type === 'tool' && p.name === 'subagent').length >
+  messages.filter((m) => childResult(m, child)).length;
+
+// What the root's own idles carried, as the Stop route reads them. OpenCode 2.7.0 idles the root after the launch and
+// after the resume, while the child still runs, and lists the child in `background` at those idles only. So every
+// root idle must list the child exactly while a call of it awaits its result. The idle the route reads is the last one
+// before the send-back, and it lists nothing. The child's result arrives as a `synthetic` message, which wakes the root
+// and begins its next turn: the review step is read from that turn, so the strict child-evidence rule, which counts a
+// prompt alone as a boundary, reads no turn in this live shape at all. That is the negative control of the fix in
+// `call.mjs`: the recorded context fails the old rule and passes the new one.
+export function verifyIdle(rows, { root, child, pr, head }) {
   assert.ok(rows.length >= 1, 'the observer recorded no root idle');
-  const [{ sessionID, background, messages }] = rows;
-  assert.equal(sessionID, root);
+  assert.match(child, /^ses_[a-zA-Z0-9]+$/u);
+  for (const row of rows) {
+    assert.equal(row.sessionID, root);
+    const listed = row.background.filter((entry) => entry.kind === 'subagent' && entry.sessionID === root
+      && entry.childSessionID === child);
+    assert.equal(listed.length === row.background.length && listed.length <= 1, true, 'a background entry other than the child was listed');
+    assert.equal(listed.length === 1, waiting(row.messages, child), 'the child was listed at an idle other than while it ran');
+  }
+  const before = rows.filter((row) => !row.messages.some((m) => m.type === 'synthetic' && m.text?.startsWith(DISPATCH_LEAD)));
+  assert.ok(before.length >= 1, 'no root idle came before the send-back');
+  const { background, messages } = before.at(-1);
   assert.deepEqual(background, [], 'a background task was still listed at the idle the route read');
+  // The child's results since the Human's prompt: the launch's result opened the turn that resumed the child, and the
+  // resume's result opened the turn the review step is read from, so only the latest one is that turn's boundary.
   const start = messages.findLastIndex((m) => m.type === 'user');
-  const woken = messages.slice(start + 1).filter((m) => m.type === 'synthetic');
-  assert.ok(woken.length > 0, 'no child result woke the root inside the turn the route read');
+  const results = messages.slice(start + 1).filter((m) => childResult(m, child));
+  assert.ok(results.length > 0, 'no child result woke the root before the idle the route read');
   assert.equal(childTurn(messages), null, 'the live shape no longer needs the synthetic boundary');
-  assert.deepEqual(reviewDispatch(messages), { evidence: { kind: 'dispatch', pr, head }, turn: woken.at(-1).id });
-  return woken.length;
+  // The turn the review step is read from opens at the child's latest result, not at any later synthetic message.
+  const opened = results.at(-1).id;
+  assert.deepEqual(reviewDispatch(messages), { evidence: { kind: 'dispatch', pr, head }, turn: opened });
+  return { results: results.length, opened };
 }
 
 // The clauses of criterion 9, read off the text the model actually received and not off the composer: both briefs
@@ -99,8 +140,7 @@ function prepare(project) {
     `Check the ${i ? 'replacement' : 'initial'} brief.\nHandoff file: ${marker}`);
   const launches = [], seen = new Set();
   let child, delivered = [], receipts = 0, answer = 'Waiting for the children.';
-  const completed = (messages) => messages.filter((m) => m.role === 'user' && typeof m.content === 'string' &&
-    m.content.includes(`<background-result kind="subagent" sessionID="${child}" state="completed"`)).length;
+  const completed = (messages) => messages.filter((m) => childResult(m, child)).length;
   return {
     call({ messages }) {
       if (messages.some((m) => m.role === 'system' && typeof m.content === 'string' && m.content.includes(system))) {
@@ -156,11 +196,12 @@ function prepare(project) {
     leafSteps: () => seen.size,
     verify() {
       const rows = readFileSync(idles, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-      const woken = verifyIdle(rows, { root: rows[0].sessionID, pr: 7, head });
+      const idle = verifyIdle(rows, { root: rows[0].sessionID, child, pr: 7, head });
       verifyRetirement({ delivered, child, markers, pr: 7, head,
         files: readdirSync(folder).length, launches, receipts });
-      console.log(`OpenCode ${release}: ${woken} child results woke the root inside the turn the Stop route read, and its`,
-        `send-back named both briefs of ${child}, oldest first, retired the superseded one and asked for a fresh child.`);
+      console.log(`OpenCode ${release}: ${idle.results} child results reached the root before the idle the Stop route read,`,
+        `the last of them opened the turn the route read the review step from, and its send-back named both briefs of`,
+        `${child}, oldest first, retired the superseded one and asked for a fresh child.`);
     },
   };
 }

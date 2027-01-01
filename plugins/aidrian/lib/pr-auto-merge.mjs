@@ -366,25 +366,22 @@ export function branchPolicies(forge, pr, prefix = '') {
     unread ??= unreadConfig(config, text, file, `${pr.repo} ${branch}`);
     return config;
   };
-  // A read of `branch` that fails after its pointer file failed to read strictly on its own, such as the default folder's
-  // config.json that pointer falls back to: the error still throws, and carries `policies`, every key the defaults and
-  // the reads kept, so a caller that refuses on the pointer (policiesOrPointer, pointerProblem) names it, not the read.
-  const guarded = (branch, readIt) => {
-    try {
-      return readIt();
-    } catch (error) {
-      if (strictPointerOf(texts, branch)?.problem && error && typeof error === 'object') {
-        error.policies = { main, policy: DEFAULTS, basePolicy: DEFAULTS, policyFiles: [...new Set(seen)], policyErrors: [], baseErrors: [], configFile: seen.at(-1) ?? null, texts, unread: null };
-      }
-      throw error;
+  try {
+    const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
+    // branchConfig reads the located config.json last.
+    const configFile = seen.at(-1);
+    const baseErrors = base === main ? policyErrors : [];
+    const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
+    return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
+  } catch (error) {
+    // A read that fails once a pointer file read so far did not read strictly on its own, such as the default folder's
+    // config.json that pointer falls back to: the error still throws, and carries `policies`, the defaults with the reads
+    // kept, so a caller that refuses on the pointer (policiesOrPointer, pointerProblem) names it, not the read.
+    if ([main, base].some((branch) => strictPointerOf(texts, branch)?.problem) && error && typeof error === 'object') {
+      error.policies = { main, policy: DEFAULTS, basePolicy: DEFAULTS, policyFiles: [...new Set(seen)], policyErrors: [], baseErrors: [], configFile: seen.at(-1) ?? null, texts, unread: null };
     }
-  };
-  const policy = guarded(main, () => branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) }));
-  // branchConfig reads the located config.json last.
-  const configFile = seen.at(-1);
-  const baseErrors = base === main ? policyErrors : [];
-  const basePolicy = base === main ? policy : guarded(base, () => branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) }));
-  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
+    throw error;
+  }
 }
 
 // Why one branch's config.json could not be read, or null, for a read that gave `config` from `text`. `configFromText`

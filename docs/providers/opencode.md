@@ -3663,7 +3663,7 @@ text must reach it, so no text waits for a later request or lands in another ses
 | --- | --- | --- | --- |
 | The start lines, and the bridge's notices | `context` and `compaction` (session hooks) | A system part after OpenCode's own, marked `metadata.aidrian` | `context` is the one hook that changes the `system` of each model step; the compaction request has its own hook, and the same part there keeps the prefix it shares with the session's requests. Each hook carries the lines the start supplied to its own requests only: ordinary requests when `context` registered, compaction requests when `compaction` registered |
 | The prompt hook's lines | `prompt` | Its own file part of the prompt, plain text inline, named `aidrian` and described `aidrian hook context`, after the Human's files; the Human's text part stays as it was | The prompt is the one mutable input of that moment, and the lines may quote a reply the model wrote, which never goes into `system` |
-| The compaction checklist | `compaction` | A system part of the compaction request, after the start lines: the static checklist, or a routed `PreCompact`'s text, which may be none. A refused `compaction` hook, or the notice-only callback of a setup that registers no checklist callback ([when](#the-compaction-callback)), delivers none | The compaction request is built after its hook runs, and its summary prompt is added after, so the hook's `system` is where the summary's instructions can go |
+| The compaction checklist | `compaction` | A system part of the compaction request, after the start lines: the static checklist, or a routed `PreCompact`'s text, which may be none. A refused `compaction` hook, or the notice-only callback of a setup that never tries the checklist callback ([when](#the-compaction-callback)), delivers none | The compaction request is built after its hook runs, and its summary prompt is added after, so the hook's `system` is where the summary's instructions can go |
 
 Only plugin text goes into `system`: the start lines, the bridge's notices, and the compaction checklist. The start
 lines are the plugin's own sentences, filled with counts, the indexed docs' paths, `config.json` values, folders, and
@@ -3685,10 +3685,10 @@ session read that fails is no run, traced as a `skip` with `read`, and neither i
 `cwd`: the next callback asks again, and a child's start waits for its root's. A start script gets the `PATH` a shell
 gets, the plugin's `bin/` first on the service's, so its lines name commands as a shell there finds them; a session
 with a `PATH` of its own in OpenCode is not read. No script runs on a request of a session that started. A session's
-`session.deleted` event drops its kept lines. The bridge registers `context` and `compaction` when it has something
-for them: a `session.deleted` subscription (including for start or Stop alone), an eligible `PreCompact` route
-(compaction only, [the compaction callback](#the-compaction-callback)), or a notice, such as the one that says no Node
-was found.
+`session.deleted` event drops its kept lines. The bridge tries to register `context` and `compaction`, which OpenCode
+can refuse, when it has something for them: with Node present, an eligible start route, or an eligible `PreCompact`
+route for compaction only ([the compaction callback](#the-compaction-callback)); a `session.deleted` subscription
+(including for start or Stop alone); or a notice, such as the one that says no Node was found.
 One notice is read on each request rather than at setup: the installed copy's `bin/` folder gone from disk ([Running aidrian](#running-aidrian)).
 Callbacks registered solely for notices read no session, whether the failure occurs during setup or later.
 A routed `PreCompact` still supplies its checklist.
@@ -3697,13 +3697,18 @@ for it adds it whatever the start did: a session whose read failed or whose fold
 `--subagent` start of its own, carries the checklist without the start lines, as `hook-compact.mjs` prints it for an
 input it cannot even parse. A routed `PreCompact` owns that decision instead, including one to supply no text.
 
-<a id="the-compaction-callback"></a>**The compaction callback.** The bridge picks it once, at setup. A route is eligible
-when the active event map names its event, its script on disk or not; the default map leaves out `PreCompact`, which
-can block and has no guard row, and a route list that cannot be read has none. With Node present and an eligible start
-or `PreCompact` route, the bridge tries to register the checklist callback; otherwise, when a notice or a
-`session.deleted` listener gives it something to carry, the notice-only callback, with the notices and no checklist;
-otherwise none. OpenCode can refuse the hook: a refused one registers no callback, is traced as `unregistered`, and
-is not replaced by the other.
+<a id="the-compaction-callback"></a>**The compaction callback.** The bridge picks it once, at setup, from the eligible
+routes.
+An eligible route is a well-formed entry of the route list, one the bridge can spawn as written, whose event the active
+event map keeps; a route of an event that can block also needs a guard row that admits its event and script.
+Its script need not be on disk.
+A malformed entry is dropped before any of this, a route list that cannot be read has no routes, and the default map
+leaves out `PreCompact`, which can block and has no guard row.
+With Node present and an eligible start or `PreCompact` route, the bridge tries to register the checklist callback.
+Otherwise, when a notice or a `session.deleted` listener gives it something to carry, it tries to register the
+notice-only callback, with the notices and no checklist; otherwise it tries neither.
+OpenCode can refuse the hook the bridge tries: a refused one registers no callback, is traced as `unregistered`, and the
+bridge tries no other in its place.
 
 Every hook that is no tool hook, the start, stop, compaction, and prompt hooks, runs with the root session's own folder,
 from its session read, as its folder and its payload's `cwd`, and a child's `--subagent` start with the child's own. A
@@ -6082,9 +6087,10 @@ On OpenCode 2.6.7 the skill description run printed
   requests from a fake `gh`. The macOS sandbox restricts outbound connections to loopback and local sockets.
   This checks CLI execution and transport. No paid model chooses the skill, judges the findings or captures lessons.
 - A compaction request carries the start lines the session's start supplied and the shared checklist as system parts
-  when the `compaction` hook registered, whether or not `context` did. A refused `compaction` hook delivers neither, the
-  notice-only callback of a setup that registers no checklist callback ([when](#the-compaction-callback)) carries no
-  checklist, and a routed `PreCompact` can supply none. The
+  when the checklist callback registered on `compaction` ([when the bridge tries it](#the-compaction-callback)),
+  whether or not `context` did.
+  A refused checklist callback delivers neither, the notice-only callback of a setup that never tries the checklist
+  callback carries no checklist, and a routed `PreCompact` can supply none. The
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - At idle, `session.context` supplies the last message for announcement, hand-back and delivery

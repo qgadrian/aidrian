@@ -2092,12 +2092,14 @@ A failed read says `stored reply unreadable`, and a stored copy that still names
 as `"claudeConfigDirs": ["~/.claude-work"]`, for a provider that rotates accounts through
 `CLAUDE_CONFIG_DIR`. The lifetime is the bucket that request wrote tokens to, which is what the server
 did, else the `promptCacheRequested` it asked for, read from the rows of that reply's own request and
-never from the last row. The path is remembered per session and only the last 64 KB is read, once per
-new measured reply and on **Refresh cockpit**, never on the five-second clock. When those 64 KB hold no
+never from the last row. Each read, once per new measured reply and on **Refresh cockpit** and never on
+the five-second clock, searches every copy of the session's transcript in that folder order, and
+remembers no path between reads; of each copy only the last 64 KB is read. When those 64 KB hold no
 written bucket for the request, because the reply is further back or the row with the write was cut,
 one read of the last megabyte comes before the requested value is taken.
-A subagent's row reads its own session's transcript. OpenCode subagents on Claude are separate SDK conversations and ask for one hour, like the root: the
-five-minute lifetime belongs to Claude Code's own internal subagents.
+A subagent's row reads its own session's transcript. OpenCode subagents on Claude are separate SDK
+conversations and ask for one hour, like the root: the five-minute lifetime belongs to Claude Code's
+own internal subagents.
 
 Without a measured lifetime, the cockpit falls back to `cacheTtlSeconds` alongside `binary`, with
 separate `root` and `child` maps keyed by OpenCode provider ID, and marks it `est. 42m left`. For
@@ -2106,10 +2108,11 @@ estimates for the direct `anthropic` provider, which has no transcript. These se
 provider caching. With neither, the row says `TTL unknown`, and names the read that failed when one
 did: `TTL unknown · transcript not found`, `· reply not in transcript`, `· transcript unreadable`, or
 `· lifetime not recorded`, or `· transcript reader unavailable` when the reader itself could not load.
-`transcript not found` means every config folder answered that it holds no copy.
-A folder or file that cannot be listed, examined or opened, such as one denied permission, hands the search
-to the next copy, the remembered one included at a refresh, and the row says `transcript unreadable` only
-when no copy could be read.
+The first copy that holds the reply's row answers. A copy that cannot be listed, examined or opened, such
+as one denied permission, or that lacks the row, such as a backup that fell behind, hands the search to
+the next. Once every copy was tried, the most specific failure is shown: `reply not in transcript` when a
+readable copy lacked the row, then `transcript unreadable` when a copy could not be read, then
+`transcript not found` when every config folder answered that it holds no copy.
 A failed read is never shown as a lifetime, and a reply still being read never shows the lifetime of
 the reply before it. The countdown runs from the request start and the server can evict early, so
 `left` is a maximum.

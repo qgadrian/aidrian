@@ -59,7 +59,7 @@ test('the config folders are CLAUDE_CONFIG_DIR, ~/.claude, then the option, each
   assert.deepEqual(claudeConfigDirs(undefined, {}, '/users/home'), ['/users/home/.claude']);
 });
 
-test('the lifetime is read from the session`s own transcript, in any config folder, and the path is remembered', async () => {
+test('the lifetime is read from the session`s own transcript, in any config folder, searched again for each new reply', async () => {
   const first = configDir({ 'root-session.jsonl': [row('r1', '1h')] });
   const rotated = configDir({ 'child-session.jsonl': [row('c1', '5m')] });
   const { counts, fs } = countingFs();
@@ -74,7 +74,7 @@ test('the lifetime is read from the session`s own transcript, in any config fold
   const reads = counts.reads.length;
   writeFileSync(path.join(first, 'projects', '-work-root-session', 'root-session.jsonl'), `${[row('r1', '1h'), row('r2', '5m')].join('\n')}\n`);
   assert.deepEqual(await reader.lifetime('root-session r2'), { key: 'root-session r2', ttl: 300_000 });
-  assert.equal(counts.readdir, scanned, 'the next reply reads the remembered path without looking for it again');
+  assert.ok(counts.readdir > scanned, 'the next reply searches every copy again, with no path kept from the last');
   assert.equal(counts.reads.length, reads + 1, 'and reads it once');
 });
 
@@ -156,13 +156,40 @@ test('a copy that passes stat but cannot be opened hands over to the next copy, 
   const reader = claudeTranscripts({ dirs: () => [first, second], fs: fsWithLocks });
   assert.deepEqual(await reader.lifetime('sess r1', 0), { key: 'sess r1', ttl: 300_000 }, 'the second root answers when the first copy cannot be opened');
 
-  // The remembered copy goes unreadable before a refresh: the search goes on to the copy that still opens.
+  // The copy that answered goes unreadable before a refresh: the search goes on to the copy that still opens.
   locked.delete(firstCopy);
   locked.add(secondCopy);
   assert.deepEqual(await reader.lifetime('sess r1', 1), { key: 'sess r1', ttl: 3_600_000 });
 
   locked.add(firstCopy);
   assert.deepEqual(await reader.lifetime('sess r1', 2), { key: 'sess r1', failure: UNREADABLE }, 'unreadable only when no copy could be read');
+});
+
+test('a readable copy that lacks the reply hands over to the next, and not in transcript comes only after every copy', async () => {
+  const active = configDir({ 'sess.jsonl': [row('r1', '1h')] });
+  const backup = configDir({ 'sess.jsonl': [row('r1', '1h')] });
+  const activeCopy = path.join(active, 'projects', '-work-sess', 'sess.jsonl');
+  const locked = new Set([activeCopy]);
+  const fsWithLocks = {
+    readdir, stat,
+    open: (file, ...rest) => (locked.has(file) ? Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' })) : open(file, ...rest)),
+  };
+  const reader = claudeTranscripts({ dirs: () => [active, backup], fs: fsWithLocks });
+  assert.deepEqual(await reader.lifetime('sess r1', 0), { key: 'sess r1', ttl: 3_600_000 }, 'the backup answers while the active copy is locked');
+
+  // The active copy is readable again and gets a new reply; the backup stays readable but falls behind.
+  locked.delete(activeCopy);
+  writeFileSync(activeCopy, `${[row('r1', '1h'), row('r2', '5m')].join('\n')}\n`);
+  assert.deepEqual(await reader.lifetime('sess r2', 0), { key: 'sess r2', ttl: 300_000 }, 'a new reply is found in the active copy, not refused by the backup');
+  assert.deepEqual(await reader.lifetime('sess r2', 1), { key: 'sess r2', ttl: 300_000 }, 'and at a refresh');
+
+  // In either order of the roots, a copy that lacks the row is passed over.
+  assert.deepEqual(await claudeTranscripts({ dirs: () => [backup, active] }).lifetime('sess r2', 0), { key: 'sess r2', ttl: 300_000 });
+
+  // Only once every copy was tried is the reply not in the transcript, and that outranks a copy that could not be read.
+  assert.deepEqual(await reader.lifetime('sess r9', 0), { key: 'sess r9', failure: NOT_IN_TRANSCRIPT });
+  locked.add(activeCopy);
+  assert.deepEqual(await reader.lifetime('sess r2', 2), { key: 'sess r2', failure: NOT_IN_TRANSCRIPT }, 'a readable copy without the row is more specific than a locked one');
 });
 
 test('a refresh reads a kept lifetime again, once for every view that asks at the new refresh', async () => {

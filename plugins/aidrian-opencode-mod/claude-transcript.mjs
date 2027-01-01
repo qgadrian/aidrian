@@ -51,27 +51,24 @@ async function readTail(fs, path, bytes) {
   }
 }
 
-// One reader for the whole cockpit. `dirs` answers the config folders at each lookup. A transcript's path is kept per
-// Claude session once found, and a measured lifetime per key, so every view of the same reply shares one read and a
-// view that asks again reads nothing; a failed read is kept for nothing and is tried again at the next ask, which a view
-// makes only for a new reply or an explicit refresh, and a refresh reads a kept lifetime again. `lifetime(key)` never
-// rejects: it answers `{ key, ttl }` or `{ key, failure }`, stamped with the key it answers, so a caller can refuse an
-// answer owed to an older reply.
+// One reader for the whole cockpit. `dirs` answers the config folders at each lookup. A measured lifetime is kept per
+// key, so every view of the same reply shares one read and a view that asks again reads nothing; a failed read is kept
+// for nothing and is tried again at the next ask, which a view makes only for a new reply or an explicit refresh, and a
+// refresh reads a kept lifetime again. No path is kept: each read searches every copy, in one fixed order. `lifetime(key)`
+// never rejects: it answers `{ key, ttl }` or `{ key, failure }`, stamped with the key it answers, so a caller can refuse
+// an answer owed to an older reply.
 //
 // A `stored <message>` key is a Claude reply whose live copy names no transcript row. `storedReply(session, message)`
 // reads that reply back from the OpenCode server, whose copy has `native` on its text parts, and the row it names is
 // read as any other; the answer keeps the `stored` key it was asked for. The row a stored reply names is kept, since
 // it never changes.
 export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES, wideTailBytes = WIDE_TAIL_BYTES, storedReply } = {}) {
-  const paths = new Map();
   const measured = new Map();
   const rows = new Map();
 
-  // Every copy of the session's transcript, the remembered one first, then each match under each root in order. A root
-  // or a candidate that cannot be examined marks `seen.unreadable` and never stops the search of the others.
+  // Every copy of the session's transcript, each match under each root in the order `dirs` gives. A root or a candidate
+  // that cannot be examined marks `seen.unreadable` and never stops the search of the others.
   async function* candidates(session, seen) {
-    const known = paths.get(session);
-    if (known) yield known;
     const missing = (error) => {
       if (!ABSENT.has(error?.code)) seen.unreadable = true;
     };
@@ -87,7 +84,6 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
       for (const folder of folders) {
         if (!folder.isDirectory()) continue;
         const path = join(projects, folder.name, `${session}.jsonl`);
-        if (path === known) continue;
         try {
           if (!(await fs.stat(path)).isFile()) continue;
         } catch (error) {
@@ -112,26 +108,29 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
     return answer;
   }
 
-  // The first copy that can be read answers; a copy that passes `stat` and still fails to open or read, as with a
-  // permission-denied file, hands over to the next. Not found when every root answered that it has no copy, unreadable
-  // when no copy could be read and a root, a candidate or a read failed.
+  // The first copy that holds the reply's row answers. A copy that cannot be read, as a permission-denied file that
+  // passed `stat`, or that lacks the row, as a backup that fell behind, hands over to the next. Once every copy was
+  // tried, the most specific failure is the answer: a copy that lacks the row, then one that could not be read, then
+  // not found, when every root answered that it has no copy.
   async function read(key) {
     const [session, reply] = key.split(' ');
-    const seen = { unreadable: false };
+    const seen = { unreadable: false, behind: false };
     for await (const path of candidates(session, seen)) {
       let answer;
       try {
         answer = await readCopy(path, reply);
       } catch {
         seen.unreadable = true;
-        if (paths.get(session) === path) paths.delete(session);
         continue;
       }
-      paths.set(session, path);
-      if (!answer.found) return { key, failure: NOT_IN_TRANSCRIPT };
+      if (!answer.found) {
+        seen.behind = true;
+        continue;
+      }
       if (answer.ttl === null) return { key, failure: NOT_RECORDED };
       return { key, ttl: answer.ttl };
     }
+    if (seen.behind) return { key, failure: NOT_IN_TRANSCRIPT };
     return { key, failure: seen.unreadable ? UNREADABLE : NOT_FOUND };
   }
 

@@ -1003,15 +1003,13 @@ test('the capture step edits the session`s own captures comment in any letter ca
   assert.match(marked(unread).find((c) => c.id !== 90).body, why);
   assert.match(summaryOf(unread), why);
 
-  // Settling too: the step's own comment, once its login cannot be read, is passed over, and the record says why.
-  const settle = capturesRepo(t);
-  const first = await settle.step({ exec: clean });
-  Object.assign(marked(settle)[0], { author_association: 'NONE', user: { login: 'session-bot' } });
-  settle.forge.viewer = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
-  recordPass(settle.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([{ flow: 'look', invariant: 'matches-design', verdict: 'holds', evidence: 'src/ui/a.js:1' }]) });
-  await settle.step({ exec: clean });
-  assert.doesNotMatch(marked(settle)[0].body, /reviewed this head without the capture/u);
-  assert.match(summaryOf(settle), why);
+  // A failed write of that comment is said beside the failed read, never replaced by it.
+  const lost = capturesRepo(t);
+  lost.forge.viewer = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
+  lost.forge.postComment = ((post) => (repoName, n, body) => (body.startsWith(MARKED) ? (() => { throw new Error('gh: HTTP 502'); })() : post(repoName, n, body)))(lost.forge.postComment);
+  lost.comments.push(planted(90, 'session-bot', 'NONE', '1234567'));
+  await lost.step({ exec: clean });
+  assert.match(readLocalState(lost.project, 7).visual.error, /^the captures comment was not written: gh: HTTP 502; only a member's captures comment could be edited, because the session's account login could not be read/u);
 });
 
 // The late order: the images are ingested after the visual reviewer answered. The step dispatches no visual reviewer

@@ -68,13 +68,15 @@ export async function captureAndAttach(s) {
   }
   if (mode !== 'off' && onPr) {
     const { known, unread } = capturesComment(comments, forge);
-    if (unread) uploadError = uploadError ?? unreadNote(unread);
-    const body = capturesBody(manifest, state.captures ?? {}, { mode, visibility, error: uploadError });
+    // The failed login read is said beside any upload error, and beside a failed write, never in place of either.
+    const noted = (...notes) => notes.filter(Boolean).join('; ') || null;
+    const body = capturesBody(manifest, state.captures ?? {}, { mode, visibility, error: noted(uploadError, unread && unreadNote(unread)) });
     try {
       if (known) forge.editComment(repo, known.id, body);
       else forge.postComment(repo, n, body);
+      uploadError = noted(uploadError, unread && unreadNote(unread));
     } catch (error) {
-      uploadError = uploadError ?? `the captures comment was not written: ${error.message}`;
+      uploadError = noted(uploadError ?? `the captures comment was not written: ${error.message}`, unread && unreadNote(unread));
     }
   }
   // `passes`: the visual passes the capture was taken for, whose result on this head ends a failure's ask
@@ -90,8 +92,7 @@ export async function captureAndAttach(s) {
 export function settleCaptures(s) {
   const { project, forge, repo, n, head, comments, state, onPr } = s;
   if (!onPr || state.visual?.head !== head || !visualReviewed(state)) return;
-  const { known, unread } = capturesComment(comments, forge);
-  if (!known && unread) state.visual.error = state.visual.error ?? unreadNote(unread);
+  const { known } = capturesComment(comments, forge);
   if (!known || known.body.split(/\r?\n/u)[1] !== `### Visual capture: \`${head.slice(0, 7)}\``) return;
   const manifest = s.manifest ?? readManifest(project, n, head);
   if (!manifest || manifest.head !== head) return;

@@ -1494,7 +1494,9 @@ write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built f
 to a folder, as `cp x "~/"` makes `~/x` and `ruby -C ~ -i -pe s "~/a"` edits `a` in a folder called `~` in the home
 folder, reads its `~` as the folder it was joined to spells it. The join folds nothing away, so a `.` folder, as in
 `ruby -C . -i -pe s "~/a"` or `cp --parents "~/a" .`, keeps the quoted `~` a folder in the shell's folder, and
-`ruby -C ~ -i -pe s ../a` is read beside the home folder. Accepted residual: a
+`ruby -C ~ -i -pe s ../a` is read beside the home folder; a `.` folder adds nothing, so `ruby -C . -i -pe s "$TMPDIR/a"`
+is read where `$TMPDIR` leads. A destination folder is probed as spelled, a `..` after a link climbing from its target.
+Accepted residual: a
 partly quoted `~"/x"`, `~\/x`, or `""~/x`, which zsh expands and bash and sh do not, is read as the home folder.
 A file edit whose payload names no file the host's adapter can read, such as a Write with no path or a patch it cannot
 parse, is blocked from the main checkout too, since the rule cannot tell it writes no tracked file.

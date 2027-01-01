@@ -103,8 +103,9 @@ export const expandHome = (token) => (isHomeWord(token) ? `${homedir()}${token.t
 // starts with `lead`'s text and takes its `literal` and `quotedTilde` marks, set or cleared. path.join would fold
 // `./"~/a"` to a `~/a` and `~/../w` to `w`, moving the leading `~` to another token or dropping it. So
 // `ruby -C ~ -i -pe x "~/a"` edits `a` in a folder named `~` in the home folder, `cp x "~/"` makes `~/x` here, and
-// `ruby -C ~ -i -pe x ../w` edits `$HOME/../w`.
-const joinedTo = (lead, name, token) => ({ ...token, text: `${lead.text.replace(/\/+$/u, '')}/${name}`, literal: lead.literal, quotedTilde: lead.quotedTilde === true });
+// `ruby -C ~ -i -pe x ../w` edits `$HOME/../w`. A `.` folder adds nothing, so the name stands alone with `token`'s own
+// marks: `ruby -C . -i -pe x "$TMPDIR/a"` edits `$TMPDIR/a`, which a `./` before it would hold inside the shell's folder.
+const joinedTo = (lead, name, token) => (lead.text.replace(/\/+$/u, '') === '.' ? { ...token, text: name } : { ...token, text: `${lead.text.replace(/\/+$/u, '')}/${name}`, literal: lead.literal, quotedTilde: lead.quotedTilde === true });
 
 // The flags and operands of a call of `program` with `args`, its options read as `written` reads them: none after `--`,
 // and a value option's value, the rest of its word or the next word, is neither, so `cp -S -local a b` has the flags
@@ -162,7 +163,7 @@ export function written(program, args, valueFlags = WRITERS.get(program), invoca
         const next = value.attached === null ? args[i + 1] ?? null : { text: value.attached, dynamic: args[i].dynamic, literal: true };
         const compose = program === 'ruby' && folder !== null && next && !path.isAbsolute(next.text) && !isHomeWord(next);
         // A bare perl -x keeps the folder an earlier -x chose.
-        if (next && next.text !== '') folder = compose ? joinedTo(folder, next.text, { dynamic: folder.dynamic || next.dynamic }) : next;
+        if (next && next.text !== '') folder = compose ? joinedTo(folder, next.text, { ...next, dynamic: folder.dynamic || next.dynamic }) : next;
       }
       if (value?.attached === null) i += 1;
     } else if (text !== '') {
@@ -259,7 +260,7 @@ function joinedNames(sources, into, certain, name = path.basename) {
   return sources
     .map((source) => name(source.text))
     .filter((each) => each !== '' && !NO_NAME.test(each))
-    .map((each) => joinedTo(into, each, { dynamic: into.dynamic, joined: { into, certain } }));
+    .map((each) => joinedTo(into, each, { dynamic: into.dynamic, literal: true, joined: { into, certain } }));
 }
 
 // The backup an in-place edit with `suffix` writes for `file`, as each interpreter does it (checked by running both):

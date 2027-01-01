@@ -263,6 +263,31 @@ test('a name joined to a quoted tilde destination or folder stays in the shell f
 
 // ruby `-C ~` runs in the home folder and opens a quoted `"~/a"` as a file in a folder named `~` there: the joined name
 // takes the folder's mark, not the file's, so it is read under HOME, the main checkout's src, where `~/a` is tracked.
+// A `.` folder adds nothing to the file it is joined to, so a variable-led file stands alone and its variable is read
+// where it leads: TMPDIR is the main checkout's src, and the shell is in a linked worktree.
+test('a file joined to a dot folder keeps its leading variable', (t) => {
+  const { repo } = fixture(t);
+  const src = path.join(repo, 'src');
+  const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { TMPDIR: src } });
+  for (const command of ['ruby -C . -i -pe x "$TMPDIR/app.js"', 'perl -x. -i -e x "$TMPDIR/app.js"', 'ruby -C . -C . -i -pe x "$TMPDIR/app.js"']) {
+    assert.match(at(command) ?? '', /writes '.*src\/app\.js', a tracked file/u, command);
+  }
+  assert.deepEqual(bashWrites('ruby -C . -i.bak -pe x "$TMPDIR/a"', '/project', { expansions: true }).map((row) => row.text), ['$TMPDIR/a', '$TMPDIR/a.bak'], 'a file and its backup');
+  assert.deepEqual(bashWrites('ruby -C . -C "$TMPDIR" -i -pe x a', '/project', { expansions: true }).map((row) => row.text), ['$TMPDIR/a'], 'a chained folder');
+});
+
+// A destination is probed as spelled, a `..` after a link climbing from the link's target: `l/../../src` from the
+// worktree is the main checkout's src, which allowWrites names alone, so cp makes the tracked src/app.js there, while
+// the folded `wt/src` is no folder.
+test('a destination folder behind a link is probed as spelled', (t) => {
+  const { repo } = fixture(t, { version: 1, git: { mainCheckout: { guard: true, allowWrites: ['src'] } } });
+  mkdirSync(path.join(repo, 'src/deep'));
+  symlinkSync(path.join(repo, 'src/deep'), path.join(repo, 'wt/task/l'));
+  for (const writer of ['cp', 'mv', 'ln -s', 'install']) {
+    assert.match(check(`${writer} /tmp/app.js l/../../src`, { cwd: path.join(repo, 'wt/task'), env: ENV }) ?? '', /writes 'src\/app\.js', a tracked file/u, writer);
+  }
+});
+
 test('a file ruby joins to its folder takes the folder tilde mark', (t) => {
   const home = process.env.HOME;
   t.after(() => {

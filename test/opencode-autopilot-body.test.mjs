@@ -140,7 +140,10 @@ const INVARIANTS = {
   'no command construction': { why: 'every command is fixed text; nothing is substituted into one, by a model or a person', in: 'either',
     phrases: ['This body runs no command at all', 'there are no commands here to assemble',
       'Never substitute a pull request reference, a repository, a host, a branch, a SHA or any other value into a',
-      'Never hand over a\ncommand with a blank for anyone to fill'] },
+      'Never hand over a\ncommand with a blank for anyone to fill',
+      // #1455: the report names an open product-feedback choice in words, so it hands over no command to fill.
+      'each open product-feedback choice with its options, in words and with no command',
+      'Human answers through the `pr-product-feedback` skill in a session'] },
   'the Human attends': { why: 'no question is parked for the run to answer later, because the run decides nothing alone', in: 'either',
     phrases: ['is theirs to answer', 'Nothing is parked to be decided',
       'there is no later in which the run decides anything', 'Never approve one',
@@ -254,6 +257,13 @@ const CONTRADICTED = [
     wrong: 'Stop at sign-off, or at a bound; merge as § 4 allows.',
     right: 'The pull request stays a draft. Marking it ready is a publication, and publishing is the Human\'s step.',
     pattern: /\bmerge as § 4 allows\b|\bmarks? the pull request ready\b/iu },
+  // #1455 put the shared report's product-feedback line into this body, commands and all, beneath a Never rule and a
+  // notice that forbid handing any command over. The choice goes over in words; the skill asks it in a session.
+  { claim: 'the report hands over a product-feedback command',
+    why: 'this body and its notice hand no command over, so an open choice is named with its options and no command',
+    wrong: 'each open product-feedback choice with its filled command once picked in the dialog, else every option\'s command from `items --json`',
+    right: 'each open product-feedback choice with its options, in words and with no command',
+    pattern: /\bfilled command\b|\bevery option's command\b|product-feedback choice[^.;]*\bcommand from\b/iu },
 ];
 
 test('neither text a session receives carries a claim the other corrects', async () => {

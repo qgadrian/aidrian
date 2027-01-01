@@ -2274,7 +2274,11 @@ back to, set to a nonempty value, in either case, and no `NO_PROXY` entry naming
 under, or `*` — the login is neither read nor sent, and the fallback reply, which Claude Code sends through
 that proxy, reads the account: the token never goes to a proxy, and a network reached only through one still
 gets a reading. These are the variables [Claude Code reads](https://code.claude.com/docs/en/network-config#environment-variables);
-`ALL_PROXY` is not one, so it alone keeps the free read.
+`ALL_PROXY` is not one, so it alone keeps the free read. They are read from the environment and from the
+`env` block of the profile's `settings.json`, whose values Claude Code writes over the shell's
+([precedence](https://code.claude.com/docs/en/env-vars#precedence)): a proxy set there moves the read to the
+reply, a `NO_PROXY` there lifts one the shell set, and an empty value there cancels it. A `settings.json` that
+is there and cannot be read may set one, so it sends nothing at all. Managed settings are not read for them.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
 another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
@@ -2356,8 +2360,8 @@ Under the lock the refresh takes the first of these that applies, in this order:
    the endpoint alone for 30 minutes. A reply that spent and left no newer usable reading — `unwritten`,
    `failed` after it started, or `unreadable` after it — makes every caller on the machine signed in to that
    account answer `quiet` for the next half hour. A `settings.json` that is there and cannot be read stops the
-   fallback alone, since the run loads it, with `reason: "settings.json cannot be read"`; it never stops the
-   direct read, which loads no settings. A run that never started, such as `claude` refusing to spawn with
+   fallback, since the run loads it, with `reason: "settings.json cannot be read"`, and the direct read too,
+   since its `env` may set a proxy: nothing is read, sent or run. A run that never started, such as `claude` refusing to spawn with
    `ENOENT` or `EACCES`, answers `failed` with `spent: false` and buys no quiet. A run whose output passed its
    buffer started and spent its reply, so it answers `failed` with `spent: true` and buys the quiet.
 
@@ -2387,7 +2391,7 @@ was paid for, which only the fallback can do:
 | `refreshed` | no, or yes | 0 | the exchange now holds a newer reading: from the direct read with `source: "usage"` and nothing spent, or from the reply with `source: "reply"` and one reply spent. The file is shared, so after a reply this says a newer reading is there, not who took it |
 | `no-plan` | no | 1 | the endpoint refused the organization's plan; nothing is asked and no reply taken for a day, and the row says `no plan` meanwhile |
 | `unwritten` | yes | 1 | the reply was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
-| `unavailable` | no | 1 | nothing was read or run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), another login is set (rule 2), the login's store is not that account's profile (`credential store differs from account file`), a profile folder is relative (`CLAUDE_CONFIG_DIR is not an absolute path`), the login changed during the read (`account changed`), `settings.json` cannot be read for the fallback, the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), or no checked `claude` or `node` outside this checkout |
+| `unavailable` | no | 1 | nothing was read or run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), another login is set (rule 2), the login's store is not that account's profile (`credential store differs from account file`), a profile folder is relative (`CLAUDE_CONFIG_DIR is not an absolute path`), the login changed during the read (`account changed`), `settings.json` cannot be read, the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), or no checked `claude` or `node` outside this checkout |
 | `unreadable` | no, or yes after a reply | 1 | the file is there and holds no reading this can use — a link, another user's file or one with a second name (which the cockpit shows as no reading either), unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
 | `failed` | no, or yes | 1 | the direct read got no answer, another `4xx`, or windows it could not write (all free); or the reply failed, wrote more output than its buffer holds, or gave no reply inside its timeout (all spent); or it never started, as `reason` names with the spawn error such as `ENOENT`, with nothing spent |
 

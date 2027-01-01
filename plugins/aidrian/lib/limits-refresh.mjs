@@ -33,7 +33,7 @@ import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
 import { ownOnlyFolder, readOwnSmall, releaseLock, takeLock } from './fs.mjs';
-import { credentialStore, loginOverride, readCredential } from './hosts/claude-code-account.mjs';
+import { claudeEnv, credentialStore, loginOverride, readCredential, readSettings } from './hosts/claude-code-account.mjs';
 import { proxyNamed, usageRequest } from './hosts/claude-code-usage.mjs';
 import { accountKey, file, publish, usageFile, usageState, windows } from './subscription-cache.mjs';
 import { usageLines } from './usage.mjs';
@@ -316,7 +316,8 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   if (decide({ reading: before, now, maxAgeMs }).action === 'skip') return print({ status: 'fresh', spent: false, ...shown(before, now) });
   // After `fresh`, so it guards only a request or a spend: another login in the environment or the settings answers for
   // an account the saved one may not be, and bills a run.
-  const login = loginOverride(process.env);
+  const settings = readSettings(process.env);
+  const login = loginOverride(process.env, settings);
   if (login.override) return print({ status: 'unavailable', spent: false, reason: `${login.override}: that login answers no subscription window`, ...shown(before, now) });
   // The login's store must be the account file's own profile whichever of the two paths then reads the account: a wait
   // on the direct read is the account's, shared by every profile, so it is no reason to skip the check before a reply.
@@ -330,12 +331,14 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   }
 
   let why;
-  const proxy = proxyNamed(process.env);
+  const proxy = login.settingsUnreadable ? undefined : proxyNamed(claudeEnv(process.env, settings.settings));
   // The direct read goes to the endpoint itself, never through a proxy, which would see the token; the reply goes the
   // way Claude Code sends it, so on a network that is reached only through one the reply is what reads the account.
-  // The variables are the ones Claude Code itself reads, HTTP_PROXY included and ALL_PROXY not, so the read is skipped
-  // exactly where Claude Code would use a proxy; one NO_PROXY lifts for this host keeps the free read.
-  if (proxy) why = `${proxy} is set for api.anthropic.com, and the saved login is never sent through a proxy`;
+  // The variables are the ones Claude Code itself reads, HTTP_PROXY included and ALL_PROXY not, in the environment or
+  // in settings.json's `env` over it, so the read is skipped exactly where Claude Code would use a proxy; one NO_PROXY
+  // lifts for this host keeps the free read. A settings.json that cannot be read may set one, so it sends nothing.
+  if (login.settingsUnreadable) why = 'settings.json cannot be read, so a proxy it may set is not ruled out, and the saved login is never sent through a proxy';
+  else if (proxy) why = `${proxy} is set for api.anthropic.com, and the saved login is never sent through a proxy`;
   else if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;
   else if (state.directUntil > now) why = `the usage endpoint gave no usable answer in the last half hour; it is asked again from ${until(state.directUntil)}`;
   else {

@@ -1146,7 +1146,7 @@ test('rule 5a: a login variable answers unavailable before any request or reply,
   assert.equal(answered.code, 0);
 });
 
-test('settings.json: a link to a key is followed; one that cannot be read blocks only the reply, never the direct read', async (t) => {
+test('settings.json: a link to a key is followed; one that cannot be read blocks the reply and the direct read', async (t) => {
   const f = await directFixture(t);
   const target = join(f.home, 'dotfiles-settings.json');
   await writeFile(target, JSON.stringify({ env: { ANTHROPIC_API_KEY: 'fake-key-not-real-0005' } }));
@@ -1159,11 +1159,51 @@ test('settings.json: a link to a key is followed; one that cannot be read blocks
   assert.equal(refusedLogin.answer.reason, 'settings.json cannot be read');
   assert.equal(f.replies.count, 0, 'no reply under settings it cannot read');
 
+  // A settings.json that cannot be read may set a proxy, so the login is neither read nor sent: fail closed.
   const g = await directFixture(t);
   await writeFile(join(g.home, '.claude', 'settings.json'), '{ not json');
-  const direct = await g.read(endpoint(200, usageBody()));
-  assert.equal(direct.answer.status, 'refreshed');
-  assert.equal(direct.answer.source, 'usage', 'the direct read loads no settings');
+  let reads = 0;
+  const send = endpoint(200, usageBody());
+  const blocked = await g.read(send, { keychain: async () => { reads += 1; return { password: savedLogin() }; } });
+  assert.equal(blocked.answer.status, 'unavailable');
+  assert.equal(blocked.answer.reason, 'settings.json cannot be read');
+  assert.match(blocked.answer.fallback, /^settings\.json cannot be read, so a proxy/u);
+  assert.equal(send.calls.length, 0, 'no direct request');
+  assert.equal(reads, 0, 'no login read');
+  assert.equal(g.replies.count, 0, 'no reply');
+});
+
+// Claude Code writes settings.json's `env` over its own environment, so a proxy set there is one it uses, and a NO_PROXY
+// there lifts one the shell exported (code.claude.com/docs/en/env-vars#precedence).
+test('row 19: a proxy set only in settings.json\'s env sends the refresh to the reply, and the login is never read', async (t) => {
+  for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) {
+    const f = await directFixture(t);
+    await writeFile(join(f.home, '.claude', 'settings.json'), JSON.stringify({ env: { [name]: 'http://127.0.0.1:9' } }));
+    let reads = 0;
+    const send = endpoint(200, usageBody());
+    const { answer } = await f.read(send, { keychain: async () => { reads += 1; return { password: savedLogin() }; } });
+    assert.equal(answer.source, 'reply', name);
+    assert.equal(send.calls.length, 0, `${name}: no request`);
+    assert.equal(reads, 0, `${name}: no login read`);
+    assert.match(answer.fallback, new RegExp(`^${name} is set`, 'u'));
+  }
+});
+
+test('row 19: a NO_PROXY in settings.json\'s env lifts a proxy the environment sets, and the free read is kept', async (t) => {
+  for (const name of ['NO_PROXY', 'no_proxy']) {
+    const f = await directFixture(t, { HTTPS_PROXY: 'http://127.0.0.1:9' });
+    await writeFile(join(f.home, '.claude', 'settings.json'), JSON.stringify({ env: { [name]: 'anthropic.com' } }));
+    const send = endpoint(200, usageBody(30));
+    const { answer } = await f.read(send);
+    assert.equal(answer.source, 'usage', name);
+    assert.equal(send.calls.length, 1, `${name}: one direct request`);
+    assert.equal(f.replies.count, 0, `${name}: no reply`);
+  }
+  // An empty string there cancels the shell's proxy, as it does in Claude Code.
+  const g = await directFixture(t, { HTTPS_PROXY: 'http://127.0.0.1:9' });
+  await writeFile(join(g.home, '.claude', 'settings.json'), JSON.stringify({ env: { HTTPS_PROXY: '' } }));
+  const send = endpoint(200, usageBody(30));
+  assert.equal((await g.read(send)).answer.source, 'usage', 'an empty HTTPS_PROXY in settings cancels the shell one');
 });
 
 test('the saved login never reaches stdout, stderr, a state file or a reading', async (t) => {

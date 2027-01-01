@@ -138,6 +138,7 @@ export async function publish(source, values, at, home = homedir(), key, { clock
       // window that reset among others that stand is renamed in with them, and every reader drops it.
       written = windows(standing, clock());
       if (written.length === 0) return false;
+      // Accepted gap: a window can still reset while the rename is pending; readers drop it and the next reading replaces it.
       await rename(tmp, path);
     } finally {
       await rm(tmp, { force: true });

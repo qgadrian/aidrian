@@ -103,7 +103,7 @@ const given = (value) => typeof value === 'string' && value !== '';
 // { settings }, { settings: null } when there is none, or { unreadable: true } for one there that cannot be used. It is
 // opened once, without waiting, so a FIFO cannot hang the refresh, and what is judged is what is read: the open file's
 // own stat, and at most one byte past the cap of it.
-function readSettings(env) {
+export function readSettings(env) {
   const file = join(configDir(env), 'settings.json');
   let fd;
   try {
@@ -129,15 +129,25 @@ function readSettings(env) {
 
 // Whether a login other than the saved one would answer for this environment: { override } naming the variable and
 // where it was found, never its value; { settingsUnreadable: true } when settings.json is there and cannot be read,
-// which blocks only a run of Claude Code, since that run loads it and the direct read does not; or {}.
-export function loginOverride(env = process.env) {
+// which blocks a run of Claude Code, since that run loads it, and the direct read, whose proxy it may set; or {}.
+// `read` is readSettings' answer, taken once by a caller that also needs claudeEnv.
+export function loginOverride(env = process.env, read = readSettings(env)) {
   const named = OVERRIDES.find((name) => given(env[name]));
   if (named) return { override: `${named} is set in the environment` };
-  const { settings, unreadable } = readSettings(env);
+  const { settings, unreadable } = read;
   if (unreadable) return { settingsUnreadable: true };
   if (given(settings?.apiKeyHelper)) return { override: 'apiKeyHelper is set in settings.json' };
   const inSettings = OVERRIDES.find((name) => given(settings?.env?.[name]));
   return inSettings ? { override: `${inSettings} is set in settings.json's env` } : {};
+}
+
+// The environment Claude Code runs with: the process's, with each string of settings.json's `env` written over it, as
+// Claude Code writes that block into its own environment over the shell's (code.claude.com/docs/en/env-vars#precedence,
+// and settings-reference#how-env-values-interact-with-your-shell). An empty string there cancels a shell export.
+export function claudeEnv(env, settings) {
+  const block = settings?.env;
+  if (block === null || typeof block !== 'object' || Array.isArray(block)) return env;
+  return { ...env, ...Object.fromEntries(Object.entries(block).filter(([, value]) => typeof value === 'string')) };
 }
 
 export const DEFAULT_SERVICE = 'Claude Code-credentials';

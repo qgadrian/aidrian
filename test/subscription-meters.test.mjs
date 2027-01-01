@@ -1,14 +1,15 @@
 import '../scripts/test-state.mjs';
+import './claude-usage-guard.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { delimiter, join, relative } from 'node:path';
 import { hostname, tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { exchange, file, last, legacyRecent, publish, recent, usageFile, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { exchange, file, last, legacyRecent, publish, recent, usageFile, usageState, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
 import { ACCOUNT, OTHER_ACCOUNT, signIn } from './claude-account-fixture.mjs';
 import { ownOnlyFolder, readOwnSmall } from '../plugins/aidrian/lib/fs.mjs';
-import { ageLabel, claudeAttempt, claudeEnabled, LEGACY_LINE, limitRefresh, QUIET_AFTER_NOTHING_MS, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, claudeAttempt, claudeEnabled, LEGACY_LINE, limitRefresh, NO_PLAN_LINE, QUIET_AFTER_NOTHING_MS, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter, meterTones } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 // Two account keys, as accountKey makes them, for the cases that need no .claude.json behind them.
@@ -413,15 +414,20 @@ test('the cockpit reads the command`s busy and quiet answers as nothing spent, a
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
   const tmp = await mkdtemp(join(tmpdir(), 'limits-tmp-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
-  const vars = { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', PATH: bin, TMPDIR: tmp };
+  const vars = { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', PATH: bin, TMPDIR: tmp };
   const saved = Object.fromEntries(Object.keys(vars).map(name => [name, process.env[name]]));
+  // No saved login, so the direct read gives way to the reply, and nothing is sent.
+  const noLogin = { keychain: async () => ({ missing: true }), send: async () => { throw new Error('nothing is sent without a login'); } };
   const command = async exec => {
     const printed = [];
     const log = console.log;
     console.log = line => printed.push(line);
-    Object.assign(process.env, vars);
+    for (const [name, value] of Object.entries(vars)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     try {
-      return { code: await commands.limits.run(['refresh', '--max-age', '1s'], { exec }), out: printed.join('\n') };
+      return { code: await commands.limits.run(['refresh', '--max-age', '1s'], { exec, ...noLogin }), out: printed.join('\n') };
     } finally {
       console.log = log;
       for (const [name, value] of Object.entries(saved)) {
@@ -482,6 +488,7 @@ test('local exchange returns only recent windows and strips unrelated data in bo
   const input = { ...limit, accountId: 'private' };
   const key = signIn(home);
   await publish('openai', [input], at, home);
+  // process-proof: the file run as the mod runs it answers the Codex reading on stdout with its private field left out.
   const output = execFileSync(process.execPath, ['plugins/aidrian/lib/subscription-cache.mjs', JSON.stringify({ at, limits: [input], configDir: null })],
     { env: { ...process.env, HOME: home } });
   assert.deepEqual(JSON.parse(output), [{ ...limit, at }]);
@@ -617,7 +624,48 @@ test('providerGroups keeps an Anthropic row that carries only a problem or only 
   assert.deepEqual(row({ legacy: LEGACY_LINE }), [{
     name: 'Anthropic · Claude', usage: '', limits: [], unavailable: false, stale: false, age: undefined, legacy: LEGACY_LINE,
   }]);
+  assert.deepEqual(row({ noPlan: NO_PLAN_LINE }), [{
+    name: 'Anthropic · Claude', usage: '', limits: [], unavailable: false, stale: false, age: undefined, noPlan: 'no plan',
+  }]);
   assert.deepEqual(row({}), [], 'and one with neither, nothing configured, goes');
+});
+
+// A no-plan refusal holds the refresh off for a day, so the row says why no reading arrives, for as long as the account's
+// own state file says so and no longer.
+test('the row shows no plan while the account`s noPlanUntil lies ahead, and not after', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const home = await mkdtemp(join(tmpdir(), 'limits-no-plan-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, '.cache', 'aidrian'), { recursive: true, mode: 0o700 });
+  const noPlanUntil = async (at) => writeFile(usageFile(KEY_A, home), JSON.stringify({ until: at, noPlanUntil: at }), { mode: 0o600 });
+  const sources = {
+    findCodex: async () => undefined, readCodex: async () => [], publish: async () => {}, refresh: async () => {},
+    last: async () => [],
+    account: () => ({ key: KEY_A }),
+    legacyRecent: async () => false,
+    usageState: (key, now) => usageState(key, now, home),
+  };
+  const views = [];
+  const options = { shareLimits: true, goLimits: false };
+  const owner = limitRefresh((groups, loaded) => views.push({ groups, loaded }), async () => undefined, sources);
+  t.after(owner.dispose);
+  let revision = 0;
+  const poll = async () => {
+    owner.update(options, revision++, { directory: process.cwd() }, ['anthropic']);
+    for (let i = 0; i < 5; i += 1) await new Promise(resolve => setImmediate(resolve));
+  };
+  const lines = () => providerGroups({ usage: [{ id: 'anthropic' }], groups: views.at(-1).groups, providers: [], options, showEmpty: false, loaded: true, now: Date.now() })
+    .map(row => row.noPlan);
+
+  await noPlanUntil(Date.now() + 86400000);
+  await poll();
+  assert.deepEqual(lines(), ['no plan']);
+  await noPlanUntil(Date.now() - 1);
+  await poll();
+  assert.deepEqual(lines(), [undefined], 'once noPlanUntil has passed the line goes');
+  await rm(usageFile(KEY_A, home));
+  await poll();
+  assert.deepEqual(lines(), [undefined], 'and with no state file there is none');
 });
 
 // The cockpit mounts the limits of the account its own process is signed in to. A change of account replaces the

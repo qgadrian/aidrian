@@ -4,7 +4,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { accountKey, last, legacyRecent, publish, windows } from '../aidrian/lib/subscription-cache.mjs';
+import { accountKey, last, legacyRecent, publish, usageState, windows } from '../aidrian/lib/subscription-cache.mjs';
 import { unpricedCost, usage } from './profile-outcomes.mjs';
 import { atLaunchDirectory } from './snapshot.mjs';
 
@@ -15,8 +15,9 @@ export function codexEnabled(options) {
 }
 
 // Whether this cockpit takes a Claude reading of its own, rather than only mirroring one another client left, for the
-// account this process is signed in to. Off unless asked for: taking one runs Claude Code for a reply, which is a thing
-// to opt into once rather than to discover.
+// account this process is signed in to. Off unless asked for: taking one reads Claude Code's saved login and sends it to
+// api.anthropic.com for the account's usage, and only its fallback runs Claude Code for a reply that costs tokens, which
+// is a thing to opt into once rather than to discover.
 export function claudeEnabled(options) {
   return options.claudeLimits === true && typeof options.binary === 'string';
 }
@@ -36,6 +37,9 @@ export const QUIET_AFTER_NOTHING_MS = 1800000;
 // The line under the Claude row when an older aidrian published a reading in the last ten minutes that the keyed
 // reader ignores: that publisher files nothing this row can show, and updating it is the fix.
 export const LEGACY_LINE = 'A Claude reading from an older aidrian was ignored: update aidrian and aidrian-mod in each Claude Code profile';
+// The line under the Claude row while the usage endpoint refused the account's organization its plan: the refresh then
+// asks neither the endpoint nor for a reply for a day, so the row says why no reading arrives.
+export const NO_PLAN_LINE = 'no plan';
 
 export function refreshDue(limits, now) {
   const taken = (limits ?? []).map(item => item.at).filter(Number.isFinite);
@@ -196,8 +200,9 @@ export function providerGroups({ usage, groups, providers, options, showEmpty, l
     // Why the Claude account cannot be read, and that an older aidrian wrote a reading nobody reads: each its own line.
     if (group?.problem) shown.problem = group.problem;
     if (group?.legacy) shown.legacy = group.legacy;
+    if (group?.noPlan) shown.noPlan = group.noPlan;
     return shown;
-  }).filter(group => group.usage || group.limits.length || group.unavailable || group.age || group.problem || group.legacy);
+  }).filter(group => group.usage || group.limits.length || group.unavailable || group.age || group.problem || group.legacy || group.noPlan);
 }
 
 export function windowLabel(kind) {
@@ -328,7 +333,7 @@ export function refreshClaude(binary, run = spawn) {
   });
 }
 
-const localSources = { findCodex, readCodex, last, publish, refresh: refreshClaude, account: () => accountKey(process.env), legacyRecent: now => legacyRecent(now) };
+const localSources = { findCodex, readCodex, last, publish, refresh: refreshClaude, account: () => accountKey(process.env), legacyRecent: now => legacyRecent(now), usageState: (key, now) => usageState(key, now) };
 
 // The sources a refresh would read for these ids and settings. A reading from a source that is no
 // longer among them answers for a provider this sidebar no longer follows, so it is dropped rather
@@ -370,6 +375,8 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     signal.throwIfAborted();
     const limits = key ? await sources.last('anthropic', Date.now(), undefined, key) : [];
     const legacy = !limits.length && await sources.legacyRecent(Date.now()) ? LEGACY_LINE : undefined;
+    // Read from the account's own state file, the one the refresh writes: a file read, never a request.
+    const noPlan = key && sources.usageState && sources.usageState(key, Date.now()).noPlanUntil > Date.now() ? NO_PLAN_LINE : undefined;
     signal.throwIfAborted();
     const at = Date.now();
     if (claudeAttempt.key !== key) Object.assign(claudeAttempt, { nextAt: 0, key });
@@ -381,7 +388,7 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
         .catch(error => { if (error?.spent !== false && claudeAttempt.key === key) claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS; })
         .finally(() => { claudeAttempt.taking = null; });
     }
-    return { id: 'anthropic', name: 'Anthropic · Claude', key, problem, legacy, limits };
+    return { id: 'anthropic', name: 'Anthropic · Claude', key, problem, legacy, noPlan, limits };
   });
   if (eligible.has('opencode-go')) jobs.push(async () => {
     const info = await go();
@@ -451,8 +458,8 @@ export function limitRefresh(show, go, sources) {
       shownKey = account.key;
       // A line on display that this poll no longer gives, such as the older-aidrian line once its file aged out, goes.
       const shown = readings.find(group => group.id === 'anthropic');
-      const cleared = Boolean(shown?.problem && !account.problem) || Boolean(shown?.legacy && !account.legacy);
-      const said = changed || cleared || account.limits.length || account.problem || account.legacy;
+      const cleared = ['problem', 'legacy', 'noPlan'].some(line => shown?.[line] && !account[line]);
+      const said = changed || cleared || account.limits.length || account.problem || account.legacy || account.noPlan;
       return said ? groups : groups.filter(group => group !== account);
     }
 

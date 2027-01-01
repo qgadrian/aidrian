@@ -24,12 +24,11 @@
 // A request of its own follows no redirect either, by construction.
 
 import { readFileSync, realpathSync } from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
+import { bounded, discard, send } from '../http-send.mjs';
 import { GRANT_ENV, GRANT_FOLDER_ENV, takeGrant } from '../write-grant.mjs';
 import { grantKey, WRITES } from './opencode-grants.mjs';
 import { readTranscript } from './opencode-transcript.mjs';
@@ -89,45 +88,9 @@ export const serviceRoute = (file) => readService(file).route ?? null;
 export const messagePath = (sessionID, query = {}) =>
   `/api/session/${encodeURIComponent(sessionID)}/message?${new URLSearchParams(query)}`;
 
-// The transport: one request, a GET unless `method` says otherwise, on a connection of its own, through no proxy,
-// answered in the part of fetch's shape that requestPage reads, `{ ok, status, body }`, where `body` is the response
-// stream. `agent: false` is what keeps the environment's proxy off it: the global agent is the one Node gives the proxy
-// to. `payload`, a string, is the request's body.
-// The headers are set on the request after it is built, never passed in its options: Node's debug logger prints
-// those options, the header among them, even when the connection fails. Read with the old options, NODE_DEBUG=http
-// printed it on Node 22.18.0 and 24.3.0, and NODE_DEBUG=net on 24.21.0 and 26.13.0, where http alone did not.
-export const send = (url, { method = 'GET', headers = {}, signal, payload }) => new Promise((resolve, reject) => {
-  const target = new URL(url);
-  const request = (target.protocol === 'https:' ? https : http).request(target,
-    { method, signal, agent: false },
-    (response) => resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode,
-      body: response }));
-  request.on('error', reject);
-  for (const [name, value] of Object.entries(headers)) request.setHeader(name, value);
-  request.end(payload);
-});
-
-// A body left unread is closed, not drained: a refusal's body is never read, and neither is the rest of one too large.
-const discard = (body) => {
-  if (typeof body?.destroy === 'function') body.destroy();
-  else body?.cancel?.().catch(() => {});
-};
-
-// The body as text, or `null` the moment it passes `limit` bytes, with the stream closed there and nothing decoded.
-// The stream is either Node's or a web one, so a test's `fetch` answers the same way; both are async iterables.
-async function bounded(body, limit) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of body) {
-    size += chunk.length;
-    if (size > limit) {
-      discard(body);
-      return null;
-    }
-    chunks.push(Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks, size).toString('utf8');
-}
+// The transport is http-send.mjs's: one request on a connection of its own, through no proxy, following no redirect,
+// with its headers set after the request is built. Exported here too, for the callers that take it from this module.
+export { send };
 
 // One authenticated GET, bounded by `ms`, by the caller's signal and by `limit` bytes of body. It never throws. It
 // answers `{ status, page, bytes }` with the decoded body and its length in bytes, or `{ status, page: null }`: the HTTP

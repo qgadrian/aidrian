@@ -1,4 +1,5 @@
 import '../scripts/test-state.mjs';
+import './claude-usage-guard.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentEntries, agentRows, elapsedLabel, familySpend, familySpends, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
@@ -1326,10 +1327,11 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
     assert.ok(visible.includes(input), `${input} missing from ${visible}`);
   }
   assert.match(source, /<Show when=\{group\.unavailable\}>[^\n]*No account limit reading/u);
-  // The two lines under the Claude row, each its own muted text: why the account cannot be read, and that an older
-  // aidrian's reading was ignored.
+  // The three lines under the Claude row, each its own muted text: why the account cannot be read, that an older
+  // aidrian's reading was ignored, and that the account's plan refused the usage read.
   assert.match(source, /<Show when=\{group\.problem\}>\{problem => <text fg=\{context\.theme\.text\.muted\}>\{problem\(\)\}<\/text>\}<\/Show>/u);
   assert.match(source, /<Show when=\{group\.legacy\}>\{legacy => <text fg=\{context\.theme\.text\.muted\}>\{legacy\(\)\}<\/text>\}<\/Show>/u);
+  assert.match(source, /<Show when=\{group\.noPlan\}>\{noPlan => <text fg=\{context\.theme\.text\.muted\}>\{noPlan\(\)\}<\/text>\}<\/Show>/u);
   assert.match(source, /<Show when=\{group\.age\}>\{age => <text [^>]+>\{readingLabel\(age\(\), group\.stale\)\}/u);
   assert.match(source, /<Gauge percent=\{item\.percent\} thresholds=\{usageThresholds\} \/>/u);
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);

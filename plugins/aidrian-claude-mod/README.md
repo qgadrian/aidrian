@@ -62,6 +62,16 @@ Each is a row of Claude Code's config menu:
   the case for a host that starts Claude Code with its hooks off or without the user settings that
   enable this mod: OpenCode's `claude-agent` provider does both, so `aidrian limits refresh` takes the
   reading those sessions cannot ([The shared Claude reading](../../docs/providers/opencode.md#the-shared-claude-reading)).
+  That refresh reads the account's usage directly first, free: it reads Claude Code's stored login (the
+  keychain item `Claude Code-credentials`, a profile's hashed item, or `.credentials.json`) and sends its token
+  to `api.anthropic.com` as `aidrian`, at most six times an hour per account from every source. Only when that
+  cannot answer does it spend one short reply, which this mod publishes. A keychain prompt for it is answered
+  **Deny**, never **Always Allow**. `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, in the
+  environment or in `settings.json`'s `env`, or an `apiKeyHelper`, stop it; system-wide managed settings are not
+  read for them, so on a managed machine that sets an API key the fallback reply may bill it. Each wait it keeps, the 429 backoff,
+  the no-plan day, the other 4xx, keychain and direct-read waits and the fallback quiet, is cleared by deleting
+  `~/.cache/aidrian/anthropic-usage.*.json`. It shares its budget with any other tool reading that endpoint,
+  such as cswap; `claudeLimits: false` in the cockpit removes aidrian's share. Windows is unverified.
   The pane also shows recent Codex measurements from OpenCode. Only window names, percentages,
   reset times and measurement times go into private files under `~/.cache/aidrian`. Claude readings are
   per account: each measurement names the profile it was taken in, `CLAUDE_CONFIG_DIR` or the default one,

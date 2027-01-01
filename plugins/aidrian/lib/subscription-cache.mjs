@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, rename, writeFile, rm } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-import { ownOnlyFolder, readOwnJson } from './fs.mjs';
+import { ownOnlyFolder, readOwnJson, readOwnSmall } from './fs.mjs';
 
 // The host module that reads the account, loaded on first use: the OpenCode cockpit imports this file when the terminal
 // starts, and OpenCode hashes every file of that graph before it is usable (plugins/aidrian-opencode-mod/load.mjs), while
@@ -52,6 +52,37 @@ export function file(source, home = homedir(), key) {
 
 // Where `aidrian limits refresh` keeps the state of one account's refreshes, beside its reading: numbers only.
 export const usageFile = (key, home = homedir()) => join(home, '.cache', 'aidrian', `anthropic-usage.${keyed(key)}.json`);
+
+// The fields of that state, each a time in milliseconds: the last direct read sent, the backoff after a 429, a no-plan
+// refusal or another refusal, the no-plan refusal alone (which the cockpit names under the row), the wait on the direct
+// read after an answer it could not use, the wait on the keychain after it failed, and the quiet after a reply that
+// wrote nothing.
+export const USAGE_FIELDS = Object.freeze(['lastDirectAt', 'until', 'noPlanUntil', 'directUntil', 'keychainUntil', 'fallbackUntil']);
+// The furthest ahead a value may lie; one further is no value the refresh wrote, and reads as none.
+const STATE_HORIZON_MS = 86400000;
+
+// One account's state as numbers, each 0 unless it is a finite number no further than a day past `now`, read as the
+// reading is read: this user's own regular file of one link, no link followed. `unreadable` says the file is there and
+// something in it was not what the refresh writes, so a reader can name it rather than pass it off as no state.
+export function usageState(key, now, home = homedir()) {
+  const { text, missing } = readOwnSmall(usageFile(key, home));
+  let record = null;
+  try {
+    record = text === undefined ? null : JSON.parse(text);
+  } catch {
+    record = null;
+  }
+  const usable = record !== null && typeof record === 'object' && !Array.isArray(record);
+  let unreadable = !missing && !usable;
+  const state = {};
+  for (const field of USAGE_FIELDS) {
+    const value = usable ? record[field] : undefined;
+    const kept = Number.isFinite(value) && value <= now + STATE_HORIZON_MS;
+    if (value !== undefined && !kept) unreadable = true;
+    state[field] = kept ? value : 0;
+  }
+  return { ...state, unreadable };
+}
 
 // The one Claude reading an older aidrian wrote for every account alike. Nothing reads it as a reading any more, and
 // nothing removes it: an older plugin in another Claude Code profile may still write it.

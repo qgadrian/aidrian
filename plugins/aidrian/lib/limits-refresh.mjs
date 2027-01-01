@@ -8,10 +8,13 @@
 // Every reading, and this command's own state, is the signed-in account's, filed under a one-way key of it
 // (subscription-cache.mjs), so this reads and refreshes only the account the caller's environment is signed in to.
 //
-// This takes a reading from outside such a session: a short `claude -p` run whose reply carries the account's windows,
-// which the mod publishes as it does for any session. That run costs tokens, so one that is not needed is not made:
-// with a reading younger than `--max-age` nothing is run and nothing is spent. That is what makes a short schedule
-// affordable, and why the schedule belongs outside this command rather than in it.
+// This takes a reading from outside such a session. First it reads the account's usage directly, with Claude Code's own
+// saved login (hosts/claude-code-usage.mjs), which is free and asked at most once per stale line by every caller
+// together. Only when that cannot answer does it take the fallback: a short `claude -p` run whose reply carries the
+// account's windows, which the mod publishes as it does for any session. That run costs tokens, so one that is not
+// needed is not made: with a reading younger than `--max-age` nothing is read, run or spent. That is what makes a short
+// schedule affordable, and why the schedule belongs outside this command rather than in it. The saved login never
+// leaves this process except in the one request's header, and is never refreshed.
 //
 // The run happens in one fixed folder, `<temporary folder>/aidrian-limits-run-<uid>`, with `--no-session-persistence`:
 // Claude Code keeps a `projects/` entry for every folder it runs in, so a new temporary folder for each run left one
@@ -23,15 +26,16 @@
 
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, lstatSync, openSync, rmSync, writeSync } from 'node:fs';
-import { access, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { closeSync, constants, existsSync, lstatSync, openSync, rmSync, writeSync } from 'node:fs';
+import { access, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
-import { ownOnlyFolder, pidRuns, readOwnJson, readOwnSmall, readSmallJson } from './fs.mjs';
-import { configDir } from './hosts/claude-code-config.mjs';
-import { accountKey, file, usageFile, windows } from './subscription-cache.mjs';
+import { ownOnlyFolder, pidRuns, readOwnSmall, readSmallJson } from './fs.mjs';
+import { loginOverride, readCredential } from './hosts/claude-code-account.mjs';
+import { usageRequest } from './hosts/claude-code-usage.mjs';
+import { accountKey, file, publish, usageFile, usageState, windows } from './subscription-cache.mjs';
 import { usageLines } from './usage.mjs';
 
 const DEFAULT_MAX_AGE = '10m';
@@ -43,8 +47,26 @@ const LOCK_STALE_MS = 180000;
 // How long every caller on the machine stays quiet after a reply that wrote nothing: the cockpit's own per-process
 // wait (QUIET_AFTER_NOTHING_MS in the OpenCode mod), held machine-wide.
 const FALLBACK_QUIET_MS = 1800000;
-// The furthest ahead a value of the state file may lie; one further is no value this code wrote, and reads as none.
-const STATE_HORIZON_MS = 86400000;
+// The direct read's budget: no account is asked more often than the stale line, by any caller, so at most six times
+// an hour from every source together, beside whatever else on the machine reads the same endpoint.
+const DIRECT_FLOOR_MS = 600000;
+// How long the direct read is left alone after an answer it could not use, or another refusal.
+const DIRECT_WAIT_MS = 1800000;
+// How long the keychain is left alone after it failed for any reason but no item: a prompt nobody answered is a
+// timeout, and asking again every ten minutes would raise it again every ten minutes.
+const KEYCHAIN_WAIT_MS = 86400000;
+// After a 429: the Retry-After in seconds, or this when it gives none or zero, plus a margin, at most the cap.
+const RETRY_DEFAULT_S = 300;
+const RETRY_MARGIN_S = 900;
+const RETRY_CAP_S = 4500;
+// After a refusal that names the organization's plan: a plan changes rarely, and a day is what a renewal waits.
+const NO_PLAN_WAIT_MS = 86400000;
+// Why a saved login the direct read cannot use sends the refresh to the reply.
+const UNUSABLE = {
+  expired: 'the saved login has expired, and this never refreshes it',
+  'setup-token': 'the saved login is a setup-token, which the usage endpoint does not answer',
+  'no OAuth login': 'no OAuth login is saved',
+};
 const UNITS = { '': 1000, s: 1000, m: 60000, h: 3600000, d: 86400000 };
 // A window the exchange would have kept when the reading was taken: its own validation, asked at the measurement time,
 // which is the instant the publisher judged it against. So a record holding something it would have refused then cannot
@@ -187,30 +209,13 @@ const shown = (found, now) => (found
   }
   : { at: null, age_sec: null, windows: [] });
 
-const OK = new Set(['refreshed', 'fresh', 'read', 'none', 'busy', 'quiet']);
+// The answers that exit 0: a reading, or a state in which asking again later is all there is to do.
+const OK = new Set(['refreshed', 'fresh', 'read', 'none', 'busy', 'backoff', 'floor', 'quiet']);
 
 const print = (value) => {
   console.log(JSON.stringify(value));
   return OK.has(value.status) ? 0 : 1;
 };
-
-// A key that bills the API answers no subscription window, and in print mode it is preferred to a saved subscription
-// login, so a run under one spends on every invocation and leaves the reading exactly as stale as it was.
-const BILLED_BY_KEY = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
-
-// The run loads the user settings, so a key they name is a key it bills: `apiKeyHelper` runs a command for a Console key
-// and outranks a saved subscription login. Only the settings this reads are checked; Claude Code's own precedence has
-// more in it, which is why a run that bills anyway answers that nothing newer was published rather than nothing at all.
-async function billedBySettings(env = process.env) {
-  try {
-    const settings = JSON.parse(await readFile(path.join(configDir(env), 'settings.json'), 'utf8'));
-    if (typeof settings?.apiKeyHelper === 'string' && settings.apiKeyHelper !== '') return 'apiKeyHelper in the user settings';
-    const named = BILLED_BY_KEY.find((name) => typeof settings?.env?.[name] === 'string' && settings.env[name] !== '');
-    return named ? `${named} in the user settings` : null;
-  } catch {
-    return null;
-  }
-}
 
 // The folder this command keeps its lock, its state and its run folder in, beside the reading it refreshes.
 const cacheDir = (home) => path.join(home, '.cache', 'aidrian');
@@ -278,39 +283,37 @@ function releaseLock(lock, token) {
   }
 }
 
-// The state the refresh keeps for one account beside its reading, anthropic-usage.<key>.json: numbers only, so the
-// quiet after a reply that wrote nothing holds for every caller on the machine signed in to that account, and for no
-// other account. A value that is no finite number, or lies further ahead than any this code writes, reads as none.
-export function readState(home, key, now) {
-  const value = readOwnJson(usageFile(key, home))?.fallbackUntil;
-  return { fallbackUntil: Number.isFinite(value) && value <= now + STATE_HORIZON_MS ? value : 0 };
-}
-
-// Written whole under the lock and renamed into place, as the reading is, so no reader sees half of it. What could not
-// be written is said in the answer: a quiet that was never recorded is one the next caller will not keep.
-async function quietAfter(home, key, now) {
+// The state the refresh keeps for one account beside its reading, anthropic-usage.<key>.json (subscription-cache.mjs
+// usageState): numbers only, so a backoff, a floor or a quiet holds for every caller on the machine signed in to that
+// account, and for no other account. `patch` is merged over what is there and the whole is written under the lock and
+// renamed into place, as the reading is, so no reader sees half of it. What could not be written is said in the answer:
+// a wait that was never recorded is one the next caller will not keep.
+async function recordState(home, key, now, patch) {
+  const { unreadable, ...state } = usageState(key, now, home);
   const target = usageFile(key, home);
   const staged = `${target}.${randomUUID()}`;
   try {
-    await writeFile(staged, JSON.stringify({ fallbackUntil: now + FALLBACK_QUIET_MS }), { mode: 0o600, flag: 'wx' });
+    await writeFile(staged, JSON.stringify({ ...state, ...patch }), { mode: 0o600, flag: 'wx' });
     await rename(staged, target);
     return {};
   } catch (error) {
-    return { quiet: `the quiet after it could not be recorded: ${error.code ?? error.message}` };
+    return { unsaved: `the state after it could not be recorded: ${error.code ?? error.message}` };
   } finally {
     await rm(staged, { force: true });
   }
 }
+
+const quietAfter = (home, key, now) => recordState(home, key, now, { fallbackUntil: now + FALLBACK_QUIET_MS });
 
 // The one fixed folder every run happens in, per user, since on some systems the temporary folder is shared by all.
 // A link there, or another user's folder, would lead the run, and the projects entry Claude Code keeps for it,
 // somewhere else, so ownOnlyFolder refuses both.
 export const runFolderPath = () => path.join(tmpdir(), `aidrian-limits-run-${process.getuid?.() ?? userInfo().username}`);
 
-// A reason, with what kept the quiet after it from being recorded when something did.
-const withQuiet = (reason, { quiet }) => (quiet ? `${reason}; ${quiet}` : reason);
+// A reason, with what kept the state after it from being recorded when something did.
+const withQuiet = (reason, { unsaved }) => (unsaved ? `${reason}; ${unsaved}` : reason);
 
-async function run(args, { exec = promisify(execFile), clock = Date.now } = {}) {
+async function run(args, { exec = promisify(execFile), clock = Date.now, send, keychain, publishReading = publish } = {}) {
   let values;
   let positionals;
   try {
@@ -337,57 +340,152 @@ async function run(args, { exec = promisify(execFile), clock = Date.now } = {}) 
     const account = await accountKey();
     if (!account.key) return print({ status: 'unavailable', spent: false, reason: account.problem, ...shown(null, clock()) });
     const { reading, readable, reason, now } = await readingOf(home, account.key, clock);
-    if (!readable) return print({ status: 'unreadable', spent: false, reason, ...shown(null, now) });
-    return print({ status: reading ? 'read' : 'none', spent: false, ...shown(reading, now) });
+    // A state file that holds what the refresh never writes reads as no state, which is said rather than hidden.
+    const state = usageState(account.key, now, home).unreadable ? { state: 'state unreadable' } : {};
+    if (!readable) return print({ status: 'unreadable', spent: false, reason, ...state, ...shown(null, now) });
+    return print({ status: reading ? 'read' : 'none', spent: false, ...state, ...shown(reading, now) });
   }
 
   // One refresh per machine at a time: every caller, every cockpit and schedule of every host, decides under one lock
   // in the cache folder, and one that finds it held answers `busy` and spends nothing. The lock is taken before the
-  // reading is read, so a reading the holder published is what the next caller decides on. A reply that wrote nothing
-  // records a quiet in the signed-in account's state file, and until it ends every caller of that account answers `quiet`.
+  // reading is read, so a reading the holder published is what the next caller decides on. Every wait the refresh
+  // buys is recorded in the signed-in account's state file, and holds every caller of that account until it ends.
   const cache = cacheDir(home);
   if (!ownOnlyFolder(cache)) return print({ status: 'unavailable', spent: false, reason: 'the cache folder is not this user\'s plain folder', ...shown(null, clock()) });
   const lock = path.join(cache, 'anthropic-refresh.lock');
   const held = takeLock(lock, clock());
   if (!held.token) return print({ status: held.status, spent: false, reason: held.reason, ...shown(null, clock()) });
   try {
-    return await refreshHeld({ home, values, maxAgeMs, exec, clock });
+    return await refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain, publishReading });
   } finally {
     releaseLock(lock, held.token);
   }
 }
 
+const until = (at) => new Date(at).toISOString();
+
 // The refresh itself, run only while this process holds the lock, for the account the caller is signed in to: its
-// reading and its state are that account's own, and one that cannot be read has neither, so nothing is run.
-async function refreshHeld({ home, values, maxAgeMs, exec, clock }) {
+// reading and its state are that account's own, and one that cannot be read has neither, so nothing is run. The rows
+// are the rules table of docs/providers/opencode.md#the-shared-claude-reading, in its order: the first that matches
+// decides. The direct read comes first and is free; the reply is the fallback.
+async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain, publishReading }) {
   const { key, problem } = await accountKey();
   if (!key) return print({ status: 'unavailable', spent: false, reason: problem, ...shown(null, clock()) });
   const { reading: before, readable, reason, now } = await readingOf(home, key, clock);
   if (!readable) return print({ status: 'unreadable', spent: false, reason, ...shown(null, now) });
   if (decide({ reading: before, now, maxAgeMs }).action === 'skip') return print({ status: 'fresh', spent: false, ...shown(before, now) });
-  const { fallbackUntil } = readState(home, key, now);
-  if (fallbackUntil > now) {
-    return print({ status: 'quiet', spent: false, reason: `a run in the last half hour wrote no reading; the next may run from ${new Date(fallbackUntil).toISOString()}`, ...shown(before, now) });
+  // After `fresh`, so it guards only a request or a spend: another login in the environment or the settings answers for
+  // an account the saved one may not be, and bills a run.
+  const login = loginOverride(process.env);
+  if (login.override) return print({ status: 'unavailable', spent: false, reason: `${login.override}: that login answers no subscription window`, ...shown(before, now) });
+  const state = usageState(key, now, home);
+  if (state.until > now) return print({ status: 'backoff', spent: false, reason: `the usage endpoint is not asked again until ${until(state.until)}`, ...shown(before, now) });
+  // The stale line itself, for every caller alike, manual runs and schedules too: at most six direct reads an hour.
+  if (state.lastDirectAt <= now && now - state.lastDirectAt < DIRECT_FLOOR_MS) {
+    return print({ status: 'floor', spent: false, reason: `the usage endpoint was asked less than ${DIRECT_FLOOR_MS / 60000} minutes ago`, ...shown(before, now) });
   }
 
-  const billed = BILLED_BY_KEY.find((name) => (process.env[name] ?? '') !== '') ?? await billedBySettings();
-  if (billed) {
-    const named = BILLED_BY_KEY.includes(billed) ? `${billed} is set` : billed;
-    return print({ status: 'unavailable', spent: false, reason: `${named}: the run would bill that key, which reports no subscription window`, ...shown(before, now) });
+  let why;
+  if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;
+  else if (state.directUntil > now) why = `the usage endpoint gave no usable answer in the last half hour; it is asked again from ${until(state.directUntil)}`;
+  else {
+    const direct = await directRead({ home, key, before, now, clock, send, keychain, publishReading });
+    if (direct.answer) return print(direct.answer);
+    why = direct.fallback;
   }
+  return fallbackRun({ home, key, before, now, values, exec, clock, login, why });
+}
+
+// macOS's keychain tool, by the one path it has, or null where there is none and the login is kept in a file. The
+// reader is loaded only when the direct read gets as far as a login.
+const SECURITY = '/usr/bin/security';
+function systemKeychain() {
+  if (!existsSync(SECURITY)) return null;
+  return async (entry) => (await import('./project-token.mjs')).keychainPassword(entry, { security: SECURITY });
+}
+
+// The direct read, rows 10 to 20: { answer } to print, or { fallback } with why the reply is taken instead. The key is
+// read again after the login and after the answer: a switcher can write the keychain before `.claude.json`, and a login
+// changed while the request was in flight answers for another account, so either is dropped and nothing of it is
+// written. `publishReading` is the exchange's publish, the test seam for a write that fails.
+async function directRead({ home, key, before, now, clock, send, keychain = systemKeychain(), publishReading = publish }) {
+  const read = await readCredential(process.env, { now, keychain });
+  const changed = { answer: { status: 'unavailable', spent: false, reason: 'account changed', ...shown(null, now) } };
+  if (read.credential && (await accountKey()).key !== key) return changed;
+  if (read.refused) return { answer: { status: 'unavailable', spent: false, reason: read.refused, ...shown(before, now) } };
+  if (!read.credential) {
+    if (!read.keychain) return { fallback: read.unusable ? UNUSABLE[read.unusable] : read.problem ?? 'no login is saved in the credential store' };
+    const saved = await recordState(home, key, now, { keychainUntil: now + KEYCHAIN_WAIT_MS });
+    return { fallback: withQuiet(`${read.problem}; the keychain is not read again for a day`, saved) };
+  }
+  const answer = await usageRequest(read.credential, { send });
+  const done = clock();
+  if ((await accountKey()).key !== key) return { answer: { status: 'unavailable', spent: false, reason: 'account changed', ...shown(null, done) } };
+  const sent = { lastDirectAt: now };
+  if (answer.kind === 'ok') {
+    const usable = windows(answer.limits, done);
+    let published = false;
+    try {
+      published = usable.length > 0 && await publishReading('anthropic', usable, done, home, key);
+    } catch (error) {
+      const saved = await recordState(home, key, now, sent);
+      return { answer: { status: 'failed', spent: false, reason: withQuiet(`the reading could not be written: ${error?.code ?? 'unknown'}`, saved), ...shown(before, done) } };
+    }
+    if (published) {
+      const saved = await recordState(home, key, now, sent);
+      const printed = { status: 'refreshed', source: 'usage', spent: false, ...shown({ at: done, windows: usable }, done) };
+      return { answer: saved.unsaved ? { ...printed, reason: saved.unsaved } : printed };
+    }
+    const saved = await recordState(home, key, now, sent);
+    return { answer: { status: 'none', spent: false, reason: withQuiet('the usage endpoint answered no window that stands', saved), ...shown(before, done) } };
+  }
+  if (answer.kind === 'rate') {
+    const wait = Math.min((answer.retryAfter || RETRY_DEFAULT_S) + RETRY_MARGIN_S, RETRY_CAP_S) * 1000;
+    const saved = await recordState(home, key, now, { ...sent, until: now + wait });
+    return { answer: { status: 'backoff', spent: false, reason: withQuiet(`the usage endpoint asked to wait (429); it is asked again from ${until(now + wait)}`, saved), ...shown(before, done) } };
+  }
+  if (answer.kind === 'no-plan') {
+    const saved = await recordState(home, key, now, { ...sent, until: now + NO_PLAN_WAIT_MS, noPlanUntil: now + NO_PLAN_WAIT_MS });
+    return { answer: { status: 'no-plan', spent: false, reason: withQuiet(`the organization's plan does not allow this read; it is asked again from ${until(now + NO_PLAN_WAIT_MS)}`, saved), ...shown(before, done) } };
+  }
+  if (answer.kind === 'client') {
+    const saved = await recordState(home, key, now, { ...sent, until: now + DIRECT_WAIT_MS });
+    return { answer: { status: 'failed', spent: false, reason: withQuiet(`the usage endpoint answered ${answer.status}; it is asked again from ${until(now + DIRECT_WAIT_MS)}`, saved), ...shown(before, done) } };
+  }
+  if (answer.kind === 'network') {
+    const saved = await recordState(home, key, now, sent);
+    return { answer: { status: 'failed', spent: false, reason: withQuiet('the usage endpoint could not be reached', saved), ...shown(before, done) } };
+  }
+  // A shape this cannot read, a refused login, a redirect or a server error: the reply is what reads the account now,
+  // and the endpoint is left alone for half an hour.
+  const saved = await recordState(home, key, now, { ...sent, directUntil: now + DIRECT_WAIT_MS });
+  const said = answer.kind === 'shape' ? 'the usage endpoint answered in a shape this cannot read' : `the usage endpoint answered ${answer.status}`;
+  return { fallback: withQuiet(said, saved) };
+}
+
+// Rows F: the reply, which costs tokens, taken when the direct read could not answer. `why` says what the direct read
+// met, and every answer of this path carries it as `fallback`.
+async function fallbackRun({ home, key, before, now, values, exec, clock, login, why }) {
+  const { fallbackUntil } = usageState(key, now, home);
+  const answer = (printed) => print({ ...printed, fallback: why });
+  if (fallbackUntil > now) {
+    return answer({ status: 'quiet', spent: false, reason: `a run in the last half hour wrote no reading; the next may run from ${until(fallbackUntil)}`, ...shown(before, now) });
+  }
+  // The run loads settings.json, so one it cannot read is one whose login this cannot vouch for.
+  if (login.settingsUnreadable) return answer({ status: 'unavailable', spent: false, reason: 'settings.json cannot be read', ...shown(before, now) });
 
   const binary = await findChecked('claude');
-  if (!binary) return print({ status: 'unavailable', spent: false, reason: 'no claude on PATH outside this checkout', ...shown(before, now) });
+  if (!binary) return answer({ status: 'unavailable', spent: false, reason: 'no claude on PATH outside this checkout', ...shown(before, now) });
 
   // The mod publishes by running node, so a run without one spends a reply and writes nothing. The node checked here is
   // the one the run will resolve: the same PATH it is given, not the caller's, which can hold another ahead of it.
   const runPath = await safePath();
   if (await findChecked('node', runPath) === null) {
-    return print({ status: 'unavailable', spent: false, reason: 'no node on the PATH the run is given: it could not publish what it measures', ...shown(before, now) });
+    return answer({ status: 'unavailable', spent: false, reason: 'no node on the PATH the run is given: it could not publish what it measures', ...shown(before, now) });
   }
 
   const workspace = runFolderPath();
-  if (!ownOnlyFolder(workspace)) return print({ status: 'unavailable', spent: false, reason: `the run folder ${workspace} is not this user's plain folder`, ...shown(before, now) });
+  if (!ownOnlyFolder(workspace)) return answer({ status: 'unavailable', spent: false, reason: `the run folder ${workspace} is not this user's plain folder`, ...shown(before, now) });
 
   try {
     await exec(binary, refreshArgs({ model: values.model }), {
@@ -402,26 +500,26 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock }) {
     // A spawn error, such as ENOENT or EACCES, names its code as a string: no process started and no reply was spent,
     // so it buys no quiet, and repairing what stopped it and asking again works at once.
     if (typeof error.code === 'string' && !error.killed) {
-      return print({ status: 'failed', spent: false, reason: `the run did not start: ${error.code}`, ...shown(before, ended) });
+      return answer({ status: 'failed', spent: false, reason: `the run did not start: ${error.code}`, ...shown(before, ended) });
     }
-    const why = error.killed ? `no reply within ${TIMEOUT_MS / 1000}s` : 'the run failed';
-    return print({ status: 'failed', spent: true, reason: withQuiet(why, await quietAfter(home, key, ended)), ...shown(before, ended) });
+    const failedWhy = error.killed ? `no reply within ${TIMEOUT_MS / 1000}s` : 'the run failed';
+    return answer({ status: 'failed', spent: true, reason: withQuiet(failedWhy, await quietAfter(home, key, ended)), ...shown(before, ended) });
   }
 
   const { reading: after, readable: stillReadable, reason: unreadable, now: done } = await readingOf(home, key, clock);
-  if (!stillReadable) return print({ status: 'unreadable', spent: true, reason: withQuiet(unreadable, await quietAfter(home, key, done)), ...shown(null, done) });
+  if (!stillReadable) return answer({ status: 'unreadable', spent: true, reason: withQuiet(unreadable, await quietAfter(home, key, done)), ...shown(null, done) });
   const status = outcome({ before, after });
-  if (status !== 'unwritten') return print({ status, spent: true, ...shown(after ?? before, done) });
+  if (status !== 'unwritten') return answer({ status, source: 'reply', spent: true, ...shown(after ?? before, done) });
   // What the shared file can establish, and no more. The file is shared, and a reading can be replaced or expire while
   // a run is in flight, so this says what was found and leaves the cause to the reader.
   const found = withQuiet('no newer usable reading was found after the run', await quietAfter(home, key, done));
-  return print({ status, spent: true, ...shown(after ?? before, done), reason: found });
+  return answer({ status, spent: true, ...shown(after ?? before, done), reason: found });
 }
 
 export const commands = {
   limits: {
     usage: 'show | refresh [--max-age 10m] [--model haiku]',
-    about: 'The shared Claude subscription reading, and a refresh that takes one when no session of this host can.',
+    about: 'The shared Claude subscription reading, and a refresh that reads the account\'s usage directly, free, and spends one short reply of --model only as its fallback.',
     run,
   },
 };

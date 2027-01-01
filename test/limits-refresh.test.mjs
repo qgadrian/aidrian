@@ -4,15 +4,18 @@
 // pin both halves: a reading fresh enough is left alone, and a run after which no newer usable reading is found is
 // reported as that, rather than as a refresh.
 import '../scripts/test-state.mjs';
+import { refused } from './claude-usage-guard.mjs';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { chmod, link, lstat, lutimes, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
+import { Readable } from 'node:stream';
 import test from 'node:test';
 
-import { decide, findChecked, findClaude, outcome, parseAge, readingOf, readState, refreshArgs, safePath } from '../plugins/aidrian/lib/limits-refresh.mjs';
-import { file, publish as publishKeyed } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { decide, findChecked, findClaude, outcome, parseAge, readingOf, refreshArgs, safePath } from '../plugins/aidrian/lib/limits-refresh.mjs';
+import { file, publish as publishKeyed, usageFile, usageState } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { keychainPassword } from '../plugins/aidrian/lib/project-token.mjs';
 import { ACCOUNT, OTHER_ACCOUNT, signIn } from './claude-account-fixture.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -23,7 +26,7 @@ import { cliCall } from './cli-call.mjs';
 // The profile is signed in to the fixture account, whose key every reading of the fixture is filed under.
 const only = (home, vars = {}) => {
   signIn(join(home, '.claude'));
-  return { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...vars };
+  return { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...vars };
 };
 // The key of the account a fixture home is signed in to, and the reading filed under it.
 const keyOf = (home) => signIn(join(home, '.claude'));
@@ -36,7 +39,11 @@ const DEAD_PID = 4194304 + 7;
 
 const withEnv = async (vars, body) => {
   const before = Object.fromEntries(Object.keys(vars).map(name => [name, process.env[name]]));
-  Object.assign(process.env, vars);
+  // A variable given as undefined is one the call runs without.
+  for (const [name, value] of Object.entries(vars)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
   try {
     return await body();
   } finally {
@@ -148,7 +155,7 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
     return { stdout: '', stderr: '' };
   };
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
-  const answer = await withEnv(only(home, { PATH: bin, TMPDIR: tmp }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+  const answer = await withEnv(only(home, { PATH: bin, TMPDIR: tmp }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec, ...NO_LOGIN }));
 
   assert.equal(answer, 0);
   assert.equal(calls.length, 1);
@@ -162,6 +169,13 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
   assert.equal(existsSync(calls[0].options.cwd), true, 'and it stays for the next run');
   assert.equal((await lstat(calls[0].options.cwd)).mode & 0o777, 0o700, 'owner-only');
 });
+
+// A keychain with no saved login, and a transport that fails the case if it is called: a case about the fallback
+// reply reaches it through the direct read's own rule, as a machine with no saved login does, and sends nothing.
+const NO_LOGIN = {
+  keychain: async () => ({ missing: true }),
+  send: async () => { throw new Error('no usage request is sent without a saved login'); },
+};
 
 // What a fixture of a stale reading and a runnable `claude` and `node` needs, and a run of the command in this process.
 async function staleFixture(t) {
@@ -183,7 +197,7 @@ async function staleFixture(t) {
     const log = console.log;
     console.log = (line) => printed.push(JSON.parse(line));
     try {
-      const code = await withEnv(env, () => commands.limits.run(args, options));
+      const code = await withEnv(env, () => commands.limits.run(args, { ...NO_LOGIN, ...options }));
       return { code, answer: printed.at(-1) };
     } finally {
       console.log = log;
@@ -288,10 +302,10 @@ test('the state of an account is read only from this user`s own file', async (t)
   await mkdir(join(home, '.cache', 'aidrian'), { recursive: true });
   const until = Date.now() + 600000;
   await writeFile(join(home, '.cache', 'aidrian', `anthropic-usage.${key}.json`), JSON.stringify({ fallbackUntil: until }), { mode: 0o600 });
-  assert.deepEqual(readState(home, key, Date.now()), { fallbackUntil: until });
+  assert.equal(usageState(key, Date.now(), home).fallbackUntil, until);
   const uid = process.getuid();
   t.mock.method(process, 'getuid', () => uid + 1);
-  assert.deepEqual(readState(home, key, Date.now()), { fallbackUntil: 0 }, 'another user`s state file holds no quiet');
+  assert.equal(usageState(key, Date.now(), home).fallbackUntil, 0, 'another user`s state file holds no quiet');
 });
 
 // The same for the reading: another user's file is one the cockpit shows as none, so it is never fresh to a refresh.
@@ -328,7 +342,7 @@ test('five refreshes at once make one run, and the other four answer busy', asyn
   let codes;
   try {
     codes = await withEnv(f.env, async () => {
-      const runs = Array.from({ length: 5 }, () => f.run(['refresh', '--max-age', '1s'], { exec }));
+      const runs = Array.from({ length: 5 }, () => f.run(['refresh', '--max-age', '1s'], { exec, ...NO_LOGIN }));
       // The four that found the lock held answer while the one run is still in flight.
       for (let i = 0; printed.length < 4 && i < 1000; i += 1) await new Promise((resolve) => setImmediate(resolve));
       assert.deepEqual(printed.map(({ status }) => status), ['busy', 'busy', 'busy', 'busy'], 'busy before the run answers');
@@ -637,7 +651,7 @@ test('limits refresh spends nothing while the user settings name a key helper', 
   const calls = [];
   const exec = async (...args) => (calls.push(args), { stdout: '', stderr: '' });
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
-  const answer = await withEnv(only(home, { PATH: bin }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+  const answer = await withEnv(only(home, { PATH: bin }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec, ...NO_LOGIN }));
 
   assert.equal(answer, 1);
   assert.deepEqual(calls, [], 'no run was made');
@@ -710,10 +724,406 @@ test('limits refresh without claude on PATH reports it, and spends nothing', asy
   const bin = await mkdtemp(join(tmpdir(), 'limits-bin-'));
   t.after(() => rm(bin, { recursive: true, force: true }));
 
-  const result = await cliCall(['limits', 'refresh'], { env: { ...process.env, ...only(home, { PATH: bin }) } });
-  assert.equal(result.status, 1);
-  const answer = JSON.parse(result.stdout);
+  const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
+  const printed = [];
+  const log = console.log;
+  console.log = (line) => printed.push(JSON.parse(line));
+  let code;
+  try {
+    code = await withEnv(only(home, { PATH: bin }), () => commands.limits.run(['refresh'], NO_LOGIN));
+  } finally {
+    console.log = log;
+  }
+  assert.equal(code, 1);
+  const answer = printed.at(-1);
   assert.equal(answer.status, 'unavailable');
   assert.equal(answer.spent, false);
   assert.match(answer.reason, /no claude on PATH/u);
+});
+
+// The direct read. A saved login with fake values, a transport that answers as the usage endpoint would, and a clock
+// that stands still unless a case moves it, so every time the rules table names can be compared exactly.
+const TOKEN = 'fake-token-not-real-0001';
+const REFRESH = 'fake-refresh-not-real-0002';
+const savedLogin = (fields = {}) => JSON.stringify({ claudeAiOauth: { accessToken: TOKEN, refreshToken: REFRESH, expiresAt: Date.now() + 3600000, scopes: ['user:inference', 'user:profile'], ...fields } });
+const MINUTE = 60000;
+const DAY = 86400000;
+
+// A transport answering `status` with `body` and `headers`, counting its calls.
+function endpoint(status, body = {}, headers = {}) {
+  const send = async (url, options) => {
+    send.calls.push({ url, options });
+    return { ok: status >= 200 && status < 300, status, headers, body: Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]) };
+  };
+  send.calls = [];
+  return send;
+}
+const usageBody = (percent = 30) => ({
+  five_hour: { utilization: percent, resets_at: new Date(Date.now() + 3600000).toISOString() },
+  seven_day: { utilization: 55, resets_at: new Date(Date.now() + 3 * DAY).toISOString() },
+});
+
+// A stale fixture read directly: its own clock, the account's state file, and a refresh that counts the replies it runs.
+async function directFixture(t, vars = {}) {
+  const f = await staleFixture(t);
+  Object.assign(f.env, vars);
+  const key = keyOf(f.home);
+  let offset = 0;
+  const start = Date.now();
+  const clock = () => start + offset;
+  clock.advance = (ms) => { offset += ms; };
+  const replies = { count: 0 };
+  // The reply's publication, taken at this fixture's own clock, as the mod's would be at the run's.
+  const exec = async () => {
+    replies.count += 1;
+    await publish('anthropic', [{ kind: 'seven_day', percent: 21, resetsAt: Date.now() + DAY }], clock(), f.home);
+    return {};
+  };
+  const state = () => JSON.parse(readFileSync(usageFile(key, f.home), 'utf8'));
+  const read = (send, options = {}) => f.refresh({ keychain: async () => ({ password: savedLogin() }), send, exec, clock, ...options });
+  return { ...f, key, clock, start, replies, state, read };
+}
+
+test('row 11: a 200 with a window is published under the key, free, with lastDirectAt written', async (t) => {
+  const f = await directFixture(t);
+  const send = endpoint(200, usageBody(30));
+  const { code, answer } = await f.read(send);
+  assert.equal(code, 0);
+  assert.equal(answer.status, 'refreshed');
+  assert.equal(answer.source, 'usage');
+  assert.equal(answer.spent, false);
+  assert.deepEqual(answer.windows, [{ kind: 'five_hour', percent: 30 }, { kind: 'seven_day', percent: 55 }]);
+  assert.equal(send.calls.length, 1);
+  assert.equal(f.replies.count, 0, 'no reply');
+  assert.equal(f.state().lastDirectAt, f.start);
+  const stored = JSON.parse(readFileSync(f.reading, 'utf8'));
+  assert.equal(stored.limits[0].percent, 30, 'the reading is filed under the signed-in account');
+  // A minute on, a refresh asked for a reading under a second old is held by the floor, and nothing is asked.
+  f.clock.advance(MINUTE);
+  assert.equal((await f.read(send)).answer.status, 'floor');
+  assert.equal(send.calls.length, 1);
+});
+
+test('row 12: a 200 with no window that stands answers none, writes lastDirectAt, runs nothing, and the floor then holds', async (t) => {
+  const f = await directFixture(t);
+  const send = endpoint(200, { five_hour: null, seven_day: null });
+  const first = await f.read(send);
+  assert.equal(first.answer.status, 'none');
+  assert.equal(first.code, 0);
+  assert.equal(first.answer.spent, false);
+  assert.equal(f.replies.count, 0);
+  assert.deepEqual(f.state(), { lastDirectAt: f.start, until: 0, noPlanUntil: 0, directUntil: 0, keychainUntil: 0, fallbackUntil: 0 });
+  f.clock.advance(599000);
+  const floor = await f.read(send);
+  assert.equal(floor.answer.status, 'floor');
+  assert.equal(floor.code, 0);
+  assert.equal(send.calls.length, 1, 'the floor sends nothing');
+  f.clock.advance(1000);
+  await f.read(send);
+  assert.equal(send.calls.length, 2, 'at 600 s the endpoint is asked again');
+});
+
+test('row 7: a manual refresh within 600 s of the last direct read answers floor, with no request and no reply', async (t) => {
+  const f = await directFixture(t);
+  await writeFile(usageFile(f.key, f.home), JSON.stringify({ lastDirectAt: f.start - 599000 }), { mode: 0o600 });
+  const send = endpoint(200, usageBody());
+  const { code, answer } = await f.read(send);
+  assert.equal(answer.status, 'floor');
+  assert.equal(answer.spent, false);
+  assert.equal(code, 0);
+  assert.equal(send.calls.length, 0);
+  assert.equal(f.replies.count, 0);
+});
+
+test('row 14: a 429 backs off by Retry-After plus 15 minutes, capped at 75, and asks for no reply', async (t) => {
+  for (const [retry, wait] of [['120', 1020], [undefined, 1200], ['0', 1200], ['Wed, 21 Oct', 1200], ['9999', 4500]]) {
+    const f = await directFixture(t);
+    const send = endpoint(429, '', retry === undefined ? {} : { 'retry-after': retry });
+    const { code, answer } = await f.read(send);
+    assert.equal(answer.status, 'backoff', String(retry));
+    assert.equal(code, 0);
+    assert.equal(answer.spent, false);
+    assert.equal(f.replies.count, 0, 'no reply after a 429');
+    assert.equal(f.state().until, f.start + wait * 1000, `Retry-After ${retry}`);
+    assert.equal(f.state().lastDirectAt, f.start);
+    // Row 6: until then, nothing is asked at all.
+    f.clock.advance(wait * 1000 - 1000);
+    const held = await f.read(send);
+    assert.equal(held.answer.status, 'backoff');
+    assert.equal(send.calls.length, 1);
+  }
+});
+
+test('row 15: a no-plan 403 waits a day with no reply, exits 1, and says nothing of the body', async (t) => {
+  const f = await directFixture(t);
+  const send = endpoint(403, { error: { details: { error_code: 'oauth_not_allowed_for_organization' }, message: 'body-text-never-echoed' } });
+  const { code, answer } = await f.read(send);
+  assert.equal(answer.status, 'no-plan');
+  assert.equal(code, 1);
+  assert.equal(answer.spent, false);
+  assert.equal(f.replies.count, 0);
+  assert.equal(f.state().until, f.start + DAY);
+  assert.equal(f.state().noPlanUntil, f.start + DAY);
+  assert.equal(JSON.stringify(answer).includes('body-text-never-echoed'), false);
+  assert.equal(JSON.stringify(answer).includes('oauth_not_allowed'), false);
+});
+
+test('rows 13, 16 and 18: an answer the read cannot use falls back to one reply and leaves the endpoint for 30 minutes', async (t) => {
+  const resets = new Date(Date.now() + 3600000).toISOString();
+  for (const [row, status, body] of [
+    ['13 changed shape', 200, 'not json'],
+    ['13 utilization 150', 200, { five_hour: { utilization: 150, resets_at: resets } }],
+    ['13 utilization -1', 200, { five_hour: { utilization: -1, resets_at: resets } }],
+    ['16 another 403', 403, { error: { details: { error_code: 'permission_error' }, message: 'body-text-never-echoed' } }],
+    ['16 a 401', 401, 'body-text-never-echoed'],
+    ['18 a redirect', 302, ''],
+    ['18 a 500', 500, 'body-text-never-echoed'],
+  ]) {
+    const f = await directFixture(t);
+    const send = endpoint(status, body);
+    const { code, answer } = await f.read(send);
+    assert.equal(answer.status, 'refreshed', row);
+    assert.equal(answer.source, 'reply', row);
+    assert.equal(answer.spent, true, row);
+    assert.equal(code, 0);
+    assert.equal(f.replies.count, 1, `${row}: exactly one reply`);
+    assert.equal(f.state().directUntil, f.start + 30 * MINUTE, row);
+    assert.equal(f.state().lastDirectAt, f.start, `${row}: the request counts toward the floor`);
+    assert.equal(JSON.stringify(answer).includes('body-text-never-echoed'), false, row);
+  }
+});
+
+test('row 9: while directUntil or keychainUntil lies ahead the reply is taken and nothing is asked', async (t) => {
+  for (const field of ['directUntil', 'keychainUntil']) {
+    const f = await directFixture(t);
+    await writeFile(usageFile(f.key, f.home), JSON.stringify({ [field]: f.start + MINUTE }), { mode: 0o600 });
+    let reads = 0;
+    const send = endpoint(200, usageBody());
+    const { answer } = await f.read(send, { keychain: async () => { reads += 1; return { password: savedLogin() }; } });
+    assert.equal(answer.source, 'reply', field);
+    assert.equal(send.calls.length, 0, `${field}: no request`);
+    assert.equal(reads, 0, `${field}: no keychain read`);
+    assert.equal(f.replies.count, 1);
+  }
+});
+
+test('row 17: another 4xx backs off 30 minutes with no reply, and a second call answers backoff with no request', async (t) => {
+  const f = await directFixture(t);
+  const send = endpoint(404, 'body-text-never-echoed');
+  const { code, answer } = await f.read(send);
+  assert.equal(answer.status, 'failed');
+  assert.equal(code, 1);
+  assert.equal(answer.spent, false);
+  assert.equal(f.replies.count, 0);
+  assert.equal(f.state().until, f.start + 30 * MINUTE);
+  f.clock.advance(29 * MINUTE);
+  const again = await f.read(send);
+  assert.equal(again.answer.status, 'backoff');
+  assert.equal(again.code, 0);
+  assert.equal(send.calls.length, 1);
+});
+
+test('row 19: no answer at all fails with no reply, and counts toward the floor', async (t) => {
+  const f = await directFixture(t);
+  const send = async () => { send.calls += 1; throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }); };
+  send.calls = 0;
+  const { code, answer } = await f.read(send);
+  assert.equal(answer.status, 'failed');
+  assert.equal(code, 1);
+  assert.equal(answer.spent, false);
+  assert.equal(f.replies.count, 0, 'a reply would fail the same way');
+  assert.equal(f.state().lastDirectAt, f.start);
+});
+
+test('row 20: an account that changed during the read discards the answer and writes nothing', async (t) => {
+  const f = await directFixture(t);
+  const profile = join(f.home, '.claude');
+  const before = readFileSync(f.reading, 'utf8');
+  const send = async (url, options) => {
+    signIn(profile, OTHER_ACCOUNT);
+    return endpoint(200, usageBody(77))(url, options);
+  };
+  const { code, answer } = await f.read(send);
+  assert.equal(answer.status, 'unavailable');
+  assert.equal(answer.reason, 'account changed');
+  assert.equal(code, 1);
+  assert.equal(f.replies.count, 0);
+  assert.equal(readFileSync(f.reading, 'utf8'), before, 'the first account`s reading is as it was');
+  assert.equal(existsSync(usageFile(f.key, f.home)), false, 'no state for the first account');
+  assert.equal(existsSync(usageFile(signIn(profile, OTHER_ACCOUNT), f.home)), false, 'nor for the second');
+  assert.equal(existsSync(file('anthropic', f.home, signIn(profile, OTHER_ACCOUNT))), false, 'and no reading under the second');
+});
+
+test('row 10: a keychain failure other than no item waits a day on the keychain, and no item waits on nothing', async (t) => {
+  const failing = (fields) => (entry) => keychainPassword(entry, { exec: () => { throw Object.assign(new Error('Command failed'), { stdout: TOKEN, ...fields }); } });
+  for (const [name, keychain, until, reason] of [
+    ['exit 51', failing({ status: 51 }), DAY, /keychain read failed \(exit 51\)/u],
+    ['a timeout', failing({ code: 'ETIMEDOUT' }), DAY, /keychain read timed out/u],
+    ['exit 44', failing({ status: 44 }), 0, /no login is saved/u],
+  ]) {
+    const f = await directFixture(t);
+    const send = endpoint(200, usageBody());
+    const { answer } = await f.read(send, { keychain });
+    assert.equal(answer.source, 'reply', name);
+    assert.equal(f.replies.count, 1, `${name}: the reply is the fallback`);
+    assert.equal(send.calls.length, 0, `${name}: no request without a login`);
+    assert.match(answer.fallback, reason, name);
+    const keychainUntil = existsSync(usageFile(f.key, f.home)) ? f.state().keychainUntil : 0;
+    assert.equal(keychainUntil, until && f.start + until, name);
+  }
+});
+
+test('a setup-token or an expired login is never sent, and the reply is the fallback', async (t) => {
+  for (const fields of [{ refreshToken: undefined, scopes: ['user:inference'] }, { expiresAt: Date.now() - 1000 }]) {
+    const f = await directFixture(t);
+    const send = endpoint(200, usageBody());
+    const { answer } = await f.read(send, { keychain: async () => ({ password: savedLogin(fields) }) });
+    assert.equal(send.calls.length, 0, JSON.stringify(fields));
+    assert.equal(answer.source, 'reply');
+  }
+});
+
+// A login in the environment or the settings is one the run would bill and the saved token may not answer for. It is
+// checked after `fresh`, so a fresh reading is fresh whatever the environment holds.
+test('rule 5a: a login variable answers unavailable before any request or reply, and only once the reading is stale', async (t) => {
+  for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
+    const value = 'fake-override-not-real-0004';
+    const f = await directFixture(t, { [name]: value });
+    const send = endpoint(200, usageBody());
+    const { code, answer } = await f.read(send);
+    assert.equal(answer.status, 'unavailable', name);
+    assert.equal(code, 1);
+    assert.equal(answer.reason.includes(name) && answer.reason.includes('environment'), true, answer.reason);
+    assert.equal(answer.reason.includes(value), false, 'never the value');
+    assert.equal(send.calls.length + f.replies.count, 0, `${name}: nothing sent, nothing run`);
+
+    const g = await directFixture(t);
+    await writeFile(join(g.home, '.claude', 'settings.json'), JSON.stringify({ env: { [name]: value } }));
+    const inSettings = await g.read(send);
+    assert.equal(inSettings.answer.status, 'unavailable');
+    assert.match(inSettings.answer.reason, new RegExp(`${name} is set in settings.json`, 'u'));
+    assert.equal(send.calls.length + g.replies.count, 0);
+  }
+  const fresh = await directFixture(t, { ANTHROPIC_API_KEY: 'fake-key-not-real-0005' });
+  await fresh.newer();
+  const answered = await fresh.read(endpoint(200, usageBody()), { clock: Date.now });
+  assert.equal(answered.answer.status, 'fresh', 'a fresh reading is fresh whatever the environment holds');
+  assert.equal(answered.code, 0);
+});
+
+test('settings.json: a link to a key is followed; one that cannot be read blocks only the reply, never the direct read', async (t) => {
+  const f = await directFixture(t);
+  const target = join(f.home, 'dotfiles-settings.json');
+  await writeFile(target, JSON.stringify({ env: { ANTHROPIC_API_KEY: 'fake-key-not-real-0005' } }));
+  await symlink(target, join(f.home, '.claude', 'settings.json'));
+  assert.equal((await f.read(endpoint(200, usageBody()))).answer.status, 'unavailable', 'the link is followed');
+
+  await writeFile(target, '{ not json');
+  const refusedLogin = await f.read(endpoint(401, ''));
+  assert.equal(refusedLogin.answer.status, 'unavailable');
+  assert.equal(refusedLogin.answer.reason, 'settings.json cannot be read');
+  assert.equal(f.replies.count, 0, 'no reply under settings it cannot read');
+
+  const g = await directFixture(t);
+  await writeFile(join(g.home, '.claude', 'settings.json'), '{ not json');
+  const direct = await g.read(endpoint(200, usageBody()));
+  assert.equal(direct.answer.status, 'refreshed');
+  assert.equal(direct.answer.source, 'usage', 'the direct read loads no settings');
+});
+
+test('the saved login never reaches stdout, stderr, a state file or a reading', async (t) => {
+  const f = await directFixture(t);
+  const written = [];
+  const error = console.error;
+  console.error = (...args) => written.push(args.join(' '));
+  try {
+    await f.read(endpoint(200, usageBody()));
+    f.clock.advance(11 * MINUTE);
+    await f.read(endpoint(401, 'x'));
+    f.clock.advance(61 * MINUTE);
+    await f.read(endpoint(200, usageBody()), { keychain: (entry) => keychainPassword(entry, { exec: () => { throw Object.assign(new Error(`Command failed\n${TOKEN}`), { status: 51, stdout: TOKEN, stderr: REFRESH }); } }) });
+  } finally {
+    console.error = error;
+  }
+  const printed = JSON.stringify(written);
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else files.push(readFileSync(full, 'utf8'));
+    }
+  };
+  walk(f.home);
+  for (const hidden of [TOKEN, REFRESH]) {
+    assert.equal(printed.includes(hidden), false, 'stderr');
+    assert.equal(files.some((text) => text.includes(hidden)), false, `no file under the home holds ${hidden}`);
+  }
+  assert.deepEqual(refused, [], 'no real keychain or network was reached');
+});
+
+test('state values that are not finite, or lie more than a day ahead, read as 0, and show says the state is unreadable', async (t) => {
+  const f = await directFixture(t);
+  const now = Date.now();
+  await writeFile(usageFile(f.key, f.home), JSON.stringify({ until: now + DAY + 60000, lastDirectAt: 'soon', noPlanUntil: null, fallbackUntil: now + 1000 }), { mode: 0o600 });
+  const state = usageState(f.key, now, f.home);
+  assert.equal(state.until, 0);
+  assert.equal(state.lastDirectAt, 0);
+  assert.equal(state.noPlanUntil, 0);
+  assert.equal(state.fallbackUntil, now + 1000);
+  assert.equal(state.unreadable, true);
+  const shownAnswer = await f.refresh({}, ['show']);
+  assert.equal(shownAnswer.answer.state, 'state unreadable');
+  await writeFile(usageFile(f.key, f.home), JSON.stringify({ until: now + 1000 }), { mode: 0o600 });
+  assert.equal(usageState(f.key, now, f.home).unreadable, false);
+  assert.equal((await f.refresh({}, ['show'])).answer.state, undefined);
+});
+
+// Claude Code's usage schema allows a window of null utilization: that window has nothing to show, so an answer of
+// only such windows is row 12's none, not a changed shape, and buys no reply.
+test('a 200 whose windows have null utilization answers none, writes lastDirectAt, runs nothing, and the floor then holds', async (t) => {
+  const f = await directFixture(t);
+  const send = endpoint(200, { five_hour: { utilization: null, resets_at: null }, seven_day: { utilization: null, resets_at: new Date(Date.now() + DAY).toISOString() } });
+  const { code, answer } = await f.read(send);
+  assert.equal(answer.status, 'none');
+  assert.equal(code, 0);
+  assert.equal(f.replies.count, 0, 'no reply');
+  assert.equal(f.state().lastDirectAt, f.start);
+  assert.equal(f.state().directUntil, 0, 'no wait on the endpoint: it answered');
+  f.clock.advance(599000);
+  assert.equal((await f.read(send)).answer.status, 'floor');
+  assert.equal(send.calls.length, 1);
+});
+
+// A reading that cannot be written, as on a full disk, is answered rather than thrown, and the request still counts.
+test('a reading the exchange cannot write answers failed with its code, and lastDirectAt is still recorded', async (t) => {
+  const f = await directFixture(t);
+  const publishReading = async () => { throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }); };
+  const { code, answer } = await f.read(endpoint(200, usageBody()), { publishReading });
+  assert.equal(answer.status, 'failed');
+  assert.equal(answer.reason, 'the reading could not be written: ENOSPC');
+  assert.equal(answer.spent, false);
+  assert.equal(code, 1);
+  assert.equal(f.replies.count, 0);
+  assert.equal(f.state().lastDirectAt, f.start);
+});
+
+// A switcher can write the keychain before `.claude.json`: a login read while the account changes answers for another
+// account, so it is never sent.
+test('an account that changed while the login was read is never sent for, and nothing is written', async (t) => {
+  const f = await directFixture(t);
+  const profile = join(f.home, '.claude');
+  const send = endpoint(200, usageBody());
+  const keychain = async () => {
+    signIn(profile, OTHER_ACCOUNT);
+    return { password: savedLogin() };
+  };
+  const { code, answer } = await f.read(send, { keychain });
+  assert.equal(answer.status, 'unavailable');
+  assert.equal(answer.reason, 'account changed');
+  assert.equal(code, 1);
+  assert.equal(send.calls.length, 0, 'no request');
+  assert.equal(f.replies.count, 0);
+  assert.equal(existsSync(usageFile(f.key, f.home)), false);
+  assert.equal(existsSync(usageFile(signIn(profile, OTHER_ACCOUNT), f.home)), false);
 });

@@ -2095,9 +2095,9 @@ reported cost without reading an API key or querying a prepaid balance. Every co
 figures, including the five token counters, stays in the totals for the profile outcomes that read them.
 In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cockpit plugin's
 `options` alongside `binary`. This example pins three providers, hides empty usage labels, and turns on
-`claudeLimits`, the one setting here that spends: with it the cockpit asks Claude for a reading when the row
-has aged out, at most one short reply per poll. Leave that line out to keep every reading mirrored from
-another client.
+`claudeLimits`, the one setting here that reads an account and can spend: with it the cockpit reads the Claude
+account's usage itself when the row has aged out, free, with Claude Code's own saved login, and spends one short
+reply only when that read cannot answer. Leave that line out to keep every reading mirrored from another client.
 
 ```json
 {
@@ -2146,12 +2146,17 @@ Subscription meters are independent of the Context meter:
   out, through `aidrian limits refresh`, rather than only mirroring one another client left. No session
   OpenCode starts can write that reading ([The shared Claude reading](#the-shared-claude-reading)), so
   without this the row only ever ages, and nothing outside the cockpit has to be scheduled to keep it
-  current. It needs the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md) installed with its own
-  `shareLimits` on, since that mod is what publishes a measurement; without it a reading costs a reply and
-  writes nothing. It is off by default, because taking a reading costs one short reply: the poll takes one
-  only when there is no reading or the one there has reached the same ten-minute line the row is dated by,
-  the command itself refuses to spend on a reading that is already fresh, and the taking is left running so
-  the row shows what is on disk now and the next poll shows what arrived. One machine takes one reading at
+  current. The refresh first reads the account's usage directly from `api.anthropic.com`, which is free, and
+  only when that read cannot answer does it fall back to one short `claude -p` reply, which costs tokens.
+  It is off by default because the direct read uses Claude Code's stored login: aidrian reads the keychain
+  item `Claude Code-credentials` (or a profile's own hashed item, or `.credentials.json` where there is no
+  keychain) and sends its access token to `api.anthropic.com`, naming itself `aidrian` and never presenting
+  as Claude Code. Turn it on knowing that; `claudeLimits: false` stops both the read and the reply. The
+  fallback needs the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md) installed with its own
+  `shareLimits` on, since that mod is what publishes a measurement; without it a reply is spent and writes
+  nothing. The poll asks only when there is no reading or the one there has reached the same ten-minute line
+  the row is dated by, the command itself refuses to read or spend on a reading that is already fresh, and the
+  taking is left running so the row shows what is on disk now and the next poll shows what arrived. One machine takes one reading at
   a time, however many cockpits, terminals and schedules ask: the command holds one lock for the whole
   machine, and a cockpit that finds another's run holding it is answered `busy`, spends nothing and asks
   again on its next poll. A reply that published nothing buys half an hour's quiet rather than another reply
@@ -2166,8 +2171,9 @@ Subscription meters are independent of the Context meter:
   them and not otherwise.
 - `shareLimits`: `true` reads the Claude measurement the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
   last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
-  only measurements under ten minutes old. Nothing here reads an Anthropic account: OpenCode is given no
-  subscription window of its own, so this row is only ever as current as that mod's last measurement.
+  only measurements under ten minutes old. With `shareLimits` alone nothing here reads an Anthropic account:
+  OpenCode is given no subscription window of its own, so without `claudeLimits` this row is only ever as
+  current as that mod's last measurement.
   No session OpenCode starts takes one, however much of that account it spends ([The shared Claude
   reading](#the-shared-claude-reading)).
   It also shares Codex readings with that pane.
@@ -2222,8 +2228,11 @@ was late: it has not answered since the last clear, which is also how its row re
 after a clear is still in flight. A source whose last window has since reset keeps its age line instead,
 since it did answer. When the signed-in Claude account cannot be read from `.claude.json`, the row says so
 on a line of its own, such as `The signed-in Claude account cannot be read: .claude.json is missing`, and
-shows no reading. The Anthropic reading is filed under a one-way key of the account it answers for, and each
-poll reads the key of the account this cockpit's process is signed in to: after a change of account the
+shows no reading.
+While the usage endpoint's refusal of the account's organization plan holds the refresh off (`no-plan`,
+below), the row says `no plan` on a line of its own, read from that account's state file.
+The Anthropic reading is filed under a one-way key of the account it answers for, and each poll reads
+the key of the account this cockpit's process is signed in to: after a change of account the
 next poll drops the old account's reading, even when the new one has none to show, and the wait an earlier
 reply bought for the old account no longer holds back the new one. The Codex reading carries no account
 identity, so it can predate a change of signed-in account: the next answer replaces it, and
@@ -2232,7 +2241,8 @@ differ from the selected model.
 
 ### The shared Claude reading
 
-OpenCode reads no Anthropic account, and no Claude Code session it starts takes a reading either. Its
+OpenCode itself reads no Anthropic account, and no Claude Code session it starts takes a reading either;
+aidrian's refresh below reads one only with `claudeLimits` or when run by hand. OpenCode's
 `claude-agent` provider starts Claude Code with `settingSources: []` and `settings: { disableAllHooks: true }`,
 passed on as `--setting-sources=`: the user settings that enable the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
 are never read, and every hook is off, so the `session.measure` hook that holds a measurement never runs.
@@ -2248,38 +2258,108 @@ To keep the row current while the work happens in OpenCode, let the cockpit take
 
 ```sh
 aidrian limits show                      # the reading on disk, and its age
-aidrian limits refresh --max-age 10m     # one short turn, and only when the reading is older than that
+aidrian limits refresh --max-age 10m     # a free direct read, and only when the reading is older than that
 ```
 
-`refresh` makes a short `claude -p` run with the user settings loaded, whose reply carries the account's
-windows for the mod to publish. It costs tokens, so a reading younger than `--max-age` is left alone,
-with `fresh` and `spent: false`: a schedule of a few minutes therefore spends only when the reading has
-actually aged out. One machine makes one run at a time: every caller decides under one lock,
-`~/.cache/aidrian/anthropic-refresh.lock`, and one that finds it held answers `busy` and spends nothing.
+`refresh` reads the account's usage directly first, and spends nothing doing it. It sends one
+`GET https://api.anthropic.com/api/oauth/usage` with Claude Code's own saved login: the access token from the
+keychain item `Claude Code-credentials`, or the profile's own item `Claude Code-credentials-<8 hex digits>`,
+or `.credentials.json` in the profile's folder where there is no keychain (`/usr/bin/security`).
+The request names itself `User-Agent: aidrian`, never Claude Code, verifies TLS whatever
+`NODE_TLS_REJECT_UNAUTHORIZED` says, follows no redirect and uses no proxy.
+The token stays inside that one command process and goes into that one header; it is never printed, written
+to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
+another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
+`refresh` by hand, keep aidrian from sending it at all. The login is read only from the store of the profile
+whose `.claude.json` names the account, so `CLAUDE_SECURESTORAGE_CONFIG_DIR`, when set, must be that
+profile's folder, and a profile other than the default never borrows the default login.
+If macOS shows a keychain prompt for this read, answer **Deny**, never **Always Allow**: the refresh then
+leaves the keychain alone for a day and takes the reply instead. The read is tested on macOS and Linux;
+on Windows it is unverified.
+
+Only when the direct read cannot answer does `refresh` fall back to a short `claude -p` run with the user
+settings loaded, whose reply carries the account's windows for the mod to publish, and that costs tokens.
+A reading younger than `--max-age` is left alone either way, with `fresh` and `spent: false`: a schedule of
+a few minutes therefore reads or spends only when the reading has actually aged out. One machine makes one
+refresh at a time: every caller decides under one lock, `~/.cache/aidrian/anthropic-refresh.lock`, and one
+that finds it held answers `busy` and spends nothing.
 A lock whose process on this host is gone, or that is 180 seconds old on any host sharing this home, is
 taken over. `show` and `refresh` read the reading of the account the caller's environment is signed in
-to, and keep that account's state beside it in `~/.cache/aidrian/anthropic-usage.<key>.json`. A run that
-spent a reply and left no newer usable reading — `unwritten`, `failed` after it started, or `unreadable`
-after it — makes every caller on the machine signed in to that account answer `quiet` for the next half
-hour, with the time it ends in `reason`. A run that never started, such as `claude` refusing to spawn with
-`ENOENT` or `EACCES`, answers `failed` with `spent: false` and buys no quiet. `--model` picks the model, the cheapest that answers by default, since the
-windows are the account's and not the model's. Schedule it with whatever this machine already uses for
-timers; the command keeps no schedule of its own.
+to, and keep that account's state beside it in `~/.cache/aidrian/anthropic-usage.<key>.json`: only times.
+`show` says `state: "state unreadable"` when that file holds a value no refresh wrote, which then counts as none.
+`--model` picks the fallback's model, the cheapest that answers by default, since the windows are the
+account's and not the model's. Schedule it with whatever this machine already uses for timers; the command
+keeps no schedule of its own.
+
+Under the lock the refresh takes the first of these that applies, in this order:
+
+1. The reading of this account is younger than `--max-age`: `fresh`.
+2. A variable puts another login in place of the saved one: `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`
+   or `ANTHROPIC_AUTH_TOKEN` set to a non-empty string in the environment or in the `env` of the profile's
+   `settings.json`, or a non-empty `apiKeyHelper` there. Nothing is read or run: `unavailable`, with the
+   variable and where it was found in `reason`, never its value.
+   Only the profile's own `settings.json` is read for these: system-wide managed settings are not. On a managed
+   machine whose managed settings set an API key, the fallback reply may bill that key; `claudeLimits: false`
+   avoids it.
+3. A backoff holds (below): `backoff`.
+4. The direct read was sent less than ten minutes ago, by any caller: `floor`. That is the stale line the row
+   is dated by, shared by the cockpit, manual runs and schedules, so aidrian sends at most six direct reads an
+   hour for one account from every source together.
+5. The direct read is sent, unless a wait on it or on the keychain holds, and its answer decides: a `200` with
+   a window publishes the reading (`refreshed`, `source: "usage"`, free), and a `200` with none answers `none`.
+   A window that is `null` or `{}`, whose `utilization` is `null`, or whose `resets_at` is `null` or missing, as
+   Claude Code's own usage schema allows, is a window with nothing to show, not a fault: if no other window
+   stands the answer is `none`, with no reply. A reading that cannot be written, such as on a full disk, answers
+   `failed` with `reason: "the reading could not be written: <code>"`, and the request still counts.
+   A `429` waits its `Retry-After` in whole seconds, or 300 when it gives none or zero, plus 15 minutes, at
+   most 75 minutes in all, with no reply. A `403` whose `error.details.error_code` is
+   `oauth_not_allowed_for_organization` waits a day with no reply (`no-plan`). Any other `4xx` but `401` and
+   `403` waits 30 minutes with no reply. No answer at all, a timeout or a refused certificate answers `failed`,
+   with no reply, since the reply would fail the same way. An account that changed while the login was read,
+   as a switcher that writes the keychain first makes it, is never sent for, and one that changed while the
+   request was in flight drops the answer: either writes nothing and answers `unavailable` with
+   `reason: "account changed"`.
+6. Otherwise — no saved login, an expired login or a setup-token, a keychain failure, another `401` or `403`,
+   a redirect, a `5xx`, or a changed shape (a body that is not a JSON object, a window that is no object, or a
+   `utilization` that is missing, not a number, or outside 0-100, or a `resets_at` that does not parse) — the
+   fallback reply is taken, and `fallback` in the answer says why. A keychain failure other than no item, a timeout included, which is how
+   an unanswered prompt shows, leaves the keychain alone for a day; an answer the read could not use leaves
+   the endpoint alone for 30 minutes. A reply that spent and left no newer usable reading — `unwritten`,
+   `failed` after it started, or `unreadable` after it — makes every caller on the machine signed in to that
+   account answer `quiet` for the next half hour. A `settings.json` that is there and cannot be read stops the
+   fallback alone, since the run loads it, with `reason: "settings.json cannot be read"`; it never stops the
+   direct read, which loads no settings. A run that never started, such as `claude` refusing to spawn with
+   `ENOENT` or `EACCES`, answers `failed` with `spent: false` and buys no quiet.
+
+Every request counts toward the floor whatever its answer. The budget is shared with anything else on this
+machine that reads the same endpoint for the same account, such as cswap: aidrian's six an hour can add to a
+`429` that then holds that tool back too, and `claudeLimits: false` takes aidrian's share away.
+
+Each wait is a time in the account's state file: the `429` backoff (`until`), the no-plan day (`until` and
+`noPlanUntil`), another `4xx`'s 30 minutes (`until`), the keychain's day (`keychainUntil`), the direct read's
+30 minutes (`directUntil`) and the fallback's half-hour quiet (`fallbackUntil`). Deleting the state files,
+`rm ~/.cache/aidrian/anthropic-usage.*.json`, clears every one of them at once; a value more than a day ahead
+reads as none. A plan renewed after a `no-plan` answer therefore takes effect within a day, or at once after
+that delete.
 
 What it answers, and what each answer is worth. The command exits 0 for `read`, `none`, `fresh`,
-`refreshed`, `busy` and `quiet`, and 1 for every other answer:
+`refreshed`, `busy`, `backoff`, `floor` and `quiet`, and 1 for every other answer. `spent` says whether a reply
+was paid for, which only the fallback can do:
 
-| Answer | Exit | What it says |
-| --- | --- | --- |
-| `read`, `none` | 0 | `show` only: the reading on disk and its age, or that there is none |
-| `fresh` | 0 | younger than `--max-age`; nothing was run and nothing was spent |
-| `busy` | 0 | another refresh on this machine holds the lock; nothing was run and nothing was spent |
-| `quiet` | 0 | a run in the last half hour spent a reply and left no newer usable reading; nothing was run and nothing was spent, and `reason` names when the quiet ends |
-| `refreshed` | 0 | the exchange now holds a newer reading. The file is shared, so a session of this account can write it while a run is in flight: this says a newer reading is there, not who took it |
-| `unwritten` | 1 | the run was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
-| `unavailable` | 1 | nothing was run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), no checked `claude` or `node` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
-| `unreadable` | 1 | the file is there and holds no reading this can use — a link, another user's file or one with a second name (which the cockpit shows as no reading either), unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
-| `failed` | 1 | the run itself failed, or gave no reply inside its timeout, and both spent; or it never started, as `reason` names with the spawn error such as `ENOENT`, with `spent: false` |
+| Answer | Spent | Exit | What it says |
+| --- | --- | --- | --- |
+| `read`, `none` | no | 0 | `show`: the reading on disk and its age, or that there is none. From `refresh`, `none` is a direct read that answered no window that stands |
+| `fresh` | no | 0 | younger than `--max-age`; nothing was read, run or spent |
+| `busy` | no | 0 | another refresh on this machine holds the lock; nothing was read or run |
+| `backoff` | no | 0 | a `429`, a no-plan refusal or another `4xx` holds the direct read off, and `reason` names until when; nothing is asked and no reply taken |
+| `floor` | no | 0 | the direct read was sent less than ten minutes ago, by any caller; nothing was read or run |
+| `quiet` | no | 0 | a reply in the last half hour spent and left no newer usable reading; nothing was run, and `reason` names when the quiet ends |
+| `refreshed` | no, or yes | 0 | the exchange now holds a newer reading: from the direct read with `source: "usage"` and nothing spent, or from the reply with `source: "reply"` and one reply spent. The file is shared, so after a reply this says a newer reading is there, not who took it |
+| `no-plan` | no | 1 | the endpoint refused the organization's plan; nothing is asked and no reply taken for a day, and the row says `no plan` meanwhile |
+| `unwritten` | yes | 1 | the reply was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
+| `unavailable` | no | 1 | nothing was read or run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), another login is set (rule 2), the login's store is not that account's profile (`credential store differs from account file`), the login changed during the read (`account changed`), `settings.json` cannot be read for the fallback, the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), or no checked `claude` or `node` outside this checkout |
+| `unreadable` | no, or yes after a reply | 1 | the file is there and holds no reading this can use — a link, another user's file or one with a second name (which the cockpit shows as no reading either), unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
+| `failed` | no, or yes | 1 | the direct read got no answer, or another `4xx` (both free); or the reply failed, or gave no reply inside its timeout (both spent); or it never started, as `reason` names with the spawn error such as `ENOENT`, with nothing spent |
 
 The run is capped at one turn: print mode otherwise runs as many as it is asked for, and a `Stop` hook of
 this machine's own can ask for another, so a reading could cost any number of replies. A timeout ends a

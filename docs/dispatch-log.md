@@ -280,7 +280,7 @@ join is a hook's silence, not a merge proof, and the floor's proof is untouched.
 conservative direction, and the one residual of this join.
 
 **The read is bounded, and it fails open.** The window is the owed reader's: the last 512 KiB of `dispatch-log.jsonl`,
-never the rotated part, with its first line dropped, even a whole row that begins exactly on the tail's first byte, and the two readers share one read of it a stop rather than
+never the rotated part; a read that starts after the log's first byte drops its first line, even a whole row that begins exactly there, and the two readers share one read of it a stop rather than
 reading it twice. The reader answers no obligation when `telemetry.enabled` is `false`, which also means no closing row
 could have been written; when the log's path is no regular file, so a named pipe there makes no stop wait; when a line
 of the window does not parse, or the window holds no whole line; when the row is older than a day, which is how long
@@ -325,7 +325,7 @@ is the three fields the continuation store validates, with no repository name an
 reaches the model as words.
 
 **The read is bounded.** It falls on nearly every settled main-session stop, so the hook reads the last 512 KiB of
-`dispatch-log.jsonl` alone, never the rotated part, dropping its first line, even a whole row that begins exactly on the tail's first byte. An owed row of the last day, with the
+`dispatch-log.jsonl` alone, never the rotated part; a read that starts after the log's first byte drops its first line, even a whole row that begins exactly there. An owed row of the last day, with the
 rows after it, is far inside that window; one pushed out of it, or into the rotated part at `telemetry.maxMb`, yields no
 obligation, which is a missed reminder and never a false one. The log is opened once, non-blocking, and read only as a
 regular file on that same descriptor, so a named pipe at its path makes no stop wait on it.
@@ -426,7 +426,7 @@ when it begins at or after that offset of that file, so the watermark follows th
 their stamps: the Bash hook stamps a row before it appends it, so a shell call paused in between can append a row
 after the stop read the log with a time before, equal to or after any row that read held, and it is judged at the next
 settled stop all the same, while it is still in `dispatch-log.jsonl` and in the last 512 KiB of it that a stop reads,
-past its first row, since a row that begins exactly at the tail's first byte is dropped as if cut:
+past its first row when the log is over 512 KiB, since a read that starts after the log's first byte drops a row that begins exactly there as if cut:
 the stop reads that tail of the active log alone, so a row no stop read before the log rotated at `telemetry.maxMb` is
 in the rotated part, and one pushed out of the tail is before the read, and neither is ever judged, a missed send-back
 and never a false one. A stop takes the time a row must be fresh by after its read of the log, so a row appended while the
@@ -444,7 +444,8 @@ and the time of its own read of the log, never the file now at the log's path, s
 nothing, while a rotation or truncation between the two reads can still let the older stop overwrite the newer
 watermark. A watermark past the end of this
 read that was written before the read began, or whose time is unknown, is a file truncated since, even one grown back
-past the offset by then: it is a reset, and every row of the window is past it. A note's time is its stop's clock after
+past the offset by then: it is a reset, and every row of the window is past it. One that regrew to or past the offset before
+the read is read as the same file's watermark, and the fresh rows below it are skipped, a missed send-back. A note's time is its stop's clock after
 that stop's read, so a pre-truncation note whose stop took it late, or in the same millisecond, is taken as newer. A file that reuses the inode
 the watermark names, on a filesystem that records no birth time, reads as the same file: that needs the log to rotate
 twice between two stops of the session, and rows below the offset are then taken as judged. The watermark retires the
@@ -453,7 +454,7 @@ those is dropped. A filing route goes back only when no path refusal is missing,
 route in the batch is dropped unreported: with three routes outstanding, the stop reports the first and retires the
 other two. A blank final message retires the rows unsent. A stop an earlier check sent back first, a stop a hook caused, and a stop
 a background task holds judge nothing and leave the rows to the next settled stop, which judges them while they are
-still in that tail of the active log, past its first row, so a continuation a hook caused can
+still in that tail of the active log, past its first row when the read starts after byte zero, so a continuation a hook caused can
 finish unchecked, and its refusal shows only at a later settled stop, if one comes within the day. An unreadable
 watermark reads as none, which judges the day's rows again once.
 

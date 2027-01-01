@@ -500,7 +500,7 @@ async function draftStep(project, config, input, shared) {
 // still be overwritten): one written between this stop's read of the note and its write is overwritten, so the rows
 // between the two are judged once more at the next settled stop, a repeated send-back and never a missed one. The read is of
 // the active log alone and of its last 512 KiB, so a row rotated out, or pushed out of that tail, before any stop read it
-// is never judged, and a row that begins exactly at that tail's first byte is dropped as if cut. `unread` is ignored knowingly, as the owed read's is: the only
+// is never judged, and in a log over 512 KiB a row that begins exactly at that tail's first byte is dropped as if cut. `unread` is ignored knowingly, as the owed read's is: the only
 // channel this hook has is the log the read could not read. An unreadable watermark reads as none, which judges the
 // day's rows again, once.
 export async function handBackStep(project, config, input, shared) {

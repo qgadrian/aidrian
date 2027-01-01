@@ -93,8 +93,10 @@ const remotePart = (token) => ({ ...token, text: token.text.slice(SHELL_REMOTE.e
 
 // A write target as the shell reads a leading `~`: `~` and `~/x` are in the home folder, not in the shell's folder.
 // `~user` stays as written, and so does a token marked `literal`, cut from inside a word or built by this rule: the shell
-// expands `~` only at a word's start, so `-t~/x` and `of=~/x` name a folder called `~`. Accepted residual: the lexer drops quotes, so a quoted "~/x", a literal folder named `~`, reads the same.
-const isHomeWord = ({ text, literal = false }) => !literal && (text === '~' || text.startsWith('~/'));
+// expands `~` only at a word's start, so `-t~/x` and `of=~/x` name a folder called `~`, and never one the lexer marks
+// `quotedTilde`, as `"~/x"`, `'~'`, and `\~/x` are. Accepted residual: a partly quoted `~"/x"`, `~\/x`, or `""~/x`,
+// which bash and sh leave a folder named `~` and zsh expands, reads as the home folder.
+const isHomeWord = ({ text, literal = false, quotedTilde = false }) => !literal && !quotedTilde && (text === '~' || text.startsWith('~/'));
 // The home folder and the rest as spelled, with no `..` folded away, for a guard that reads where the system lands.
 export const expandHome = (token) => (isHomeWord(token) ? `${homedir()}${token.text.slice(1)}` : token.text);
 

@@ -39,8 +39,8 @@ export const bodies = {
     shared: 'f2f1e763a97c5727e11194e634028c45e189e39d58899bac06517f59a8267b21',
     delivered: '9608ac93bb12b5b99a98aef0a6c2ea6f16084a095a17a7887b59bd8df5520937' },
   autopilot: { url: new URL('./skill-bodies/autopilot.md', import.meta.url),
-    shared: '2514d4c5f2076c28e8b37ee8842388a32655241bd188688b711ee3a6b715c76d',
-    delivered: '98ce1b8034be6dec4bd11934cd16a882facacd207bf452411419ce601bfa9aa9' },
+    shared: 'ab163d7249a6c9eae45ff795379f069c9020dad7a95b18cb8b0bd702ac87fe82',
+    delivered: '2b250d4ec1c0c6f4406e2efe97e2384981864eca947b7877cd1855d7378aad3d' },
 };
 
 // The description OpenCode shows in place of the shared one. A human-facing surface does render it, read back from the

@@ -28,7 +28,8 @@ After the skill runs, run `status <n> --json` again; on `unanswered`, use the ou
 `unanswered` item with the command it prints in `owed`:
 each `defect` with `fix-now`, and each `minor` with `defer` and a `--reason`, or as a question to the Human.
 A `choice` is the Human's, as § Before `gh pr ready` says. An item that goes to the Human goes with its `ask` from
-`items <n> --json`: its question and the command template of every option. `owed` has one generic command and no
+`items <n> --json`: its question and the command template of every option, unless the Human already picked one in
+the dialog, which keeps its one filled command. `owed` has one generic command and no
 question, so it is never what the Human is handed for a decision. Then route each `fix-now` item to its owner as any other
 finding, by the `orchestration` skill's § 4, and push the fix with the next round.
 
@@ -50,7 +51,8 @@ Record each verdict with the item's command and `--by product-manager`, never `-
    on `<n>` and answer what it found, as § After the draft opens says, then `status` again.
 4. Any other non-zero exit, or reopened after the re-check: leave the draft. Report what is owed, each item by its
    title: a fix owed a re-check with its command and what its `outcomes` list, and an item owed the Human's decision
-   with its `ask` from `items <n> --json`, every option's command template, as below: the same end as an open product choice.
+   with its `ask` from `items <n> --json`, every option's command template, or the one filled command of an option
+   already picked in the dialog, as below: the same end as an open product choice.
    A fix re-checked `reopened` is owed a re-check again, so another re-check is the way on only while the fix is still
    coming: a finding that is real and deliberately not being fixed in this pull request is accepted unfixed instead,
    with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`,

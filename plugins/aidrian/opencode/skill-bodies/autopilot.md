@@ -83,7 +83,8 @@ Write a brief as well only when the Human asks for one or the session-length rem
 The report is for someone who saw none of the run: plain words, no internal labels, the Human and the AI by the
 start hook's names. In this order: what the run produced and the pull request link; what verification and which
 review rounds ran, and what each found; the decisions left for the Human, each with its options and the safest
-recommendation; what is still open, including findings no round closed and fixes the last round pushed that no
+recommendation, and each open product-feedback choice with its filled command once picked in the dialog, else
+every option's command from `items --json`; what is still open, including findings no round closed and fixes the last round pushed that no
 review has seen; and then the next step is the Human's: review the draft.
 
 **Never recommend a merge, or name one as the next step.** The shared skill's report rule is the same, and the

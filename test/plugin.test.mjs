@@ -2416,7 +2416,7 @@ test('each flow runs product feedback after its draft opens, and status and its 
     assert.match(list.slice(coverage), /Exit 2: [^.]*run [^.]*review round on (?:it|this head), then this section again from step 1/u);
   }
   assert.match(skill('pr-product-feedback/SKILL.md'), /\[references\/in-a-flow\.md\]\(references\/in-a-flow\.md\)/u);
-  assert.match(skill('autopilot/SKILL.md'), /each open product-feedback choice, with every option's command from `items --json`, and that this machine opted out/u);
+  assert.match(skill('autopilot/SKILL.md'), /each open product-feedback choice, with its filled command once picked, else every option's from `items --json`, and that this machine opted out/u);
 });
 
 test('pr-review-loop runs the step once more for unanswered engine replies, and none for a thread another machine posted', () => {

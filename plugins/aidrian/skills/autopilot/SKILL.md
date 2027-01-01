@@ -94,8 +94,8 @@ Write the brief first when checkpoints are allowed.
 
 ## Report
 
-Write for a reader who saw nothing of the run: plain words, no internal labels, and the Human and the AI
-by the start hook's names, never "you" or "I". In this order:
+Write for a reader who saw none of the run: plain words, no internal labels, the Human and the AI
+by the start hook's names. In this order:
 
 1. **What shipped**: pull request link and outcome: merged, manual merge only per § 4 step 2 with the reviewed head,
    or unmet prerequisites without recommending merge. Include the stop line of the `pr-merge-when-green` skill
@@ -104,8 +104,8 @@ by the start hook's names, never "you" or "I". In this order:
 2. **Checks**: verification and CI status, and the bot review state of each round:
    `received`, `already_present`, `timed_out`, `blocked_quota`, `round_limit`, `extension_ask`, or `no_reviewer`.
 3. **Decisions for the Human**: each parked decision, with its options and the safest recommendation; each quorum recommendation left waiting;
-   each open product-feedback choice, with every option's command from `items --json`, and that this machine opted out when `status` said so;
-   then each `decided_provisional`, with its reason, revisit trigger, and how it reverts.
+   each open product-feedback choice, with its filled command once picked, else every option's from `items --json`,
+   and that this machine opted out when `status` said so; then each `decided_provisional`, with its reason, revisit trigger, and how it reverts.
 4. **Left open**: findings closed as rare edge cases, each with its reason, findings still open at the cap,
    and fixes the last round pushed that no review has seen.
 5. **Next**: when a brief was written, its path and the resume line the `session-handoff` skill prints;

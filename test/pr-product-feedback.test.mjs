@@ -1895,6 +1895,22 @@ test('items prints for each open item a question and labels that record on the f
       }
       const own = run(t, r, words(filled(command)), {}, { env: {} });
       assert.equal(own.code, 0, `${command}: ${own.err.join('\n')}`);
+      // The placeholder arrives quoted, `'<why>'`: the skill has the whole quoted token replaced by one shell-quoted
+      // value (issue #1455), so a reason with an apostrophe and shell syntax reaches the CLI as one literal argument,
+      // which a value put inside the printed quotes does not.
+      if (command.includes("'<why>'")) {
+        const reason = 'it\'s "fine"; $HOME & `x` | *';
+        const quoted = `'${reason.replaceAll("'", "'\\''")}'`;
+        const argv = (line) => execFileSync('sh', ['-c', `set -- ${line}; printf '%s\\0' "$@"`], { cwd: r.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').slice(3, -1);
+        const whole = argv(command.replace("'<why>'", quoted));
+        assert.equal(whole[whole.indexOf('--reason') + 1], reason, `the whole quoted placeholder replaced: ${command}`);
+        let inner;
+        try { inner = argv(command.replace('<why>', quoted)); } catch { inner = null; }
+        assert.notDeepEqual(inner, whole, 'a value put inside the printed quotes is not the same argument');
+        const answered = run(t, r, whole, {}, { env: {} });
+        assert.equal(answered.code, 0, answered.err.join('\n'));
+        assert.ok(JSON.stringify(stored()).includes(JSON.stringify(reason).slice(1, -1)), `recorded word for word: ${command}`);
+      }
     }
   }
   // An id goes into those commands as it stands, so a record with any other text there is refused.

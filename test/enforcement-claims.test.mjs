@@ -157,7 +157,9 @@ test('the verified-question path runs through human_answer, which a session can 
   // Issue #1455: the session never runs the refused command to harvest its echo; attended, it asks first, then hands one
   // filled command per item, and the Human's acceptance of a reopened fix goes the same way.
   assert.doesNotMatch(flow, /the command the refusal prints/u);
-  assert.match(flow, /With the Human present, ask each decision first all the same, then hand one filled command per item for their own shell, as the skill's `references\/post-and-ask\.md` says/u);
+  // Review of #1511: asking is allowed on own-shell, recording is not, and the Human runs the commands in this checkout.
+  assert.match(flow, /With the Human present, ask each decision first all the same, with the verified question tool: asking is allowed here, and only recording is the Human's own shell's\. Then hand one filled command per item for their own shell, run from this same project checkout, whose remotes and state the command reads, as the skill's `references\/post-and-ask\.md` says/u);
+  assert.match(flow, /then hand the `accepted` command filled with their reason, for their own shell in this same project checkout\./u);
   assert.match(flow, /Leave limited posting there too, even in an attended run\./u);
   assert.match(flow, /On `human_answer` `own-shell` with the Human present, ask for that acceptance first, then hand the `accepted` command filled with their reason/u);
   assert.match(skill, /Never guess it, and never test it by running a command to see whether it is refused\./u);

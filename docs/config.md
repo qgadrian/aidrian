@@ -1634,8 +1634,11 @@ answer the [answer rule](hooks.md#bash-rules) can read, so no session can prove 
 names the host and says that asking again records nothing, and `answer`'s prints the command for the Human's own shell.
 `status --json` and `items --json` say the same before anything is asked, as `human_answer`: `session` where a verified
 question answer can be read here, and `own-shell` where it cannot. The text output of both prints one line on `own-shell`.
-On `own-shell`, an attended session still asks the Human each decision first, then hands one filled command per item for
-the Human's own shell: the pasted command records the decision, and the answer in the dialog records nothing.
+On `own-shell`, an attended session still asks the Human each decision first with a verified question tool, since asking
+is allowed there and only recording is not, then hands one filled command per item for the Human's own shell, each whole
+quoted placeholder such as `'<why>'` replaced by one shell-quoted value: the pasted command records the decision, and the
+answer in the dialog records nothing. The Human runs them from a shell in the same checkout, whose remotes the URL is
+held to and whose state the command reads.
 A post needs an unrestricted record at the current head and a fresh forge read that still
 shows a team change. Run limited posts and Human decisions in an independent shell.
 After a fix is pushed, `recheck` updates the item's `rechecked.head` and leaves `recorded_head` at the

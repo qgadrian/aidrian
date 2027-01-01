@@ -2784,16 +2784,28 @@ The subagent stop hook sends a subagent back for five causes, and its `stop` row
 `sent_back_for` ([dispatch-log.md](dispatch-log.md#stop-when-a-subagent-ends)). `aidrian report` counts the runs each
 cause sent back in its words, and `aidrian report health` names the leading one with its check.
 
-| Cause | The report's words | When | Check |
-| --- | --- | --- | --- |
-| `background` | background task | A background shell or agent it started still runs. | the [background check](#background-check) |
-| `missing_file` | missing file | Its last message presents a file as written that does not exist. | the [delivery check](#delivery-check) |
-| `handoff` | handoff file | A handoff file its brief named is not written, and it gave no report to write there. | the [delivery check](#delivery-check) |
-| `marker` | handoff marker | Its brief's `Handoff file:` marker names a path the hook cannot fill. | the marker check, part of the [delivery check](#delivery-check) section |
-| `evidence` | test claim with no run | Its report says a test command passed, with no finished run of its own that shows it. | the [evidence check](#check-runs) |
+| Cause | The report's words | When | Check | Lesson key |
+| --- | --- | --- | --- | --- |
+| `background` | background task | A background shell or agent it started still runs. | the [background check](#background-check) | `idle-with-children:<agent type>` |
+| `missing_file` | missing file | Its last message presents a file as written that does not exist. | the [delivery check](#delivery-check) | `sent-back:missing_file:<agent type>` |
+| `handoff` | handoff file | A handoff file its brief named is not written, and it gave no report to write there. | the [delivery check](#delivery-check) | `sent-back:handoff:<agent type>` |
+| `marker` | handoff marker | Its brief's `Handoff file:` marker names a path the hook cannot fill. | the marker check, part of the [delivery check](#delivery-check) section | `sent-back:marker:<agent type>` |
+| `evidence` | test claim with no run | Its report says a test command passed, with no finished run of its own that shows it. | the [evidence check](#check-runs) | `sent-back:evidence:<agent type>` |
 
 A send-back can have several causes, such as a missing file and a test claim at once. A row written before
-`sent_back_for` existed shows its send-back under `cause not recorded`.
+`sent_back_for` existed shows its send-back under `cause not recorded`, whose key is `delivery-check:<agent type>`.
+
+Each cause's lesson has that one key, built by `sendBackLesson` in `lib/lesson-signals.mjs`, and one inbox: the plugin's
+for an `aidrian:` agent, the project's for any other, and the plugin's for `background` whatever the agent.
+An agent's lesson goes to the inbox every project on the machine reads only when its ID proves it is the plugin's:
+Claude Code names a plugin's agents `<plugin>:<agent>` itself, and no project agent can take such a name. A Codex or
+OpenCode `aidrian-<name>` is a plain ID a project may define itself, which its host then loads in place of the
+plugin's, so its lesson, whose note names the project's paths, stays in the project's inbox.
+`delivery-check:<agent type>` is also the old key of `missing_file`, `handoff`, `marker`, and `evidence`, which shared it
+before each had its own: an inbox that holds a lesson under it, and none under the cause's own key, keeps that lesson.
+The stop hook itself files only two [automatic lessons](lessons.md#automatic-lessons): the delivery lesson, at a
+`missing_file` or `handoff` send-back, and the background lesson, at the stop the background cap lets end.
+`marker` and `evidence` have keys for the health view's problems, and no lesson the hook files.
 
 ## Background check
 

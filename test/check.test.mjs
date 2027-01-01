@@ -649,7 +649,19 @@ test('the OpenCode warning names a hooks file it could not read instead of dropp
   const host = { ...OPENCODE, capabilities: { ...OPENCODE.capabilities, setUp: () => true, sessionGuardsOption: () => ({ sessionGuards: 'off', unread: [] }) } };
   const invalid = path.join(dir, 'hooks.json');
   writeFileSync(invalid, '{ "hooks": ');
-  const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist']];
+  // Shapes that parse but that the list would read wrong, each written to its own file: a `hooks` array, a `hooks`
+  // string, a blocking hook with no command, and a blocking command that names no script.
+  const shaped = (name, hooks) => {
+    const file = path.join(dir, `${name}.json`);
+    writeFileSync(file, JSON.stringify({ hooks }));
+    return file;
+  };
+  const command = (text) => ({ PreToolUse: [{ matcher: 'Bash', hooks: [text === undefined ? { type: 'command' } : { type: 'command', command: text }] }] });
+  const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist'],
+    [shaped('array', []), 'its "hooks" is no object of events'], [shaped('string', 'hooks'), 'its "hooks" is no object of events'],
+    [shaped('groups', { PreToolUse: 'hook-bash.mjs' }), 'its PreToolUse entry is no list of groups that each list hooks'],
+    [shaped('no-command', command(undefined)), 'a PreToolUse hook has no command that names a script'],
+    [shaped('no-script', command('node "$PLUGIN/bin/aidrian" check')), 'a PreToolUse hook has no command that names a script']];
   for (const [manifest, why] of cases) {
     const [line] = unguardedWarnings({ env: {}, hosts: [host], root: '/', manifest });
     assert.ok(line.includes(` Which guards this copy of the plugin leaves unrouted there is unknown: its hooks file ${manifest} could not be read (${why}).`), line);

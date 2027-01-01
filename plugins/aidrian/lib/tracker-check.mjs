@@ -144,17 +144,40 @@ function guardsAsked(host, ask) {
 // This copy's hooks.json, which lists the hooks the guard lists below are read against.
 export const HOOKS_MANIFEST = fileURLToPath(new URL('../hooks/hooks.json', import.meta.url));
 
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const SCRIPT = /\/scripts\/([\w-]+\.mjs)(?:["'\s]|$)/u;
+
+// What is wrong with the event map of a hooks.json, `hooks`, or null: an object of events, each a list of groups, each
+// group an object with a list of hooks, and each hook of a blocking event a command that names its script. Only what
+// the list below reads is checked, so a shape it would read wrong is named and never taken for an empty inventory.
+function manifestProblem(hooks) {
+  if (!isObject(hooks)) return 'its "hooks" is no object of events';
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups) || !groups.every((group) => isObject(group) && Array.isArray(group.hooks) && group.hooks.every(isObject))) {
+      return `its ${event} entry is no list of groups that each list hooks`;
+    }
+    if (canBlock(event) && !groups.every((group) => group.hooks.every((hook) => typeof hook.command === 'string' && SCRIPT.test(hook.command)))) {
+      return `a ${event} hook has no command that names a script`;
+    }
+  }
+  return null;
+}
+
 // The blocking scripts of the hooks.json at `manifest`, as { scripts } with each { event, script } in the order it lists
 // them: each hook of an event whose exit 2 refuses what it runs on (lib/hook-result.mjs canBlock). A file that cannot be
-// read or holds no such list is { why }, so a caller says the read failed rather than naming no script as if none.
+// read, or that manifestProblem refuses, is { why }, so a caller says the read failed rather than naming no script as
+// if none.
 function blockingScripts(manifest) {
+  let hooks;
   try {
-    const { hooks } = JSON.parse(readFileSync(manifest, 'utf8'));
-    return { scripts: Object.entries(hooks).filter(([event]) => canBlock(event)).flatMap(([event, groups]) => groups.flatMap((group) =>
-      group.hooks.map((hook) => /\/scripts\/([\w-]+\.mjs)\b/u.exec(hook.command)?.[1]).filter(Boolean).map((script) => ({ event, script })))) };
+    ({ hooks } = JSON.parse(readFileSync(manifest, 'utf8')) ?? {});
   } catch (error) {
-    return { why: error instanceof SyntaxError ? 'it is no JSON document' : error?.code === 'ENOENT' ? 'it does not exist' : error instanceof TypeError ? 'it lists no hooks by event' : 'it could not be read' };
+    return { why: error instanceof SyntaxError ? 'it is no JSON document' : error?.code === 'ENOENT' ? 'it does not exist' : 'it could not be read' };
   }
+  const why = manifestProblem(hooks);
+  if (why) return { why };
+  return { scripts: Object.entries(hooks).filter(([event]) => canBlock(event)).flatMap(([event, groups]) =>
+    groups.flatMap((group) => group.hooks.map((hook) => ({ event, script: SCRIPT.exec(hook.command)[1] })))) };
 }
 
 // The blocking scripts of hooks.json no route of `host` runs on an install in `state`, in hooks.json's order, each

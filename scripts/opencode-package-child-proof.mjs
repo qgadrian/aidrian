@@ -124,7 +124,7 @@ async function run({ guarded, clean, rerun }) {
     if (failure) throw failure;
     const installed = globSync('cache/opencode/npm/git-*/*/node_modules/aidrian', { cwd: home });
     assert.equal(installed.length, 1);
-    for (const name of ['opencode/server.mjs', 'opencode/routes.mjs', 'opencode/bridge.mjs', `scripts/${childScript}`]) {
+    for (const name of ['opencode/server.mjs', 'opencode/routes.mjs', 'opencode/guard-rows.mjs', 'opencode/bridge.mjs', `scripts/${childScript}`]) {
       assert.ok(readFileSync(file(`${installed[0]}/${name}`)).equals(readFileSync(file(`source/plugins/aidrian/${name}`))));
     }
     const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);

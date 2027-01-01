@@ -1560,7 +1560,8 @@ call or a CLI, has no width and is walked once. `aidrian pr resolve` decides it 
   are: it shapes a walk, and decides nothing a pull request owes. `.aidrian.local.json` cannot set it.
 - It needs `review.visual.viewports`. Without them it has no effect, and `aidrian check` warns:
   `review.productFeedback.allWidths is set, but review.visual lists no viewports, so it has no effect`.
-- A file list gh cuts short, a rename, or a file with no change type counts as a match, as for `status`.
+- It judges gh's view as it is, reading no comparison: a file list gh cuts short, a rename, or a file with no change type
+  counts as a match. `status` matches against the whole comparison when it can read one, so it can clear where this matches.
 - The cost: the walk count is personas x tasks x widths. With the default 2 personas, 3 tasks each, and 3 widths, that is
   18 walks in place of 6. `maxPersonas` still caps the personas.
 
@@ -1707,7 +1708,7 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `off` | 0 | Neither branch turns it on, and this machine does not. |
 | `opted_out` | 0 | A branch turns it on, and this machine's `auto` is `false`. |
 | `no_file_lists` | 0 | `auto` is on with neither list, which is a config error too. |
-| `not_user_facing` | 0 | No changed file matches a branch's `review.productFeedback.files`, else its `review.visual.targets[].files`. A rename counts by its two paths, from the same whole file list auto-merge and the merge guard read; a list that read cannot make whole, or a file with no change type, counts as user-facing. |
+| `not_user_facing` | 0 | No changed file matches a branch's `review.productFeedback.files`, else its `review.visual.targets[].files`. When gh's view holds a rename or lists fewer files than it changed, `status` matches against GitHub's comparison of the pull request's base and head commits instead, the whole list auto-merge and the merge guard read: a rename counts by its two paths, and each file takes its change type from the comparison. A view it keeps as it is, because it holds no rename and lists every file, counts as user-facing when a file has no change type; so does a list the comparison cannot make whole. |
 | `nothing_open` | 0 | The record holds nothing owed. |
 | `state_dir` | 2 | The working copy's `state.dir` differs from the default branch's, and the record is read from it. |
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |

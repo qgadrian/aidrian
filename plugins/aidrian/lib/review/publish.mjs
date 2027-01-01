@@ -1092,10 +1092,19 @@ export function fillWithheld(remote, local) {
     for (const key of ['judge', 'stale_judge', 'human']) {
       if (isObject(entry[key]) && isObject(theirs[key]) && entry[key].at === theirs[key].at) fillKeys(entry[key], theirs[key]);
     }
+    const keys = ['round', 'earlier_round', 'id'];
     for (const kind of ['looping', 'drifting']) {
-      for (const each of Array.isArray(entry.signals?.evidence?.[kind]) ? entry.signals.evidence[kind] : []) {
-        fillKeys(each, matching(theirs.signals?.evidence?.[kind], each, ['round', 'earlier_round', 'id']), ['file', 'line', 'title']);
+      const posted = entry.signals?.evidence?.[kind];
+      for (const each of Array.isArray(posted) ? posted : []) {
+        fillKeys(each, matching(theirs.signals?.evidence?.[kind], each, keys), ['file', 'line', 'title']);
       }
+    }
+    // A looping entry the copy left out whole, a security finding's or its twin's (evidenceEntry), comes back from this
+    // machine's own entry of the same extension, in its order, when every entry the copy kept is one of this machine's.
+    const posted = entry.signals?.evidence?.looping;
+    const mine = theirs.signals?.evidence?.looping;
+    if (Array.isArray(posted) && Array.isArray(mine) && posted.length < mine.length && posted.every((each) => matching(mine, each, keys))) {
+      entry.signals.evidence.looping = mine.map((each) => posted.find((kept) => isObject(kept) && keys.every((key) => kept[key] === each[key])) ?? clone(each));
     }
   }
   if (isObject(remote.outcome) && isObject(local.outcome) && sameHead(remote.outcome.head, local.outcome.head) && remote.outcome.at === local.outcome.at) fillKeys(remote.outcome, local.outcome);

@@ -2830,7 +2830,9 @@ which the review step alone writes, are kept from the comment.
     security mark by its id and mint mark together, an index entry's fields, its recording reviewer included, from its
     own index entry, and a string outside a finding by its entry's head and time. A closed entry takes no finding's body
     or evidence. A round's finding fills from the same round of this machine's record (its head and date) alone, so it
-    gets back its own cut of the body, and a pass's finding never fills from a round. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
+    gets back its own cut of the body, and a pass's finding never fills from a round. A looping entry the copy left out
+    for a security finding comes back from this machine's entry of the same extension, when every entry the copy kept is
+    one of its own. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
     A private copy still passes the text checks, and a slice's contracts and cross-slice notes post whole or not at
     all: a pass whose holds or not_affected verdict lost its evidence, or a slice that lost its report, and that this
     machine's own same-head result does not fill, is not counted as finished, so it runs again here. Missing verdict

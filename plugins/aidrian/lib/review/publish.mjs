@@ -31,7 +31,7 @@ import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { FLOW_ID, NAME } from './config.mjs';
 import { fileAt } from './diff.mjs';
-import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
+import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure, twinMatch } from './findings.mjs';
 import { DEPTHS, ONLY_NON_BEHAVIOUR } from './plan.mjs';
 
 // The words that report a withholding, whatever matched: never the matched text, its pattern, or the list it is on.
@@ -749,11 +749,22 @@ function allowlisted(state, post, counter) {
     return out;
   };
   // An extension's looping or drifting evidence entry: its file and line only when its id names a finding the
-  // projection does not read as security (J1).
+  // projection does not read as security (J1), and no finding of that id is a twin, by any match, body included, of
+  // one it does: the entry pairs its finding with an earlier one in the same file, so the place would name the
+  // protected finding's file too. twinClosure pairs no body, so the body twin of a security finding is not marked.
+  const recorded = recordedFindings(state);
+  const nearProtected = new Map();
+  const twinsProtected = (id) => {
+    if (!nearProtected.has(id)) {
+      const mine = recorded.filter((finding) => finding.id === id);
+      nearProtected.set(id, [...placeless].some((secured) => mine.some((finding) => twinMatch(finding, secured))));
+    }
+    return nearProtected.get(id);
+  };
   const evidenceEntry = (head) => (source) => {
     if (!isObject(source)) return drop();
     const out = object(source, { round: int, earlier_round: int, id: findingId, match: word(new Set(['id', 'place', 'title', 'body'])), file: () => undefined, line: () => undefined, title: () => drop() });
-    const named = isFindingId(source.id) && known.has(source.id) && !secureIds.has(source.id);
+    const named = isFindingId(source.id) && known.has(source.id) && !secureIds.has(source.id) && !twinsProtected(source.id);
     if (named && typeof source.file === 'string' && path(head)(source.file)) {
       out.file = source.file;
       if (source.line !== undefined && source.line !== null) {
@@ -970,25 +981,42 @@ function uniqueVerdicts(verdicts) {
 // filled from `local`, this machine's own record: a finding's title, body, evidence, reasons, file, line, and security
 // mark by its id and mint mark together (Q2-A2), and a string outside a finding by the entry's own key, with the head and
 // the date it holds. A finding whose mint mark differs from this machine's finding of that id, or that has none, gets
-// nothing, so a restarted record that reuses an id, or another machine that minted the same id, gets nothing either. An
+// nothing, so a restarted record that reuses an id, or another machine that minted the same id, gets nothing either. A
+// round's finding fills from the same round of `local` alone, and a pass's never from a round (R1-1, R2-6). An
 // index entry fills from this machine's index entry alone, so it gets back its local `reviewer`, and a closed entry
 // never takes a finding's body or evidence. The security mark is set when either copy holds it. A pass the checks left
 // incomplete, a verdict's evidence or a slice's report, is marked (`evidenceWithheld`, `notesWithheld`) so the review
 // step runs it again. Returns `remote`.
 export function fillWithheld(remote, local) {
   if (!isObject(remote) || !isObject(local)) return remote;
-  const mine = new Map();
-  for (const finding of recordedFindings(local)) {
-    if (!isFindingId(finding.id) || !isMint(finding.mint)) continue;
-    const key = `${finding.id}:${finding.mint}`;
-    if (!mine.has(key)) mine.set(key, finding);
+  // Two sources that never cross. A round finding fills from the same round of this machine's record alone (the same
+  // head and date), so it gets back its own cut of the body, never a later pass's whole body; every other finding fills
+  // from this machine's pass results and index, never from a round, whose cut a pass would then post as its body.
+  const keyOf = (finding) => (isFindingId(finding?.id) && isMint(finding?.mint) ? `${finding.id}:${finding.mint}` : null);
+  const byKey = (findings) => {
+    const map = new Map();
+    for (const finding of findings) {
+      const key = keyOf(finding);
+      if (key && !map.has(key)) map.set(key, finding);
+    }
+    return map;
+  };
+  const listed = (findings) => (Array.isArray(findings) ? findings : []).filter(isObject);
+  const localRounds = listed(local.rounds);
+  const remoteRounds = listed(remote.rounds);
+  const mine = byKey(recordedFindings({ ...local, rounds: [] }));
+  const ownRound = new Map();
+  for (const round of remoteRounds) {
+    const same = localRounds.find((each) => sameHead(each.head, round.head) && each.at === round.at);
+    const theirs = byKey(listed(same?.findings));
+    for (const finding of listed(round.findings)) ownRound.set(finding, theirs.get(keyOf(finding)) ?? null);
   }
   const ownEntry = (entry) => {
     const own = isObject(local.index) && isFindingId(entry.id) ? local.index[entry.id] : null;
     return isObject(own) && isMint(entry.mint) && own.mint === entry.mint ? own : null;
   };
   const entries = new Set(Object.values(isObject(remote.index) ? remote.index : {}));
-  const ownFinding = (finding) => (isFindingId(finding.id) && isMint(finding.mint) ? mine.get(`${finding.id}:${finding.mint}`) : null);
+  const ownFinding = (finding) => (ownRound.has(finding) ? ownRound.get(finding) : keyOf(finding) ? mine.get(keyOf(finding)) : null);
   for (const finding of recordedFindings(remote)) {
     const own = entries.has(finding) ? ownEntry(finding) : ownFinding(finding);
     // A finding this machine never recorded is marked adopted, on this machine's record only (no posted copy keeps the

@@ -1399,6 +1399,29 @@ test('the posted copy keeps every match a looping evidence entry names, the body
   }
 });
 
+test('the posted copy: a looping entry whose finding twins a security finding by body posts no place', (t) => {
+  const { root, head } = checkout(t);
+  const pass = 'engine:codex-local';
+  const body = 'The refund handler trusts the client total before charging, so a crafted request settles a larger amount than the basket holds.';
+  const record = (earlier) => {
+    const state = sentinelRecord(head);
+    const later = { id: 'R2-4', mint: '00000004', title: 'Reader binds early', body, file: 'src/a.js', line: 35, severity: 'medium' };
+    state.passes[pass].list = [later];
+    state.rounds = [
+      { head, at: ISO, open: 1, findings: [{ id: 'R1-1', mint: '00000001', title: 'Refund total unchecked', body, file: 'src/a.js', line: 5, pass, ...earlier }] },
+      { head, at: ISO, open: 1, findings: [{ ...later, pass }] },
+    ];
+    state.extensions[0].signals.evidence = { looping: [{ round: 2, earlier_round: 1, id: 'R2-4', file: 'src/a.js', line: 35, match: 'body' }] };
+    return state;
+  };
+  const place = (state) => {
+    const [entry] = postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: checker(), root, names: [] }).copy.extensions[0].signals.evidence.looping;
+    return [entry.match, entry.file, entry.line];
+  };
+  assert.deepEqual(place(record({ severity: 'high', security: true })), ['body', undefined, undefined], 'the earlier finding is a security finding: its file is never named');
+  assert.deepEqual(place(record({ severity: 'medium' })), ['body', 'src/a.js', 35], 'no security finding on either side: the place stays');
+});
+
 test('a machine that builds on a higher-revision posted copy keeps every field the projection withheld, and a restarted record gets none', (t) => {
   const { root, head } = checkout(t);
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-fill-')));

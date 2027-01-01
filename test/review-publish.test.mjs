@@ -156,7 +156,32 @@ test('a round finding`s body cut inside a withheld phrase posts in no copy; this
   const posted = summaryBody(state, null, 'fix_required', { reading: PRIVATE, checker: checker() });
   assert.doesNotMatch(JSON.stringify(stateFromComment(posted, 7)), /Confidential/u);
   const filled = fillWithheld(structuredClone(copy), state);
-  assert.ok(filled.rounds[0].findings[0].body.startsWith(cut), 'this machine`s own record fills the body back');
+  assert.equal(filled.rounds[0].findings[0].body, cut, 'this machine`s own round fills its own cut back, never the pass`s whole body');
+  assert.equal(filled.passes.p.list[0].body, body, 'and the pass its whole body');
+});
+
+test('a pass finding this machine keeps only in a round gets no body from the round`s cut', () => {
+  const head = 'a'.repeat(40);
+  const checker = () => textChecker({ context: CONTEXT, words: [], patterns: ['Confidential Project Juniper'] });
+  const pad = 'The remote reader binds the request early. '.repeat(13).padEnd(580, '.');
+  const body = `${pad} Confidential Project Juniper ships through this reader.`;
+  const cut = body.slice(0, 600);
+  const finding = { id: 'R1-1', mint: '0123abcd', title: 'The reader binds early', body, file: null, line: null, severity: 'medium' };
+  const state = {
+    ...emptyState(7, 'o/r'), revision: 3,
+    rounds: [{ head, at: '2027-01-01T00:00:00Z', open: 1, findings: [{ id: 'R1-1', mint: '0123abcd', title: finding.title, file: null, line: null, severity: 'medium', pass: 'p', body: cut }] }],
+    planNote: { head, passes: { p: { stage: 'independent', reviewer: 'codex-local', security: false } }, pairs: [] },
+    passes: { p: { head, reviewer: 'codex-local', findings: 1, open: 1, list: [finding] } },
+  };
+  const { copy } = postedCopy(state, { reading: PRIVATE, checker: checker() });
+  // A pass that no longer lists the finding on this machine: the pass in the copy gets no body from the round`s cut,
+  // which its next posted copy would publish as the pass`s own.
+  const local = structuredClone(state);
+  local.passes.p.list = [];
+  const adopted = fillWithheld(structuredClone(copy), local);
+  assert.equal(adopted.passes.p.list[0].body, undefined, 'no pass body from a round');
+  assert.equal(adopted.rounds[0].findings[0].body, cut);
+  assert.doesNotMatch(JSON.stringify(stateFromComment(summaryBody(adopted, null, 'fix_required', { reading: PRIVATE, checker: checker() }), 7)), /Confidential/u);
 });
 
 test('what reports a withholding names no matched word, no pattern, no text around it, and no list', (t) => {

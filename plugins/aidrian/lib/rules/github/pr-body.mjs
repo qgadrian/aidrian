@@ -32,7 +32,7 @@ import path from 'node:path';
 
 import { loadConfig } from '../../config.mjs';
 import { forgeFor } from '../../forges/index.mjs';
-import { allMayStillRun, claimFacts, claimProblem, passClaims, readCheckRuns, unsupportedClaims } from '../../check-runs.mjs';
+import { claimFacts, claimProblem, passClaims, readCheckRuns, unsupportedClaims } from '../../check-runs.mjs';
 import { runGit } from '../../git.mjs';
 import { headings, sectionItems, unfencedLines } from '../../markdown-sections.mjs';
 import { findProject, projectCheckouts, stateDir } from '../../project.mjs';
@@ -639,8 +639,7 @@ function judgeEvidence(body, call, { config, project, folder, readRuns, listOpen
     return deny(`${claimProblem(missing, runs, { where: 'the `## Tests run` section', byTree: true })} ` +
       `Unverified lines: ${missing.map(({ clause }) => `"${excerpt(clause)}"`).join(', ')}.\n\n${facts.join(' ')}`);
   }
-  const going = allMayStillRun(missing, runs, claimTree);
-  return deny(`${claimProblem(missing, runs, { where: 'the `## Tests run` section', byTree: true, going })} The run must be of the files of HEAD ` +
+  return deny(`${claimProblem(missing, runs, { where: 'the `## Tests run` section', byTree: true })} The run must be of the files of HEAD ` +
     `(tree ${String(treeAt('HEAD') ?? 'unknown').slice(0, 12)}), or of the commit the line names, such as "at <commit id>". ` +
     `Unclaimed lines: ${missing.map(({ clause }) => `"${excerpt(clause)}"`).join(', ')}.\n\nWhat the record shows: ${facts.join(' ')}`);
 }

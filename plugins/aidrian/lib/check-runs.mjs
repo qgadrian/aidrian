@@ -570,10 +570,6 @@ export function outputText(output, persisted = null) {
   return typeof persisted.after === 'string' && persisted.after !== '' ? `${tail}\n${persisted.after}` : tail;
 }
 
-// A record key of a run that records its own end: `aidrian test changed` keeps its own words in the key, while
-// `aidrian test run -- <command>` is keyed by `<command>` alone.
-const SELF_RECORDED_KEY = /\baidrian test changed\b/u;
-
 // The rows a finished shell call adds, one a test run on its top level: `exitZero` as runStatus takes it, before the
 // line's own reach, and `persisted` as outputText takes it. `tree` reads a folder's trees (workingTree), once a folder;
 // a row whose trees git cannot give keeps them null, so a claim it cannot support names why, and a run whose folder is
@@ -602,16 +598,10 @@ export function checkRows({
     const verdict = runStatus(own, exitZero && carries);
     // `aidrian test changed` and `aidrian test run`, whose own words the key leaves out, state the exit last: a nonzero
     // one rules a pass out where a pipe hid the real status. A zero proves nothing, since a test can print the line too.
-    const states = SELF_RECORDED_KEY.test(key) || /\btest\s+run\s+--/u.test(shellPlain(command));
+    const states = /\baidrian test changed\b/u.test(key) || /\btest\s+run\s+--/u.test(shellPlain(command));
     const hidden = !(exitZero && carries) && states && Number([...text.matchAll(/^aidrian test (?:changed|run): exit (\d+)/gmu)].at(-1)?.[1] ?? 0) !== 0;
     const status = verdict !== 'passed' ? verdict : hidden ? 'failed' : exitNonzero ? 'unjudged' : verdict;
     const row = { at, agentId, command: key, tree: full, trackedTree, untrackedCode, status, pass: own.pass, fail: own.fail };
-    // A row with no verdict and no counts may be of a run still going, and says what claimFacts needs to tell: `records`,
-    // the run records its own end, which a key of `aidrian test run --` cannot show; `exitNonzero`, the call ended.
-    if (status === 'unjudged' && own.pass === null && own.fail === null) {
-      if (states) row.records = true;
-      if (exitNonzero) row.exitNonzero = true;
-    }
     if (typeof agentId === 'string' && agentId.trim() && validTurnId(turnId)) row.turnId = turnId;
     return [folder === null ? { ...row, folder: UNKNOWN_FOLDER } : row];
   });
@@ -1159,21 +1149,23 @@ export function unsupportedClaims(claims, runs, { tree = null } = {}) {
   return claims.filter((claim) => claim.unresolved || !runs.some((run) => supports(run, claim, tree)));
 }
 
+// The wrapper runs its words with no shell, so a setting the command was written with goes before `aidrian`, whose
+// environment the command inherits; the record key leaves the setting out either way.
+const WRAPPED = '`aidrian test run -- <command>`, with any `NAME=value` setting before `aidrian`, as `CI=1 aidrian test run -- npm test`';
 // What a pull request body is told of a run no foreground call can hold. A subagent's own report is not told it: the row
 // that command writes names no agent, so it does not support that report.
-const OUTLASTS = 'For a run that outlasts the host\'s limit on one call, start `aidrian test run -- <command>` in the background: it records its own result as it ends.';
+const OUTLASTS = `For a run that outlasts the host's limit on one call, start ${WRAPPED}, in the background: it records its own result as it ends.`;
 
 // What a report is told about `missing` claims: what was looked for and what the record holds. `byTree` says the claims
-// are held to a tree, so a run whose folder is unknown is one to run again. `going` says every claim's nearest run may
-// still be going (allMayStillRun), so the facts' wait is the one step and the lead to run the command again is left out.
-export function claimProblem(missing, runs, { where, byTree = false, going = false }) {
+// are held to a tree, so a run whose folder is unknown is one to run again.
+export function claimProblem(missing, runs, { where, byTree = false }) {
   const unresolved = missing.filter((claim) => claim.unresolved);
   if (unresolved.length) {
     const ordinary = missing.filter((claim) => !claim.unresolved);
     return `${where} contains ${unresolved.length} unverified test-claim occurrence(s): ` +
       `${[...new Set(unresolved.map((claim) => claim.unresolved))].join(', ')} association. ` +
       'A matching ordinary run cannot verify an ambiguous or literal occurrence. State an independent direct claim with its own finished-run evidence.' +
-      (ordinary.length ? ` ${claimProblem(ordinary, runs, { where, byTree, going })}` : '');
+      (ordinary.length ? ` ${claimProblem(ordinary, runs, { where, byTree })}` : '');
   }
   const named = [...new Set(missing.map(({ key }) => `\`${key}\``))].join(', ');
   const held = runs.filter((run) => missing.some(({ key }) => run.command === key));
@@ -1204,9 +1196,9 @@ export function claimProblem(missing, runs, { where, byTree = false, going = fal
     : '';
   return `${where} says ${named} passed, but no run of it that a shell call finished with a pass, ${stated}` +
     `is on this session's record. ${record}${unread}${untracked}${unknown}${changed} Quote only output a tool returned in this session; a run stopped or still running ` +
-    'is "not finished", never a result, and a CI result is quoted from the checks the forge shows.' +
-    (going ? '' : ' To get a result, run the command in the foreground to its end, or `aidrian test changed` for the test files this change touches.') +
-    (byTree && !going ? ` ${OUTLASTS}` : '');
+    'is "not finished", never a result, and a CI result is quoted from the checks the forge shows. ' +
+    'To get a result, run the command in the foreground to its end, or `aidrian test changed` for the test files this change touches.' +
+    (byTree ? ` ${OUTLASTS}` : '');
 }
 
 // The facts of the recorded run nearest to a claim no run supports at `tree`: a pass of the command there, else one of
@@ -1218,43 +1210,26 @@ const CITE = 'Cite one finished run: its command as written in the call that ran
 const CITE_UNCOUNTED = 'Cite it with no count: its command as written in the call that ran it, and its commit.';
 const NO_COMMIT = 'Commit the files it ran on and cite that commit, or run it at the commit you cite.';
 const NO_CITE = 'Report that outcome, or get a passing run.';
-// A run whose call came back with no counts and no exit 0 may still be going, and what gets its result on record: wait
-// for a run that records its own end, or run the command again as one. The end lines are what test-run.mjs prints.
-const NO_RESULT = "its call returned with no counts and no exit 0, as a call does when the host moves its run to the background at the call's time limit, so that run may still be going";
-const WAIT_OWN = (name) => `Wait until the host says that run ended and its last line reads \`aidrian test ${name}: exit 0, recorded as passed …\`, then run this gh command again; a second run started meanwhile only slows the first.`;
-const RERUN_RECORDED = 'Such a run records nothing when it ends: run it as `aidrian test run -- <the command as written>`, wait until its last line reads `aidrian test run: exit 0, recorded as passed …`, then run this gh command again.';
+// A run at the claim's tree with no verdict and no counts may be one whose call came back before it ended. The record
+// cannot tell whether it ended, or whether it records its own end, so the wait is a step only the agent, who saw the
+// host's word and the command, can choose. The end lines are what test-run.mjs prints.
+const NO_RESULT = "no counts or exit 0 establish a pass, and its call may have come back before its run ended, as one does when the host moves a run to the background at the call's time limit";
+const WAIT = 'If the host says that run is still going and it records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, ' +
+  'wait until its last line reads `aidrian test changed: exit 0, recorded as passed …` or `aidrian test run: exit 0, recorded as passed …`, then run this gh command again. ' +
+  'Otherwise, report that outcome, or get a passing run.';
 // Why a run is at no commit whatever git holds, and what to do about it, or null for any other run.
 function placeless(run) {
   if (unplaced(run)) return { fact: 'its folder could not be told from its command', advice: RUN_PLACED };
   return run.filesChanged ? { fact: 'its files changed while it ran', advice: RUN_STILL } : null;
 }
-// Whether a row is of a call that came back with no counts and no exit, in a known folder whose files held still: its
-// run may still be going, so the one step is to wait for it or for a run that records its end.
-function mayStillRun(run) {
-  const counted = typeof run.pass === 'number' || typeof run.fail === 'number';
-  return run.status === 'unjudged' && !counted && !run.exitNonzero && !placeless(run);
-}
-const passed = (run) => run.status === 'passed' && run.pass !== 0;
-// The recorded run nearest to a claim of `key` at `tree`, or undefined: see claimFacts.
-function nearestRun(key, runs, tree) {
+export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => null, named = () => null }) {
+  if (unresolved) return `this occurrence is unverified (${unresolved} association), not a failed run. State an independent direct claim with its own evidence.`;
   const own = runs.filter((run) => run.command === key);
+  const passed = (run) => run.status === 'passed' && run.pass !== 0;
   const runner = key.split(' ')[0];
   const others = runs.filter((run) => run.command !== key && run.command.split(' ')[0] === runner);
   const passedHere = (run) => passed(run) && atTree(run, tree);
-  return own.findLast(passedHere) ?? others.findLast(passedHere) ?? own.findLast((run) => passed(run) && !placeless(run)) ?? own.at(-1);
-}
-// Whether every claim's nearest run may still be going, so a deny names only the wait its facts give. `treeOf(claim)`
-// is the tree the claim is held to.
-export function allMayStillRun(claims, runs, treeOf) {
-  return claims.length > 0 && claims.every((claim) => {
-    if (claim.unresolved) return false;
-    const nearest = nearestRun(claim.key, runs, treeOf(claim));
-    return nearest !== undefined && mayStillRun(nearest);
-  });
-}
-export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => null, named = () => null }) {
-  if (unresolved) return `this occurrence is unverified (${unresolved} association), not a failed run. State an independent direct claim with its own evidence.`;
-  const nearest = nearestRun(key, runs, tree);
+  const nearest = own.findLast(passedHere) ?? others.findLast(passedHere) ?? own.findLast((run) => passed(run) && !placeless(run)) ?? own.at(-1);
   if (!nearest) {
     return 'the record holds no finished run of it: a run in the background with no `aidrian test run --` before it, inside ' +
       `\`sh -c\` or \`$( )\`, or in another session leaves no row. ${NO_CITE}`;
@@ -1270,10 +1245,7 @@ export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => n
     commit ? `at commit ${commit}` : unfound,
     ...(nearest.pass === 0 ? ['it recorded zero passes, which supports no pass'] : []),
   ];
-  if (mayStillRun(nearest)) {
-    const changed = SELF_RECORDED_KEY.test(nearest.command);
-    return `${[...facts, NO_RESULT].join('; ')}. ${changed || nearest.records ? WAIT_OWN(changed ? 'changed' : 'run') : RERUN_RECORDED}`;
-  }
+  if (nearest.status === 'unjudged' && !held && !placeless(nearest) && atTree(nearest, tree)) return `${[...facts, NO_RESULT].join('; ')}. ${WAIT}`;
   if (nearest.status === 'unjudged') {
     facts.push(held ? 'the command exited nonzero despite passing counts' : 'no counts or confirmed successful exit establish a pass');
   }

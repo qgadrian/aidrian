@@ -630,31 +630,27 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
   }
 
   // A call that came back before its run ended, as one the host moved to the background at its time limit, leaves a row
-  // with no counts and no exit 0: the deny says that run may still be going and names the one step that clears it. The
-  // same gh command then passes once that run's own passing row lands.
-  const noResult = "its call returned with no counts and no exit 0, as a call does when the host moves its run to the background at the call's time limit, so that run may still be going";
-  const waitOwn = (name) => `Wait until the host says that run ended and its last line reads \`aidrian test ${name}: exit 0, recorded as passed …\`, then run this gh command again; a second run started meanwhile only slows the first.`;
-  // The lead every other Tests run deny gives, which would start the second run the wait warns against.
+  // at HEAD's tree with no counts and no exit 0: the deny says that run may still be going, and names the wait for a run
+  // that records its own end beside the usual steps. The same gh command passes once that run's own passing row lands.
+  const noResult = "no counts or exit 0 establish a pass, and its call may have come back before its run ended, as one does when the host moves a run to the background at the call's time limit";
+  const wait = 'If the host says that run is still going and it records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, ' +
+    'wait until its last line reads `aidrian test changed: exit 0, recorded as passed …` or `aidrian test run: exit 0, recorded as passed …`, then run this gh command again. ' +
+    'Otherwise, report that outcome, or get a passing run.';
+  // The usual steps stay, for a run the host did not say is going: the record cannot tell.
   const lead = 'To get a result, run the command in the foreground to its end';
-  // The background-run advice, which would start a second run as well.
-  const outlasts = 'For a run that outlasts the host';
-  const rerunRecorded = 'Such a run records nothing when it ends: run it as `aidrian test run -- <the command as written>`, wait until its last line reads `aidrian test run: exit 0, recorded as passed …`, then run this gh command again.';
-  for (const [command, advice, fields] of [['npm test', rerunRecorded, {}], ['aidrian test changed', waitOwn('changed'), {}],
-    ['npm test', waitOwn('run'), { records: true }]]) {
+  const outlasts = 'start `aidrian test run -- <command>`, with any `NAME=value` setting before `aidrian`, as `CI=1 aidrian test run -- npm test`, in the background';
+  for (const command of ['npm test', 'aidrian test changed']) {
     const line = `- \`${command}\`: 12 pass`;
-    const going = [run({ command, status: 'unjudged', pass: null, fail: null, ...fields })];
+    const going = [run({ command, status: 'unjudged', pass: null, fail: null })];
     const reason = judge(line, going) ?? '';
     assert.match(reason, new RegExp(`^Blocked: the \`## Tests run\` section says \`${command}\` passed, but no run of it`, 'u'), 'the first sentence the dispatch log keys on stays');
-    assert.ok(reason.includes(`unjudged, no counts; at commit ${head}; ${noResult}. ${advice}`), reason);
-    assert.ok(!reason.includes(noCite) && !reason.includes(cite), reason);
-    assert.ok(!reason.includes(lead), `${command}: the wait is the one step: ${reason}`);
-    assert.ok(!reason.includes(outlasts), `${command}: the wait starts no background run: ${reason}`);
+    assert.ok(reason.includes(`unjudged, no counts; at commit ${head}; ${noResult}. ${wait}`), reason);
+    assert.ok(!reason.includes(cite), reason);
+    assert.ok(reason.includes(lead) && reason.includes(outlasts), `${command}: the usual steps stay: ${reason}`);
     assert.equal(judge(line, [...going, run({ command })]), null, `${command}: the same gh command passes once the run's passing row lands`);
   }
-  // A claim whose nearest run is not going keeps the lead, though another claim's run is.
-  const mixed = judge('- `npm test`: 12 pass\n- `node --test`: 3 pass', [run({ status: 'unjudged', pass: null, fail: null }), run({ command: 'node --test', status: 'failed', pass: 2, fail: 1 })]) ?? '';
-  assert.match(mixed, /Unclaimed lines: "- `npm test`: 12 pass", "- `node --test`: 3 pass"/u, 'both claims are judged');
-  assert.ok(mixed.includes(noResult) && mixed.includes(lead) && mixed.includes(outlasts), mixed);
-  const failed = judge('- `npm test`: 12 pass', [run({ status: 'failed', pass: 11, fail: 1 })]) ?? '';
-  assert.ok(failed.includes(lead) && failed.includes(outlasts), `a failed run keeps the lead and the background-run advice: ${failed}`);
+  // A run at another tree is told no wait: its end clears no claim at HEAD.
+  const elsewhere = judge('- `npm test`: 12 pass', [run({ status: 'unjudged', pass: null, fail: null, tree: firstTree, trackedTree: firstTree })]) ?? '';
+  assert.ok(elsewhere.includes(`unjudged, no counts; at commit ${first}; no counts or confirmed successful exit establish a pass. ${noCite}`), elsewhere);
+  assert.ok(!elsewhere.includes('still going'), elsewhere);
 });

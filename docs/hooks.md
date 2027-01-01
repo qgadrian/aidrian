@@ -4085,19 +4085,18 @@ Two checks read it:
   count, cite it with none. For one whose
   commit was not found, it says to commit the files it ran on and cite that commit, or run it at the commit cited. For
   one whose folder is unknown, it says so in place of the commit, and to run it again with a literal absolute path. For
-  an unjudged one with no counts and no nonzero exit in a known folder whose files did not change, as when the call
-  came back before its run ended because the host moved the run to the background at the call's time limit, it says
-  that run may still be going, and names the one step that gets its result on record: for a run that records its own
-  end, `aidrian test changed` or a command started as `aidrian test run -- <command>` (its row holds `records: true`,
-  since its key is the wrapped command alone), wait until the host says the run ended with the line
+  an unjudged one with no counts at the claim's files, in a known folder whose files did not change, it says no counts
+  or exit 0 establish a pass, and that its call may have come back before its run ended, as when the host moves a run
+  to the background at the call's time limit. The record cannot tell whether that run ended, or whether it records its
+  own end, so the deny leaves that step to the agent, which saw what the host said: if the run is still going and
+  records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, wait until its last line reads
   `aidrian test changed: exit 0, recorded as passed …` or `aidrian test run: exit 0, recorded as passed …`, then run
-  the gh command again; for any other command, run it as `aidrian test run -- <the command as written>` and wait for
-  its `aidrian test run: exit 0, recorded as passed …` line. When every such claim's run may still be going, the deny
-  leaves out its lead to run the command in the foreground and its advice to start a run that outlasts the host in the
-  background, so the wait is its one step. The same gh command passes
-  once that run's passing row lands. A row whose call ended with a nonzero exit holds `exitNonzero: true` and is of no
-  run still going. For any other, as a failed or unjudged one, one of zero passes, or none, it says to report that
-  outcome or get a passing run. The run's record key only names it, since a key drops quotes and a long one is cut.
+  the gh command again; otherwise report that outcome, or get a passing run. The deny's usual steps stay beside it, and
+  the same gh command passes once that run's passing row lands. An unjudged one at other files gets no wait, since its
+  end clears no claim here. Where the deny advises the wrapper, it shows a setting before `aidrian`, as
+  `CI=1 aidrian test run -- npm test`, since the wrapper runs its words with no shell.
+  For any other, as a failed or unjudged one, one of zero passes, or none, it says to report that outcome or get a
+  passing run. The run's record key only names it, since a key drops quotes and a long one is cut.
 - The evidence check of the subagent stop hook reads the subagent's final report the same way, at any tree, against its
   own rows since its run started: a run of the session or of another agent is that one's to report. The report is
   read in one pass over its lines, with fences found as the body rule finds them. A machine handoff's JSON, a
@@ -4147,7 +4146,9 @@ aidrian test changed                 # records itself the same way
   with the command's status: 128 plus the signal's number after a signal, 127 or 126 when it could not start.
 - It refuses, with exit 2 and nothing run, words that are not one test run by the project's config, a command that moves
   to another folder, as `env -C <folder>` does (start aidrian there instead), and a node given options of its own. So no
-  `&&`, `sh -c`, or `VAR=value` works after the `--`: put `env VAR=value` there, or set the variable before `aidrian`.
+  `&&`, `sh -c`, or `VAR=value` works after the `--`: put `env VAR=value` there, or set the variable before `aidrian`,
+  as `CI=1 aidrian test run -- npm test`, the form the refusal names. Either is keyed as the plain command, `npm test`,
+  as a call of `CI=1 npm test` is.
 - A command that ended by itself adds one row, under the plain command's words, so a line of a pull request body may
   name either form. A signal, a failed start, or the end of aidrian itself adds none, and a nonzero exit never passes.
 - The files' tree is read before and after. When it changed, the row has `filesChanged: true` and no tree, so it supports

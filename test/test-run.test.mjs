@@ -12,7 +12,7 @@ import test, { after } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 
 import { gateDenial } from '../plugins/aidrian/lib/agent-gates.mjs';
-import { checkRows, claimFacts, claimProblem, statedTrees, treelessRun, unsupportedClaims, workingTree } from '../plugins/aidrian/lib/check-runs.mjs';
+import { checkRows, claimFacts, claimProblem, statedTrees, testRuns, treelessRun, unsupportedClaims, workingTree } from '../plugins/aidrian/lib/check-runs.mjs';
 import { DETECT_VARS, IDENTITY_VARS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 import { runTest, runToEnd } from '../plugins/aidrian/lib/test-run.mjs';
@@ -67,7 +67,7 @@ function sink() {
 function child({ stdout = '', stderr = '', status = 0, signal = null, error = null, stays = false, during = () => {} } = {}) {
   const calls = [];
   const spawn = (file, args, options) => {
-    calls.push({ file, args, shell: options.shell, cwd: options.cwd, gitDir: options.env.GIT_DIR, filter: options.env.GIT_CONFIG_VALUE_1 });
+    calls.push({ file, args, shell: options.shell, cwd: options.cwd, gitDir: options.env.GIT_DIR, filter: options.env.GIT_CONFIG_VALUE_1, ci: options.env.CI });
     const made = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
     setImmediate(async () => {
       if (error) {
@@ -315,7 +315,7 @@ test('a foreground run the hook records a second time backs the same claims, and
   assert.equal(judge('`npm run check`: 7/7 pass', 'twice'), null);
   assert.equal(judge('`aidrian test run -- npm run check`: 7/7 pass', 'twice'), null, 'quoted as it was started');
   const denied = judge('`npm run check`: 8/8 pass', 'twice');
-  assert.match(denied, /start `aidrian test run -- <command>` in the background: it records its own result as it ends/u);
+  assert.match(denied, /start `aidrian test run -- <command>`, with any `NAME=value` setting before `aidrian`, as `CI=1 aidrian test run -- npm test`, in the background: it records its own result as it ends/u);
   assert.match(judge('`npm run check`: 7/7 pass', 'nobody'), /a run in the background with no `aidrian test run --` before it/u);
   const claim = { clause: 'c', key: 'npm test', counts: [], commits: [] };
   assert.doesNotMatch(claimProblem([claim], [], { where: 'Your report' }), /aidrian test run/u, 'its row names no agent, so it backs no subagent\'s report');
@@ -406,14 +406,29 @@ test('the installed command runs a real test in its own process, and aidrian tes
   assert.match(changed.stdout, /\nℹ pass 3\nℹ fail 0\n$/u);
   assert.deepEqual(recorded('changed').map(({ command, status, pass, untrackedCode }) => [command, status, pass, untrackedCode]), [['aidrian test changed --base HEAD', 'passed', 3, ['new.test.mjs']]]);
 
-  // The end line a pull request body deny tells an agent to wait for is the one each command prints as it passes.
-  const waitFor = (key, fields = {}) => {
-    const going = { command: key, status: 'unjudged', pass: null, fail: null, tree: 't', trackedTree: 't', untrackedCode: [], ...fields };
-    const said = claimFacts({ key, counts: [], commits: [] }, [going], { tree: 't', commitOf: () => 'abc' });
-    return /its last line reads `([^`]+) …`/u.exec(said)?.[1];
-  };
-  for (const [key, stderr, fields] of [['aidrian test changed --base HEAD', changed.stderr], ['node --test', ran.stderr], ['node --test', ran.stderr, { records: true }]]) {
-    const line = waitFor(key, fields);
-    assert.ok(line && stderr.split('\n').some((each) => each.startsWith(`${line} `)), `${key}: ${line}\n${stderr}`);
+  // The end lines a pull request body deny tells an agent to wait for are the ones each command prints as it passes.
+  const going = { command: 'node --test', status: 'unjudged', pass: null, fail: null, tree: 't', trackedTree: 't', untrackedCode: [] };
+  const said = claimFacts({ key: 'node --test', counts: [], commits: [] }, [going], { tree: 't', commitOf: () => 'abc' });
+  const lines = [...said.matchAll(/`(aidrian test \w+: exit 0, recorded as passed) …`/gu)].map((each) => each[1]);
+  assert.equal(lines.length, 2, said);
+  for (const [line, stderr] of [[lines[0], changed.stderr], [lines[1], ran.stderr]]) {
+    assert.ok(stderr.split('\n').some((each) => each.startsWith(`${line} `)), `${line}\n${stderr}`);
   }
+});
+
+test('a test command written with a setting runs through the wrapper with the setting before aidrian, as the deny shows', async () => {
+  // The form every deny names, `CI=1 aidrian test run -- npm test`: the setting reaches the command through aidrian's
+  // environment, and the hook and the wrapper key the run as the claim does.
+  const ran = await run(['--', 'npm', 'test'], { session: 'prefixed', env: { ...claude('prefixed'), CI: '1' }, stdout: PASSED });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(ran.calls[0].ci, '1');
+  assert.deepEqual(recorded('prefixed').map(({ command, status }) => [command, status]), [['npm test', 'passed']]);
+  assert.deepEqual(testRuns('CI=1 aidrian test run -- npm test', '/w').map(({ key }) => key), ['npm test']);
+  assert.deepEqual(testRuns('CI=1 npm test', '/w').map(({ key }) => key), ['npm test'], 'the claim of the command as first written');
+  // The setting after the `--` is refused, and the refusal names the form that runs.
+  const after = await run(['--', 'CI=1', 'npm', 'test'], { session: 'prefixed-after' });
+  assert.equal(after.status, 2);
+  assert.match(after.stderr, /set a variable before `aidrian`, as `CI=1 aidrian test run -- npm test`\. Nothing ran\n$/u);
+  assert.ok(claimProblem([{ clause: 'c', key: 'npm test', counts: [], commits: [] }], [], { where: 'x', byTree: true })
+    .includes('start `aidrian test run -- <command>`, with any `NAME=value` setting before `aidrian`, as `CI=1 aidrian test run -- npm test`, in the background'));
 });

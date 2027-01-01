@@ -8,11 +8,14 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
+import { headRepoOf } from '../plugins/aidrian/lib/review/pushed.mjs';
 import { reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 
-// A pull request on branch `feat`, pushed to a bare `origin`, whose forge reports `reported.head`: a test moves it to
-// play a forge that has, or has not yet, seen a push.
+// A pull request on branch `feat`, pushed to a bare `origin` at `<root>/o/r.git`, so repository `o/r`, whose forge reports
+// `reported.head` and head repository `reported.repo` (`[owner, name]`, or null for a deleted fork's): a test moves them
+// to play a forge that has, or has not yet, seen a push, or a pull request from another repository's `feat`.
 function pushedRepo(t) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-pushed-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -27,22 +30,30 @@ function pushedRepo(t) {
     writeFileSync(path.join(dir, file), text);
   };
   const commit = (msg) => (git('add', '-A'), git('commit', '-q', '-m', msg), git('rev-parse', 'HEAD'));
-  spawnSync('git', ['init', '-q', '--bare', path.join(root, 'origin.git')]);
+  spawnSync('git', ['init', '-q', '--bare', path.join(root, 'o', 'r.git')]);
   mkdirSync(dir);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@example.com');
   git('config', 'user.name', 'Tester');
-  git('remote', 'add', 'origin', path.join(root, 'origin.git'));
+  git('remote', 'add', 'origin', path.join(root, 'o', 'r.git'));
   write('.aidrian/config.json', JSON.stringify({ version: 1 }));
   write('src/app.js', 'export const app = 1;\n');
   commit('base');
   git('push', '-q', 'origin', 'main');
   git('switch', '-q', '-c', 'feat');
   write('src/app.js', 'export const app = 2;\n');
-  const reported = { head: commit('change') };
+  const reported = { head: commit('change'), repo: ['o', 'r'] };
   git('push', '-q', '-u', 'origin', 'feat');
   const forge = {
-    change: () => ({ number: 7, headRefOid: reported.head, headRefName: 'feat', baseRefName: 'main', url: 'https://github.com/o/r/pull/7' }),
+    change: () => ({
+      number: 7,
+      headRefOid: reported.head,
+      headRefName: 'feat',
+      headRepository: reported.repo && { name: reported.repo[1], nameWithOwner: reported.repo.join('/') },
+      headRepositoryOwner: reported.repo && { login: reported.repo[0] },
+      baseRefName: 'main',
+      url: 'https://github.com/o/r/pull/7',
+    }),
     repo: () => 'o/r',
     conversationComments: () => [],
     reviews: () => [],
@@ -122,4 +133,73 @@ test('a checkout on another branch, stacked on the pull request, reviews the hea
   const result = await r.step(async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] }));
   assert.equal(result.head, r.reported.head);
   assert.equal(result.local_head, undefined);
+});
+
+test('the fixture\'s origin names repository o/r', async (t) => {
+  const r = pushedRepo(t);
+  assert.equal(repoName(r.git('remote', 'get-url', 'origin')), 'o/r');
+});
+
+// The forge has not seen a push: the checkout's `origin/feat` is one commit past the head it reports.
+const pushedPast = (r) => {
+  r.write('src/app.js', 'export const app = 3;\n');
+  const pushed = r.commit('pushed');
+  r.git('push', '-q');
+  return pushed;
+};
+const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });
+
+test('a fork\'s pull request on a branch of the same name reviews the head the forge reports, not this checkout\'s upstream', async (t) => {
+  const r = pushedRepo(t);
+  pushedPast(r);
+  r.reported.repo = ['other', 'r'];
+  // codex-local reads the checkout, which sits on this checkout's own `feat`, so the step stops there, with the reported
+  // head named: never the unrelated upstream commit.
+  const result = await r.step(clean);
+  assert.equal(result.head, r.reported.head);
+  assert.equal(result.checkout_head, r.reported.head);
+  assert.equal(result.local_head, undefined);
+});
+
+test('a fork\'s pull request on a branch of the same name names no unpushed commit past this checkout\'s upstream', async (t) => {
+  const r = pushedRepo(t);
+  r.reported.repo = ['other', 'r'];
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit('local, not pushed');
+  const result = await r.step(clean);
+  assert.equal(result.local_head, undefined);
+  assert.equal(result.head, r.reported.head);
+  assert.doesNotMatch(result.reason ?? '', /push, then run the step again/u);
+});
+
+test('a pull request with no head repository, as a deleted fork\'s, reviews the head the forge reports', async (t) => {
+  const r = pushedRepo(t);
+  pushedPast(r);
+  r.reported.repo = null;
+  const result = await r.step(clean);
+  assert.equal(result.head, r.reported.head);
+  assert.equal(result.local_head, undefined);
+});
+
+test('the head repository matches the tracking remote whatever its case', async (t) => {
+  const r = pushedRepo(t);
+  const pushed = pushedPast(r);
+  r.reported.repo = ['O', 'R'];
+  const result = await r.step(clean);
+  assert.equal(result.head, pushed);
+});
+
+test('a branch with no tracking remote reviews the head the forge reports', async (t) => {
+  const r = pushedRepo(t);
+  pushedPast(r);
+  r.git('config', '--unset', 'branch.feat.remote');
+  const result = await r.step(clean);
+  assert.equal(result.head, r.reported.head);
+});
+
+test('headRepoOf builds owner/name, or null when either part is missing', () => {
+  assert.equal(headRepoOf({ headRepository: { name: 'r' }, headRepositoryOwner: { login: 'o' } }), 'o/r');
+  assert.equal(headRepoOf({ headRepository: null, headRepositoryOwner: { login: 'o' } }), null);
+  assert.equal(headRepoOf({ headRepository: { name: 'r' } }), null);
+  assert.equal(headRepoOf({}), null);
 });

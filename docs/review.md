@@ -1158,10 +1158,12 @@ naming the pass and the session. A result an unconfined session recorded for it 
 ## Rounds
 
 A round is one run of the plan on one head. Right after a push, GitHub can still report the commit the push built
-on. When the checkout's branch tracks the pull request's branch, its pushed commit, which that report is an ancestor
-of, is the head the step reviews, so the first step after a push opens a new round instead of re-serving the last one.
-A local commit past that head returns `incomplete`, with `local_head` and `retry_recommended: true`: push, then run
-the step again. A checkout on any other branch reviews the head GitHub reports. The cap is `github.maxReviewRounds` as the base branch commits it, so an
+on. When the checkout's branch tracks the pull request's branch on a remote of its head repository, its pushed commit,
+which that report is an ancestor of, is the head the step reviews, so the first step after a push opens a new round
+instead of re-serving the last one. A local commit past that head returns `incomplete`, with `local_head` and
+`retry_recommended: true`: push, then run the step again. A checkout on any other branch reviews the head GitHub
+reports. So does a fork's pull request with the same branch name, one whose head repository GitHub no longer names, as
+a deleted fork's, and one whose remote still names its repository's old name after a rename. The cap is `github.maxReviewRounds` as the base branch commits it, so an
 edit to the working copy's config cannot raise it. At the cap, [extra rounds](#extra-rounds) may grant one more, and under
 [full autonomy](config.md#the-closing-round) a fix pushed past the cap gets one closing round;
 raising the cap itself needs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, on the Human's answer, typed grant, or own run of the raise
@@ -1393,7 +1395,8 @@ not become its head, gets no check run, and reaches no base. So a round, a check
 answer for a commit it does not adopt.
 `aidrian pr review`, `aidrian pr checks`, and `aidrian pr ready-wait` read the pull request's state with the head they
 already read, and on `MERGED` or `CLOSED` they exit with an error that names the frozen head, and for the review the
-branch's head too when the checkout is on a branch tracking the pull request's branch and that branch's known upstream
+branch's head too when the checkout is on a branch tracking the pull request's branch on a remote of its head
+repository and that branch's known upstream
 tip descends from the frozen head (run from another branch, or after a rebase and force-push, the review names only the
 frozen head), and says what to do next: for a merged one, carry the later commits in a new pull request from the
 current base; for one closed unmerged, reopen it, or carry every commit its branch has that the base lacks, its own

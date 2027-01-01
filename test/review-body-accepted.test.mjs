@@ -2,11 +2,15 @@
 // body names it, and never when it is high, critical, a security finding, or unclassified (docs/review.md#findings-one-by-one).
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { bodyProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { blocks, BODY_ACCEPTED, bodyAccepted, bodyAcceptedHeld, heldForHuman, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { findingsTable } from '../plugins/aidrian/lib/review/publish.mjs';
+import { runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { acceptByBody, bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
@@ -314,6 +318,23 @@ test('the review step: an exec reviewer\'s dropped low reaches received on the s
   assert.deepEqual(index.map((each) => [each.title, each.state, each.accepted_by]), [[DROPPED.title, 'accepted', BODY_ACCEPTED]]);
   text = NO_RESIDUALS;
   assert.equal((await r.step({ exec })).status, 'fix_required', 'the body dropped the line: it blocks again');
+});
+
+test('the review step: an exec reviewer\'s cited dropped low stays fix_required with its line in the body; an uncited one clears', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-cites-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [cites, status] of [['docs/rules.md#errors', 'fix_required'], ['', 'received']]) {
+    const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });
+    r.forge.change = ((change) => (...args) => ({ ...change(...args), body: body([lineFor(DROPPED)]) }))(r.forge.change);
+    const printed = { ...DROPPED, id: '', body: 'b', already_ruled: '', security: false, cites };
+    const file = path.join(dir, `reviewer-${status}.mjs`);
+    writeFileSync(file, `process.stdin.resume().on('end', () => console.log(${JSON.stringify(JSON.stringify({ findings: [printed], verdicts: [] }))}));`);
+    const reviewer = { name: 'mine', kind: 'exec', command: [process.execPath, file], timeoutSec: 10 };
+    // process-proof: the finding must come through the real exec parsing (runExec, cleanOutput) that keeps or drops `cites`.
+    const exec = (_reviewer, input) => runExec(reviewer, input, { root: dir, env: process.env });
+    assert.equal((await r.step({ exec })).status, 'fix_required', 'the step that first records it has no mark yet');
+    assert.equal((await r.step({ exec })).status, status, cites ? 'a cited low is never cleared by a body line' : 'an uncited low clears');
+  }
 });
 
 test('the review step: an exec dropped low marked security stays fix_required with its line in the body', async (t) => {

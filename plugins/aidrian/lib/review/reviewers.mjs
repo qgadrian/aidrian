@@ -27,8 +27,8 @@ const TABLE = loadTable();
 export const AXES = Object.freeze({ likelihood: TABLE.likelihoods, affects: TABLE.affects, cost: TABLE.costs });
 
 // The schema Codex is held to strictly, with --output-schema. A project's exec reviewer prints the same shape, and
-// cleanOutput lets it leave out a finding's `id`, `already_ruled`, `security`, `body`, `likelihood`, `affects`, and
-// `cost`, and keeps no other key of it. A `violated` verdict that lacks its `reason` or `evidence` is kept, and the step
+// cleanOutput lets it leave out a finding's `id`, `already_ruled`, `security`, `body`, `likelihood`, `affects`,
+// `cost`, and `cites`, and keeps no other key of it. A `violated` verdict that lacks its `reason` or `evidence` is kept, and the step
 // says the reason is missing.
 export const FINDINGS_SCHEMA = Object.freeze({
   type: 'object',
@@ -43,7 +43,7 @@ export const FINDINGS_SCHEMA = Object.freeze({
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'file', 'line', 'title', 'body', 'severity', 'likelihood', 'affects', 'cost', 'already_ruled', 'security'],
+        required: ['id', 'file', 'line', 'title', 'body', 'severity', 'likelihood', 'affects', 'cost', 'already_ruled', 'security', 'cites'],
         properties: {
           // Empty for a new finding, else the `id` of the priorFindings entry it reports again: the engine checks it
           // (findings.mjs recordFindings), so a reworded repeat keeps its id.
@@ -63,6 +63,9 @@ export const FINDINGS_SCHEMA = Object.freeze({
           // Whether the finding is a security problem: a security finding's text and place stay off a pull request
           // that is not private (docs/review.md#reviewers).
           security: { type: 'boolean' },
+          // Empty, or the written project rule the finding breaks, as `<doc>#<section>`: a cited finding is never a
+          // drop_unless_cited one, so no residual line of the body clears it (findings.mjs droppedLow).
+          cites: { type: 'string' },
         },
       },
     },
@@ -196,7 +199,11 @@ export function cleanOutput(raw) {
       dropped.push(`findings[${i}].${key} is not a word of the disposition table: left out`);
       return [];
     }));
-    const kept = { file: finding.file, line: finding.line, title, ...(typeof finding.body === 'string' ? { body: finding.body } : {}), severity: finding.severity, ...axes, ...(flagged(finding.security) ? { security: true } : {}), ...returned };
+    // A citation keeps its first 300 characters, as parseFindings keeps one; an empty one is none, and a value of
+    // another type is left out and noted, never the finding.
+    if (finding.cites !== undefined && finding.cites !== null && typeof finding.cites !== 'string') dropped.push(`findings[${i}].cites is not a string: left out`);
+    const cites = typeof finding.cites === 'string' ? finding.cites.trim().slice(0, 300) : '';
+    const kept = { file: finding.file, line: finding.line, title, ...(typeof finding.body === 'string' ? { body: finding.body } : {}), severity: finding.severity, ...axes, ...(flagged(finding.security) ? { security: true } : {}), ...(cites ? { cites } : {}), ...returned };
     if (typeof finding.already_ruled === 'string') return [{ ...kept, already_ruled: finding.already_ruled }];
     // A bad `already_ruled` never loses the finding: it is read as a new one.
     if (finding.already_ruled !== undefined) dropped.push(`findings[${i}].already_ruled is not a string: kept as a new finding`);
@@ -351,6 +358,7 @@ export function reviewPrompt(input, prefix = '') {
     'Look for correctness bugs, regressions, edge cases, security, data consistency, error handling, and missing tests.',
     'When you find a mistake, search the whole change for every copy and list each in that finding. Finish the whole review before answering.',
     'Set `security` to true on a finding that is a security problem, such as a leak, an injection, or a broken access check, and to false on every other finding.',
+    'Set `cites` to the written project rule or documented anti-pattern a finding breaks, as `<doc>#<section>`, and leave it empty when it breaks none.',
     AXES_BRIEF,
     ID_BRIEF,
     settledBrief(settledEntries(input)),

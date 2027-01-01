@@ -848,8 +848,7 @@ A `fix_now` finding recorded `accepted` stops blocking only while the pull reque
 So does a `low` finding the table gives `drop_unless_cited` that cites no rule, recorded `open` or `accepted`, an exec
 reviewer's included, whose disposition is the table's reading on its own axes: it blocks until round N
 ([Small gaps](#small-gaps)) unless a line of the body accepts it.
-An exec reviewer's output carries no `cites`, as its schema has none, so every exec low the table drops reads as uncited:
-the engine cannot tell a cited one apart, and one that breaks a written rule is fixed rather than named in the body.
+A finding that cites a written rule, from any reviewer, an exec reviewer's `cites` included, is never cleared by a body line.
 Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
 while an item of the Accepted residuals section (`github.pullRequest.residuals.section`) names it, every item read.
 An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`,
@@ -1046,8 +1045,9 @@ A project adds its own in `review.reviewers`:
   it with `git --literal-pathspecs diff <from> <earlierBase> -- <file>`, the reverse of its own change at `from`;
   `--literal-pathspecs` reads a file name such as `*` or `:(exclude)x` as a name, never a pathspec, and each name is
   passed as one argument, quoted for the shell, as `-- 'name'`, never pasted unquoted)
-  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security }], "verdicts": [...] }`;
-  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, and `cost` may be left out.
+  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security, cites }], "verdicts": [...] }`;
+  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, `cost`, and `cites` may be left out.
+  `cites` is empty or the written project rule the finding breaks, which keeps a body line from clearing it.
   `likelihood`, `affects`, and `cost` are the reviewer's own rating of the worst realistic case, in the
   [disposition table](../plugins/aidrian/lib/finding-disposition.json)'s words, which `aidrian pr disposition --vocab`
   lists, and the step hands them to the table ([The reviewer's axes](#the-reviewers-axes)). A value that is not one of
@@ -1601,7 +1601,7 @@ project rule or documented anti-pattern, which `aidrian pr disposition --cites <
 `cites` record: the table then gives `fix_now`. The late-round rule above is the bound: from round N a low bot
 finding is a residual, cited or not. An exec reviewer's low finding the table gives `drop_unless_cited` on its own axes
 blocks until round N, or until a residual line of the body names it ([The reviewer's axes](#the-reviewers-axes),
-[Findings one by one](#findings-one-by-one)); its output carries no citation, so the engine cannot tell a cited one apart.
+[Findings one by one](#findings-one-by-one)); one that cites a written rule, from any reviewer, never clears that way.
 A security finding of any severity, low included, or a `fix_now` finding, still needs a fix, and no body line names it.
 
 Two routes still keep a small gap out of the pull request: the `pr-review` skill's `pre_existing`, for a failure that also

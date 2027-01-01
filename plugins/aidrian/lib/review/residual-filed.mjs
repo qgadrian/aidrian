@@ -512,7 +512,10 @@ export function standProblem({ config, state, head, base, autonomy, policies, tr
   // autonomy's round cap stand-in files them: no judge is spent on a head whose merge would still wait.
   if (consent.by !== 'autonomy') {
     const open = openCapAfter(state, head);
-    if (open.length) return { problem: `${open.join(', ')} ${open.length === 1 ? 'is' : 'are'} still open at the round cap, which only full autonomy's stand-in files, so filing these ${kind.noun} would not let the merge through, and ${autonomy?.why ? `full autonomy is off (${autonomy.why})` : 'full autonomy is off'}` };
+    const off = autonomy?.why ? `full autonomy is off (${autonomy.why})` : 'full autonomy is off';
+    if (open.length) return { problem: `${open.join(', ')} ${open.length === 1 ? 'is' : 'are'} still open at the round cap, which only full autonomy's stand-in files, so filing these ${kind.noun} would not let the merge through, and ${off}` };
+    // A cap whose record lists no open finding, empty or unknown, still holds the merge: it fails closed as one left open.
+    if (!openAt(state, head).length && cappedOn(state, head) && state.outcome.status === 'round_limit') return { problem: `the review stopped at the round cap with no open finding on record, and only full autonomy's stand-in files a cap, so filing these ${kind.noun} would not let the merge through, and ${off}` };
   }
   const unconfirmed = runHost === null ? null : judgeHostProblem({ host: runHost, config });
   let held = unconfirmed ?? acceptanceProblem(state, head, trailAccepts(trail, policies), claimsAt(state, head));

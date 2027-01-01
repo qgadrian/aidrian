@@ -540,6 +540,10 @@ test('the team keys come from the base on GitHub, never the working copy: a bran
   assert.deepEqual(userCalls(result.calls), [], 'team off: no gh api user call');
   const missing = run(t, r, ['7', '--json'], { files: {} });
   assert.deepEqual([missing.code, json(missing).reason, json(missing).allow], [1, 'team', false], 'no config.json on the base: the defaults, off');
+  // A config.json that does not parse is off too, named as the failed read and never as the team's refusal.
+  const broken = run(t, r, ['7', '--json'], { files: { 'acme/notes@main:.aidrian/config.json': '{ not json' } });
+  assert.deepEqual([broken.code, json(broken).reason, json(broken).allow], [1, 'team', false], 'a config.json that does not parse: off');
+  assert.equal(json(broken).why, 'the team\'s github.autoMerge.allow could not be read (".aidrian/config.json" on acme/notes main does not parse as a config of this folder version, so no key of it was read)');
 });
 
 test('the strategy comes from the base branch', (t) => {

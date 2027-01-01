@@ -1436,7 +1436,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // What a run does next on a refusal of the review check full autonomy may answer, or null: { kind, command }.
   let route = null;
   const awaitBot = () => ({ kind: 'await-bot', command: `aidrian pr await-review ${pr.number} --request${repoFlag(project, pr.repo)}` });
-  const allowLine = `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`;
+  // A config.json that does not parse reads as the defaults: the read failed, and that is never the team's refusal.
+  const allowLine = policies.unread
+    ? `the team's github.autoMerge.allow could not be read (${policies.unread})`
+    : `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`;
   // The sentence names the file and, when that switch was leaning on the team's default, why the default does not
   // stand in. It takes the switch value the asking row resolved, never the primary verdict's: the secondary check below
   // opens `allow`, under which a tracked file reads "off" where the primary read "unset", and a prebuilt sentence would

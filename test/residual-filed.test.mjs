@@ -309,6 +309,8 @@ test('with full autonomy off, the team\'s auto-merge consent lets the residual s
     // At the round cap, a finding left open that nothing accepted is the round cap stand-in's, which only full autonomy
     // backs: filing the residuals would leave the merge waiting, so no judge is spent (review round 1, the capped dead end).
     ['an open finding at the round cap beside the residual', { record: cappedWith([tableAccepted('R2-1', 'medium')], [finding('R2-2', 'low', { body: 'What is left.' })]) }, /R2-2 is still open at the round cap, which only full autonomy's stand-in files, so filing these residuals would not let the merge through/u],
+    // A cap whose record lists no open finding, as when a required check failed in its last round, is open all the same.
+    ['a round cap with no open finding on record', { record: cappedWith([tableAccepted('R2-1', 'medium')], []) }, /the review stopped at the round cap with no open finding on record, and only full autonomy's stand-in files a cap, so filing these residuals would not let the merge through/u],
   ]) {
     r.record(findings ? received(findings) : record);
     await assert.rejects(fileResiduals(t, off, args, { trail: passed ? passedTrail(r) : trailOf(r.text, { comments: [] }) }), pattern, name);

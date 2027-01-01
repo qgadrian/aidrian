@@ -354,7 +354,7 @@ team's `github.autoMerge.allow` stands in for it on this route alone, and the re
 the table accepted, or, when `route.command` holds `--security`, security findings.
 At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest.
 The gate's `route` is `file-findings` only once the residuals stand, and only under full autonomy.
-Under the team's consent alone, a cap with a finding still open that nothing accepted gets no `file-residuals` route: it waits for the Human.
+Under the team's consent alone, a cap with a finding still open that nothing accepted, or with no open finding on record, gets no `file-residuals` route: it waits for the Human.
 Ask the Human nothing.
 Never from a subagent: the `findings-filed` rule refuses it there.
 

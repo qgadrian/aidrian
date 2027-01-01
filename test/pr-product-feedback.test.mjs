@@ -341,13 +341,28 @@ test('status exits 3 when a branch\'s config is there but cannot be read as the 
   assert.equal(status(t, r, { files: { [MAIN_FILE]: configText({ auto: true }) } }).json.reason, 'no_file_lists');
 });
 
-test('a file list shorter than changedFiles, or one holding a rename or no change type, counts as user-facing', (t) => {
+test('a file list no read makes whole, or one with no change type, counts as user-facing, and a rename counts by both its paths', (t) => {
   const r = repo(t);
   const docs = [{ path: 'docs/a.md', changeType: 'MODIFIED' }];
   assert.equal(status(t, r, { view: { files: docs } }).json.reason, 'not_user_facing');
   assert.equal(status(t, r, { view: { files: docs, changedFiles: 2 } }).json.reason, 'not_run', 'gh listed fewer than it changed');
-  assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md', changeType: 'RENAMED' }] } }).json.reason, 'not_run', 'a rename hides the path it replaced');
+  assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md', changeType: 'RENAMED' }] } }).json.reason, 'not_run', 'a rename with no base commit to compare hides the path it replaced');
   assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md' }] } }).json.reason, 'not_run', 'no change type may hide one too');
+  const BASE = 'c'.repeat(40);
+  const live = { head: { sha: HEAD }, base: { ref: 'main', sha: BASE, repo: { fork: false } } };
+  // gh's view lists the rename by its new path alone; the comparison of its two commits names the old one.
+  const renamed = (to, from, { compare = () => [{ filename: to, status: 'renamed', previous_filename: from }], changedFiles = 1 } = {}) => {
+    const options = { view: { baseRefOid: BASE, files: [{ path: to, changeType: 'RENAMED' }], changedFiles }, pull: live };
+    const fake = fakeGh(options);
+    const gh = (args) => (args[0] === 'api' && args[3] === `repos/acme/notes/compare/${BASE}...${HEAD}?per_page=1` ? JSON.stringify({ files: compare() }) : fake.gh(args));
+    return status(t, r, options, { gh }).json.reason;
+  };
+  assert.equal(renamed('docs/b.md', 'docs/a.md'), 'not_user_facing', 'a whole rename of no listed path clears');
+  assert.equal(renamed('src/ui/page.js', 'docs/a.md'), 'not_run', 'a rename into a listed path owes');
+  assert.equal(renamed('docs/a.md', 'src/ui/page.js'), 'not_run', 'a rename out of a listed path owes');
+  assert.equal(renamed('docs/b.md', 'docs/a.md', { changedFiles: 2 }), 'not_run', 'a comparison that lists fewer files than changed owes');
+  assert.equal(renamed('docs/b.md', 'docs/a.md', { compare: () => { throw new Error('boom'); } }), 'not_run', 'a comparison that cannot be read owes');
+  assert.equal(renamed('docs/b.md', 'docs/a.md', { changedFiles: 301 }), 'not_run', 'a list past what GitHub compares owes');
 });
 
 test('a working copy state.dir that differs from the default branch\'s exits 2 with that reason', (t) => {

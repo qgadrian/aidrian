@@ -67,7 +67,16 @@
   },
   "review": {
     "engine": "codex-local",
-    "record": "local"
+    "record": "comment",
+    "productFeedback": {
+      "auto": true,
+      "files": [
+        "plugins/aidrian/lib/hosts/claude-code-background.mjs",
+        "test/handoff-continue-background.test.mjs",
+        "plugins/aidrian/lib/rules/github/pr-body.mjs",
+        "test/rule-github-pr-body.test.mjs"
+      ]
+    }
   },
   "session": {
     "handoff": {

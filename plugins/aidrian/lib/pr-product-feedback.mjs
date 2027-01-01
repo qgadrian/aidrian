@@ -49,7 +49,7 @@ import { runGit } from './git.mjs';
 import { withLocks } from './jsonl.mjs';
 import { loadKnowledge } from './knowledge.mjs';
 import { ACCESS_DOC, parsePersona, personaDocs, previewPatterns } from './personas.mjs';
-import { branchConfig, defaultBranch, ghError, notFound, readView, VIEW_FIELDS } from './pr-auto-merge.mjs';
+import { branchConfig, defaultBranch, ghError, notFound, readView, VIEW_FIELDS, wholeFiles } from './pr-auto-merge.mjs';
 import { checkoutRemotes } from './pr-checks.mjs';
 import { localDiff, pullRequestDiff } from './pr-diff.mjs';
 import { ATTEMPT_ENV } from './project-registries.mjs';
@@ -337,7 +337,10 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   if (unlisted) throw new Error(`review.visual on ${unlisted.branch} has errors, and its targets are that branch's file list`);
   const lists = unionOf(branches.map((config) => feedbackOf(config).files ?? targetFilesOf(config)));
   if (!lists.length) return clear('no_file_lists');
-  if (!changedFilesMatch(pr, lists, prefix)) return clear('not_user_facing');
+  // The merge gate's whole list splits a rename into both its paths; a list it cannot make whole stays as gh gave it,
+  // which changedFilesMatch counts as a match.
+  const whole = wholeFiles(forge, pr);
+  if (!changedFilesMatch(typeof whole === 'string' ? pr : whole, lists, prefix)) return clear('not_user_facing');
 
   let state = at?.state;
   if (!at) {

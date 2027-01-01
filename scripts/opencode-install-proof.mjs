@@ -311,7 +311,7 @@ function summaryObserver(dir, reset) {
   return observer;
 }
 
-export function verifySummary(dir, paths, trace, requests) {
+export function verifySummary(dir, paths, trace, requests, boundary) {
   const checklist = summaryContext();
   verifyCompaction(trace, requests, checklist, 0);
   const turns = requests.filter(row => row.kind !== 'title');
@@ -324,12 +324,11 @@ export function verifySummary(dir, paths, trace, requests) {
     assert.equal(copies, kind === 'compaction' ? 1 : 0, new ProbeFailure('unexpected summary context count'));
   }
   const runs = trace.filter(row => row.step === 'run');
-  const scripts = runs.map(row => row.script);
-  // Each of the two prompts runs the start, then the advisory prompt helper once; a compaction runs neither.
-  assert.ok(scripts.filter(script => script === hooks[0]).length === 2 &&
-    scripts.every((script, i) => (script === PROMPT_HELPER) === (scripts[i - 1] === hooks[0])) &&
-    runs.every(row => [hooks[0], PROMPT_HELPER, hooks[2]].includes(row.script) && row.status === 0), new ProbeFailure('unexpected summary hook'));
-  verifyPackage(dir, paths, scripts, ['opencode/session-hooks.mjs', 'lib/summary-context.mjs']);
+  // Each CLI invocation, on either side of `boundary`, runs its start, the advisory prompt helper, then only stops.
+  const sides = [trace.slice(0, boundary), trace.slice(boundary)].map(side => side.filter(row => row.step === 'run').map(row => row.script));
+  assert.ok(sides.every(([start, helper, ...rest]) => start === hooks[0] && helper === PROMPT_HELPER && rest.every(script => script === hooks[2])) &&
+    runs.every(row => row.status === 0), new ProbeFailure('unexpected summary hook'));
+  verifyPackage(dir, paths, runs.map(row => row.script), ['opencode/session-hooks.mjs', 'lib/summary-context.mjs']);
 }
 
 const prompts = ['Start the probe', 'Continue the probe', 'Finish the probe'];
@@ -340,11 +339,11 @@ function conversation(messages) {
     [role, typeof content === 'string' ? content : content.map(part => part.text).join('')]);
 }
 
-export function verifyPrompt(dir, paths, trace, turns) {
-  // Each of the three prompts runs the helper after its start, the first with no reply before it.
+export function verifyPrompt(dir, paths, trace, turns, ends) {
+  // Each prompt is its own CLI invocation, whose trace ends at `ends[i]`: its start, the helper, its stop.
   const scripts = prompts.flatMap(() => [hooks[0], PROMPT_HELPER, hooks[2]]);
-  assert.deepEqual(trace.filter(row => row.step === 'run').map(({ script, status }) => [script, status]),
-    scripts.map(script => [script, 0]), new ProbeFailure('unexpected prompt hook sequence'));
+  assert.deepEqual([...ends.map((end, i) => trace.slice(ends[i - 1] ?? 0, end).filter(row => row.step === 'run').map(({ script, status }) => [script, status])), ends.at(-1)],
+    [...prompts.map(() => scripts.slice(0, 3).map(script => [script, 0])), trace.length], new ProbeFailure('unexpected prompt hook sequence'));
   verifyPackage(dir, paths, scripts, ['opencode/session-hooks.mjs', 'lib/names-reminder.mjs', 'lib/names.mjs']);
   assert.equal(turns.length, prompts.length, new ProbeFailure('unexpected prompt turn count'));
   const history = [];
@@ -916,9 +915,10 @@ async function run(candidate, mode, revision) {
     const turn = (text = 'Run the probe', ...args) => promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone', ...args,
       '-m', 'localprobe/probe', text], { cwd, env, timeout: 45000 });
     if (prompt) {
-      for (const [i, text] of prompts.entries()) await turn(text, ...(i ? ['--continue'] : []));
+      const ends = [];
+      for (const [i, text] of prompts.entries()) ends.push(await turn(text, ...(i ? ['--continue'] : [])).then(() => lines('trace').length));
       if (failure) throw failure;
-      verifyPrompt(dir, lines('paths'), lines('trace'), observations);
+      verifyPrompt(dir, lines('paths'), lines('trace'), observations, ends);
       console.log('Git install: one native names reminder after a pronoun, none after an ordinary reply. Prompts preserved. No blocking prompt script ran.');
       return;
     }
@@ -945,8 +945,9 @@ async function run(candidate, mode, revision) {
       return;
     }
     if (summary) {
+      const boundary = lines('trace').length;
       await turn(undefined, '-s', readFileSync(file('session'), 'utf8'));
-      verifySummary(dir, lines('paths'), lines('trace'), observations);
+      verifySummary(dir, lines('paths'), lines('trace'), observations, boundary);
       console.log('Git install: one native checklist per summary, none on primary requests. No PreCompact script ran.');
       return;
     }

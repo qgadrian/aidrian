@@ -571,8 +571,10 @@ test('installed names reminder appears once on the resumed prompt only after a p
   const text = `Finish the probe\n\nAttached file: aidrian\nDescription: aidrian hook context\n\n${reminder}`;
   const last = [...history, user(text)];
   const turns = [first, second, last];
-  const check = (requests = turns, steps = trace, entries = paths) => verifyPrompt(dir, entries, steps, requests);
+  const check = (requests = turns, steps = trace, entries = paths, ends = [3, 6, steps.length]) => verifyPrompt(dir, entries, steps, requests, ends);
   check();
+  // The same runs redistributed across the three invocations: two in the first, none in the last.
+  assert.throws(() => check(turns, trace, paths, [6, 9, 9]), /unexpected prompt hook sequence/u);
   for (const bad of ['Finish the probe', text.slice(1), text + reminder, text.replace('ProbeHuman', 'Human'),
     text.replace('ProbeAssistant', 'Assistant')]) {
     assert.throws(() => check([first, second, [...history, user(bad)]]));
@@ -600,8 +602,11 @@ test('installed summary context reaches each summary attempt once and neither pr
   const resumed = request('primary', 'Loopback probe marker');
   const compact = request('compaction', checklist);
   const turns = [first, compact, request('compaction', [{ text: checklist }]), resumed];
-  const check = (requests = turns, steps = trace, entries = paths) => verifySummary(dir, entries, steps, requests);
+  // The resumed invocation's trace starts at 3.
+  const check = (requests = turns, steps = trace, entries = paths, boundary = 3) => verifySummary(dir, entries, steps, requests, boundary);
   check();
+  // Both pairs before the resumed invocation, and no helper during it.
+  assert.throws(() => check(turns, trace, paths, trace.length), /unexpected summary hook/u);
   check([first, compact, resumed]);
   for (const bad of [checklist.slice(1), checklist.repeat(2), [{ text: checklist }, { text: checklist }]]) {
     assert.throws(() => check(turns.with(2, request('compaction', bad))));

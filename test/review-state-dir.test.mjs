@@ -265,9 +265,12 @@ test('a base branch whose pointer file cannot be read refuses the working copy',
 test('a base branch whose pointer names a folder with no config.json refuses a checkout on the stale default folder', (t) => {
   // The base retired the default folder for `team`, which it never committed, and left its old config allowing a judge's ruling.
   const stale = { ...TEAM, review: { unattendedSignoff: { allow: true } } };
+  // process-proof: the hold reads the base commit's pointer and its folder's listing through git.
   const r = repo(t, { baseConfig: stale, headConfig: null, baseFiles: { '.aidrian.json': pointer('team') } });
   // The checkout reads the old folder: its head drops the pointer.
+  // process-proof: the pointer must leave the checkout's index, so the working copy opens the default folder.
   r.git('rm', '-q', '.aidrian.json');
+  // process-proof: the head commit without the pointer is what a checkout on the stale folder holds.
   r.git('commit', '-q', '-m', 'no pointer');
   const project = projectAt(r.dir);
   assert.equal(project.paths.config, '.aidrian/config.json');
@@ -278,7 +281,9 @@ test('a base branch whose pointer names a folder with no config.json refuses a c
 test('a head whose pointer adds an unknown key to a folder change is refused from the base checkout, as its own checkout\'s hold refuses it', (t) => {
   // The head keeps the default folder's config as the base has it, and points at `team` with a key besides `dir`, which
   // a checkout at it still follows (project.mjs folderDir).
+  // process-proof: the preflight reads the head commit's pointer through git, so the head must be committed.
   const r = repo(t, { baseConfig: TEAM, headConfig: TEAM, files: { '.aidrian.json': JSON.stringify({ dir: 'team', extra: true }), 'team/config.json': JSON.stringify(TEAM) } });
+  // process-proof: refusedAtHead takes the base tip as a commit id, which only git can name.
   const baseTip = r.git('rev-parse', 'main');
   const refused = refusedAtHead(r.project, baseTip, r.head, () => ({ ok: false }));
   assert.equal(refused, `the state.dir or project folder of ${r.head.slice(0, 7)} differs from the base branch's, so the hold refuses a checkout at it. ${LOCAL_LIMIT} ${BEHIND}`);

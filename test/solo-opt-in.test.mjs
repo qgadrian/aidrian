@@ -333,6 +333,7 @@ test('an explicit sign-off switch reads the base commit\'s pointer strictly and 
   // process-proof: the hold reads the base commit's pointer through git, which a broken one must be committed in.
   // A pointer with a valid `dir` and an unknown key is refused the same way, as the strict read refuses it.
   for (const [name, text] of [['invalid JSON', '{ "dir": '], ['an unknown key', JSON.stringify({ dir: '.aidrian', extra: true })]]) {
+    // process-proof: each broken pointer needs a repository of its own, whose base commit the hold reads through git.
     const broken = repo(t, { local: { unattendedSignoff: 'on' } });
     commitPointer(broken.dir, text);
     assert.equal(broken.project().localUnattendedSignoff, 'on', name);

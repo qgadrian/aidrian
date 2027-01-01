@@ -1086,6 +1086,28 @@ test('passInput weighs a table-accepted ruling again only on a pass that covers 
   }
 });
 
+test('passInput: a delta pass whose range git fails to read covers no file, so a table-accepted ruling stays carried (#836)', (t) => {
+  const r = repo(t, body([]));
+  const earlier = r.head();
+  r.push('1\n2\n3\n');
+  const ruling = { title: 'Same key twice', file: 'src/a.js', line: 3, severity: 'medium', already_ruled: TABLED.title, from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
+  const prior = { head: earlier, files: null, list: [], ruled: [ruling], open: 0 };
+  const state = { ...emptyState(7, 'o/r'), index: { 'R1-1': { id: 'R1-1', title: TABLED.title, file: 'src/a.js', severity: 'medium', state: 'accepted', disposition: 'accepted_residual', accepted_by: 'table', pass: PASS } },
+    passes: { [PASS]: prior } };
+  const inputOf = (delta) => passInput({ ...context({ state, map: { 'codex-local': { kind: 'exec' } }, info: { body: body([TABLED_LINE]) } }), root: r.dir, head: r.head(), resultFor: () => prior, delta },
+    { id: PASS, reviewer: 'codex-local', files: null }, { name: 'independent', passes: [] });
+  const carried = (input) => offeredCarried(input).map((each) => [each.already_ruled, each.accepted_by]);
+  assert.deepEqual(carried(inputOf(() => [{ file: 'src/a.js', status: 'M', added: 1, removed: 0 }])), [], 'a readable range over src/a.js weighs it again');
+  let input;
+  assert.doesNotThrow(() => {
+    input = inputOf(() => {
+      throw new Error('git diff failed: timed out');
+    });
+  }, 'a failed range read does not stop the step');
+  assert.equal(input.context, 'delta');
+  assert.deepEqual(carried(input), [[TABLED.title, 'table']], 'an unreadable range covers no file: the hold stays');
+});
+
 // `heads` is what the passes answer on each head that raises the finding and repeats it. In the split review the cross
 // pass repeats what the slice raises on the same head.
 const RAISE = { ...TABLED, already_ruled: '' };

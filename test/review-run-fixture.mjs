@@ -57,8 +57,7 @@ export function repo(t, { baseConfig = { version: 1 }, change, headConfig, baseF
     pull: () => ({ author_association: 'MEMBER', base: { repo: { fork: false } } }),
     // The forge's base commit: main's tip unless a case sets `forge.forged.oid`, which may be any value the forge returns.
     forged,
-    // process-proof: the forge's base commit follows main's tip at every read, as after a push to the base.
-    change: () => ({ number: 7, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', baseRefOid: 'oid' in forged ? forged.oid : git('rev-parse', 'main'), url: 'https://github.com/o/r/pull/7', isCrossRepository: false }),
+    change: () => ({ number: 7, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', url: 'https://github.com/o/r/pull/7', isCrossRepository: false }),
     repo: () => 'o/r',
     conversationComments: () => comments,
     reviews: () => [],
@@ -66,6 +65,9 @@ export function repo(t, { baseConfig = { version: 1 }, change, headConfig, baseF
     postComment: (_repo, _n, body) => comments.push({ id: comments.length + 1, body, author_association: 'MEMBER' }),
     editComment: (_repo, id, body) => (comments.find((c) => c.id === id).body = body),
   };
+  const view = forge.change;
+  // process-proof: the forge's base commit follows main's tip at every read, as after a push to the base.
+  forge.change = (...args) => ({ ...view(...args), baseRefOid: 'oid' in forged ? forged.oid : git('rev-parse', 'main') });
   const project = projectAt(dir);
   // A fresh project per step, so a local settings file written mid-test is read.
   const step = (deps = {}, opts = {}) => {

@@ -62,8 +62,7 @@ function repo(t, { baseConfig = { version: 1 }, baseFiles = {}, feature = { 'src
   // The forge's base commit of #7: main's tip unless a case sets `forged.oid`, which may be any value the forge returns.
   const forged = {};
   const forge = {
-    // process-proof: the forge's base commit follows main's tip at every read, as the forge's does after the base moves.
-    change: () => ({ number: 7, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', baseRefOid: 'oid' in forged ? forged.oid : git('rev-parse', 'main'), url: 'https://github.com/o/r/pull/7' }),
+    change: () => ({ number: 7, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', url: 'https://github.com/o/r/pull/7' }),
     repo: () => 'o/r',
     conversationComments: () => comments,
     reviews: () => [],
@@ -71,6 +70,9 @@ function repo(t, { baseConfig = { version: 1 }, baseFiles = {}, feature = { 'src
     postComment: (_repo, _n, body) => comments.push({ id: comments.length + 1, body, author_association: 'MEMBER' }),
     editComment: (_repo, id, body) => (comments.find((c) => c.id === id).body = body),
   };
+  const view = forge.change;
+  // process-proof: the forge's base commit follows main's tip at every read, as the forge's does after the base moves.
+  forge.change = (...args) => ({ ...view(...args), baseRefOid: 'oid' in forged ? forged.oid : git('rev-parse', 'main') });
   const step = (deps = {}) => {
     const project = projectAt(dir);
     return reviewStep({ pr: '7' }, { project, config: loadConfig(project).config, forge, codex: () => ({ ok: true }), ...deps });

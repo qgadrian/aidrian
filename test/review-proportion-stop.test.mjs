@@ -26,6 +26,7 @@ const inside = { file: 'src/app.js', line: 20, title: 'the name reads as a numbe
 // A repository whose base branch allows full autonomy, served by the forge as GitHub does, with this machine's switch
 // `local` (`on` by default, `off` to keep it off).
 function stopRepo(t, { local = 'on' } = {}) {
+  // process-proof: the stop reads which files the pull request first changed, and each fix's size, from git commits.
   const r = repo(t, { baseConfig, change: (write) => write('src/app.js', src(2)) });
   writeFileSync(path.join(r.dir, '.git/info/exclude'), '.aidrian.local.json\n');
   writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ autonomy: { full: { enabled: local === 'on' } } }));

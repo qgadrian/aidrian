@@ -3688,7 +3688,8 @@ with a `PATH` of its own in OpenCode is not read. No script runs on a request of
 `session.deleted` event drops its kept lines. The bridge tries to register `context` and `compaction`, which OpenCode
 can refuse, when it has something for them: with Node present, an eligible start route, or an eligible `PreCompact`
 route for compaction only ([the compaction callback](#the-compaction-callback)); a `session.deleted` subscription
-(including for start or Stop alone); or a notice, such as the one that says no Node was found.
+the bridge has started, even one still pending (including for start or Stop alone); or a notice, such as the one that
+says no Node was found.
 One notice is read on each request rather than at setup: the installed copy's `bin/` folder gone from disk ([Running aidrian](#running-aidrian)).
 Callbacks registered solely for notices read no session, whether the failure occurs during setup or later.
 A routed `PreCompact` still supplies its checklist.
@@ -3705,8 +3706,9 @@ Its script need not be on disk.
 A malformed entry is dropped before any of this, a route list that cannot be read has no routes, and the default map
 leaves out `PreCompact`, which can block and has no guard row.
 With Node present and an eligible start or `PreCompact` route, the bridge tries to register the checklist callback.
-Otherwise, when a notice or a `session.deleted` listener gives it something to carry, it tries to register the
-notice-only callback, with the notices and no checklist; otherwise it tries neither.
+Otherwise, when there is a notice or the bridge has started a `session.deleted` subscription, even one still pending,
+it tries to register the notice-only callback, with the notices and no checklist; otherwise it tries neither.
+A callback chosen for a subscription alone carries nothing at first, and later the notice of a subscription that failed.
 OpenCode can refuse the hook the bridge tries: a refused one registers no callback, is traced as `unregistered`, and the
 bridge tries no other in its place.
 

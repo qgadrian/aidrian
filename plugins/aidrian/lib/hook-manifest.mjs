@@ -52,7 +52,12 @@ export function routeMatcher(matcher) {
   if (RUST_UNSUPPORTED.test(matcher)) {
     throw new Error(`matcher ${quoteName(matcher)} holds a lookaround or a backreference, which Codex's Rust regex, that reads hooks.json too, rejects`);
   }
-  new RegExp(matcher, 'u');
+  // The engine's own message repeats the pattern raw, so it is never passed on: only the quoted matcher is.
+  try {
+    new RegExp(matcher, 'u');
+  } catch {
+    throw new SyntaxError(`matcher ${quoteName(matcher)} is no regular expression this host can compile`);
+  }
   return matcher;
 }
 

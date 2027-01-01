@@ -684,12 +684,15 @@ test('the OpenCode warning names a hooks file it could not read instead of dropp
       `PreToolUse group of ${JSON.stringify(real)}: field "if" is one the OpenCode bridge cannot honour`],
     [shaped('matcher', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', { matcher: 'Edit, Write' })),
       'PreToolUse: matcher "Edit, Write" holds a comma or whitespace, which a host may read as a list; separate names with "|"'],
+    // A matcher that does not compile, holding ESC and DEL: the engine's own message would repeat both raw.
+    [shaped('uncompilable', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', { matcher: 'Bash(\u001b\u007f' })),
+      'PreToolUse: matcher "Bash(\\u001b\\u007f" is no regular expression this host can compile'],
     [shaped('timeout', handler({ type: 'command', command: real, timeout: 0 })),
       `PreToolUse hook ${JSON.stringify(real)}: timeout must be a positive number of seconds, at most 2147483.647`]];
   const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist'], ...shapes];
   for (const [manifest, why] of cases) {
     const [line] = unguardedWarnings({ env: {}, hosts: [host], root: '/', manifest });
-    assert.doesNotMatch(line, /[\u0000-\u001f\u007f]/u, 'no raw control character or newline reaches the line');
+    assert.doesNotMatch(line, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u, 'no raw control character or line break reaches the line');
     assert.ok(line.includes(` Which guards this copy of the plugin leaves unrouted there is unknown: its hooks file ${manifest} could not be read (${why}).`), line);
     assert.deepEqual(namedUnrun(line), [], 'no list is named off a file that was not read');
     assert.ok(line.includes('This install asks for none of them.'), 'the clause stays');

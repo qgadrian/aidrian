@@ -369,6 +369,9 @@ test('a route matcher is null with no matcher, "*" for any tool, a list of names
   assert.throws(() => routeMatcher(''), /is not a pattern; use "\*" for every tool/);
   assert.throws(() => routeMatcher('mcp__(unclosed'), SyntaxError);
   assert.throws(() => routeMatcher('Edit)|(.*'), SyntaxError);
+  // The engine's own message repeats the pattern raw; the build's names it quoted, so ESC and U+0085 arrive escaped.
+  assert.throws(() => routeMatcher('Bash(\u001b\u0085'), (error) => error instanceof SyntaxError &&
+    error.message === 'matcher "Bash(\\u001b\\u0085" is no regular expression this host can compile');
 });
 
 test('a tool event group with no matcher fails the route build, naming its event, as Claude Code runs it on every tool', (t) => {

@@ -426,7 +426,7 @@ when it begins at or after that offset of that file, so the watermark follows th
 their stamps: the Bash hook stamps a row before it appends it, so a shell call paused in between can append a row
 after the stop read the log with a time before, equal to or after any row that read held, and it is judged at the next
 settled stop all the same, while it is still in `dispatch-log.jsonl` and in the last 512 KiB of it that a stop reads,
-past its first row when the log is over 512 KiB, since a read that starts after the log's first byte drops a row that begins exactly there as if cut:
+past its first row when the log is over 512 KiB, since a read that starts after the log's first byte drops a row that begins exactly there as if cut, and above the watermark of a log truncated in place that regrew past it before that read:
 the stop reads that tail of the active log alone, so a row no stop read before the log rotated at `telemetry.maxMb` is
 in the rotated part, and one pushed out of the tail is before the read, and neither is ever judged, a missed send-back
 and never a false one. A stop takes the time a row must be fresh by after its read of the log, so a row appended while the
@@ -443,9 +443,9 @@ written, not as future-dated and so none, save one written in that instant; and 
 and the time of its own read of the log, never the file now at the log's path, so a rotation after both reads undoes
 nothing, while a rotation or truncation between the two reads can still let the older stop overwrite the newer
 watermark. A watermark past the end of this
-read that was written before the read began, or whose time is unknown, is a file truncated since, even one grown back
-past the offset by then: it is a reset, and every row of the window is past it. One that regrew to or past the offset before
-the read is read as the same file's watermark, and the fresh rows below it are skipped, a missed send-back. A note's time is its stop's clock after
+read that was written before the read began, or whose time is unknown, is a file truncated since, even one that grows back
+past the offset after that short read: it is a reset, and every row of the window is past it. One that regrew to or past the offset before
+the read ends past it, so the read takes it as the same file's watermark, and the fresh rows below it are skipped, a missed send-back. A note's time is its stop's clock after
 that stop's read, so a pre-truncation note whose stop took it late, or in the same millisecond, is taken as newer. A file that reuses the inode
 the watermark names, on a filesystem that records no birth time, reads as the same file: that needs the log to rotate
 twice between two stops of the session, and rows below the offset are then taken as judged. The watermark retires the
@@ -454,7 +454,7 @@ those is dropped. A filing route goes back only when no path refusal is missing,
 route in the batch is dropped unreported: with three routes outstanding, the stop reports the first and retires the
 other two. A blank final message retires the rows unsent. A stop an earlier check sent back first, a stop a hook caused, and a stop
 a background task holds judge nothing and leave the rows to the next settled stop, which judges them while they are
-still in that tail of the active log, past its first row when the read starts after byte zero, so a continuation a hook caused can
+still in that tail of the active log, past its first row when the read starts after byte zero, and above the watermark of a log truncated in place that regrew past it before that read, so a continuation a hook caused can
 finish unchecked, and its refusal shows only at a later settled stop, if one comes within the day. An unreadable
 watermark reads as none, which judges the day's rows again once.
 

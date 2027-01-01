@@ -363,15 +363,16 @@ const isAction = (action) => typeof action === 'object' && action !== null && !A
 // offset of that same file, so the cursor follows the order rows were appended in and never their stamps: a writer
 // stamps a row before it appends it (scripts/hook-bash-post.mjs), so a row appended after the stop's read can hold a time
 // before, or equal to, a row the read held, and is judged at the next stop all the same, while it is still in the active
-// log and in its last TAIL_BYTES, past its first row when the read starts after byte zero: a row no stop read before the log rotated is in the rotated part,
+// log and in its last TAIL_BYTES, past its first row when the read starts after byte zero, and above the cursor of a log
+// truncated in place that regrew past it before this read: a row no stop read before the log rotated is in the rotated part,
 // and one pushed out of the tail is past the read, and neither is ever judged. A cursor of another file, the log having rotated or been
 // replaced since, holds nothing of this log, so every row of the window is past it. A cursor past the end of this read,
 // in the same file, is taken as a later stop's of the same session when `written`, the time its note was written, is
 // at or after `at`, the time this read began, which a stop's clock taken late can also meet: this read judges nothing and keeps it, so an overlapping older stop does not move the
 // watermark back when the newer one is written before it reads the note (the stop's own write can still overwrite one
 // written after that read: scripts/hook-stop.mjs handBackStep). Both are this read's own, never the file as it is now,
-// so a rotation after both reads, or a truncated file that grew back after this read, decides nothing (one that grew
-// back to the cursor's offset before it is read as untouched); a rotation or truncation between
+// so a rotation after both reads, or a truncated file that grew back after this short read, decides nothing and stays a
+// reset, while one that grew back to the cursor's offset before this read ends past it and is read as untouched; a rotation or truncation between
 // the two reads can still let this stop overwrite a newer watermark. A cursor past this read's end
 // written before the read began, or of no known time, is a file truncated since: every row of the window is past it.
 // SHORTCUT: a file is told by its device, inode and birth time; a file that reuses the inode of the

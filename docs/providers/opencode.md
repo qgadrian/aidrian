@@ -3663,7 +3663,7 @@ text must reach it, so no text waits for a later request or lands in another ses
 | --- | --- | --- | --- |
 | The start lines, and the bridge's notices | `context` and `compaction` (session hooks) | A system part after OpenCode's own, marked `metadata.aidrian` | `context` is the one hook that changes the `system` of each model step; the compaction request has its own hook, and the same part there keeps the prefix it shares with the session's requests. Each hook carries the lines the start supplied to its own requests only: ordinary requests when `context` registered, compaction requests when `compaction` registered |
 | The prompt hook's lines | `prompt` | Its own file part of the prompt, plain text inline, named `aidrian` and described `aidrian hook context`, after the Human's files; the Human's text part stays as it was | The prompt is the one mutable input of that moment, and the lines may quote a reply the model wrote, which never goes into `system` |
-| The compaction checklist | `compaction` | A system part of the compaction request, after the start lines: the static checklist, or a routed `PreCompact`'s text, which may be none. A refused `compaction` hook, or the notice-only callback of a setup with no Node, delivers none | The compaction request is built after its hook runs, and its summary prompt is added after, so the hook's `system` is where the summary's instructions can go |
+| The compaction checklist | `compaction` | A system part of the compaction request, after the start lines: the static checklist, or a routed `PreCompact`'s text, which may be none. A refused `compaction` hook, or the notice-only callback of a setup that runs no start or `PreCompact` route, such as one with no Node or an unreadable route list, delivers none | The compaction request is built after its hook runs, and its summary prompt is added after, so the hook's `system` is where the summary's instructions can go |
 
 Only plugin text goes into `system`: the start lines, the bridge's notices, and the compaction checklist. The start
 lines are the plugin's own sentences, filled with counts, the indexed docs' paths, `config.json` values, folders, and
@@ -3695,8 +3695,8 @@ The native checklist is static text that needs no folder and no session read, so
 for it adds it whatever the start did: a session whose read failed or whose folder is gone, and a child with no
 `--subagent` start of its own, carries the checklist without the start lines, as `hook-compact.mjs` prints it for an
 input it cannot even parse. A routed `PreCompact` owns that decision instead, including one to supply no text.
-A setup with no Node registers the notice-only callback for `compaction` instead, as above, which carries the notices
-and no checklist.
+A setup that runs no start or `PreCompact` route, such as one with no Node or whose route list cannot be read,
+registers the notice-only callback for `compaction` instead, as above, which carries the notices and no checklist.
 
 Every hook that is no tool hook, the start, stop, compaction, and prompt hooks, runs with the root session's own folder,
 from its session read, as its folder and its payload's `cwd`, and a child's `--subagent` start with the child's own. A
@@ -6076,7 +6076,8 @@ On OpenCode 2.6.7 the skill description run printed
   This checks CLI execution and transport. No paid model chooses the skill, judges the findings or captures lessons.
 - A compaction request carries the start lines the session's start supplied and the shared checklist as system parts
   when the `compaction` hook registered, whether or not `context` did. A refused `compaction` hook delivers neither, the
-  notice-only callback of a setup with no Node carries no checklist, and a routed `PreCompact` can supply none. The
+  notice-only callback of a setup that runs no start or `PreCompact` route, with no Node or an unreadable route list,
+  carries no checklist, and a routed `PreCompact` can supply none. The
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - At idle, `session.context` supplies the last message for announcement, hand-back and delivery

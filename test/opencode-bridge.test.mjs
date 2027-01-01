@@ -3314,8 +3314,8 @@ test('every brief a root issued before one idle reaches its Stop payload, bounde
 
 // The live shape of the case the record exists for, as `scripts/opencode-brief-retirement-proof.mjs` recorded it on
 // OpenCode 2.6.7: a root dispatches a child, replaces that brief by resuming it, and runs the review loop in the turn
-// its children's results woke. Those results arrive as `synthetic` messages, so the turn the review step is read from
-// begins at one of them; reading a prompt alone as the boundary left this root with no turn, hence no review evidence
+// its child's latest result woke. Results arrive as `synthetic` messages, so the turn the review step is read from
+// begins at that one; reading a prompt alone as the boundary left this root with no turn, hence no review evidence
 // and no send-back, so the briefs it issued never reached it. A `user` message is still the Human's own.
 test('a root woken by its children`s results still has a readable review turn, so both briefs ride its send-back', async () => {
   const identity = { repo: 'private/repo', head: 'b'.repeat(40), pr: 42 };

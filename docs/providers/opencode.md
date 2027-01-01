@@ -3207,7 +3207,7 @@ launch record fails that run with the replacement brief missing from the send-ba
 The same run answered a question the shared layer could not: OpenCode delivers a dispatched child's result as a
 `synthetic` message, and the bridge's own send-back is synthetic too. The review step is read from the root's latest
 turn, and a turn read as beginning at a `user` message alone left every root that dispatched a child and then ran the
-review loop in the turn its children's results woke with no readable turn at all, so no `review_evidence`, so no
+review loop in the turn a child's result woke with no readable turn at all, so no `review_evidence`, so no
 send-back, so the dispatch record never reached the one session it exists for. The probe records each root idle as the
 route sees it and holds both facts: the child's results are synthetic messages after the Human's prompt, and the latest
 of them opens the turn the review step is still read from. A `user` message between the steps is the Human's own and

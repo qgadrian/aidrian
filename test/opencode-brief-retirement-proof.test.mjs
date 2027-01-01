@@ -40,8 +40,8 @@ test('the send-back is accepted only when it names both briefs, oldest first, wi
   }
 });
 
-// The shape OpenCode gave the live probe: the children's results are `synthetic` messages inside the turn the review
-// step is read from, so the idle check holds both that they are there and that the step is still readable.
+// The shape OpenCode gave the live probe: the child's latest result, a `synthetic` message, opens the turn the review
+// step is read from.
 const assistant = (name, state, id = `msg_${name}`) => ({ id, type: 'assistant', finish: 'tool-calls',
   content: [{ type: 'tool', name, state: { status: 'completed', ...state } }] });
 const result = JSON.stringify({ repo: 'o/r', head, pr: 42, status: 'dispatch',

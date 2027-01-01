@@ -11,8 +11,8 @@ import { commandPath, readWords } from './review-request.mjs';
 
 // The id of the forge adapter this reader serves, the key of its entry in the hook's table.
 export const FORGE = 'github';
-// The program whose calls this reader reads, as a command line writes it (lib/session-prs.mjs soleCommand).
-export const program = 'gh';
+// Whether a command line's word, as written, is the program whose calls this reader reads (lib/session-prs.mjs soleCommand).
+export const isProgram = (word) => word === 'gh';
 // The environment gh reads its repository and host from: a line that sets, unsets, or empties one of them before a call,
 // as `export GH_REPO=x; gh pr view 1` does, makes that call record nothing (lib/session-prs.mjs).
 export const variables = Object.freeze(['GH_REPO', 'GH_HOST']);

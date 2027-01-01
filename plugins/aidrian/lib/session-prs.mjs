@@ -189,14 +189,14 @@ function createdRows(call, folder, folders, hosts, links) {
 
 // Whether the walked command `entry` is the line `command`'s sole command, run by the shell itself, so the line's exit
 // is its own: the line is one segment, ended by nothing, `;`, or a newline, whose first word is, as written, the
-// program the forge's reader names (its `program`). So a pipe, `||`, `&&`, `&`, `!`, braces, a subshell, a leading
+// program the forge's reader reads (its `isProgram`). So a pipe, `||`, `&&`, `&`, `!`, braces, a subshell, a leading
 // assignment, a `cd`, and any wrapper or keyword, such as `env`, `sh -c`, `xargs`, `command`, `coproc`, or `repeat`,
 // gives false.
-function soleCommand(entry, command, program) {
+function soleCommand(entry, command, isProgram) {
   const { segments, separators } = lexPipeline(command);
   if (segments.length !== 1 || entry.line !== command || ![null, ';', '\n'].includes(separators[0] ?? null)) return false;
   const [first] = segments[0];
-  return typeof program === 'string' && first?.text === program && !first.dynamic && !first.paren;
+  return typeof isProgram === 'function' && first !== undefined && isProgram(first.text) && !first.dynamic && !first.paren;
 }
 
 // A create's row when its output links none it may record: its head, which the snapshot resolves to its pull request.
@@ -210,7 +210,7 @@ function soleCommand(entry, command, program) {
 function createdBranchRows(call, entry, folder, context) {
   const { folders, forge, reader, command, exitZero } = context;
   const { head } = call;
-  if (exitZero !== true || head === false || !soleCommand(entry, command, reader.program)) return [];
+  if (exitZero !== true || head === false || !soleCommand(entry, command, reader.isProgram)) return [];
   const declared = declaredRepos(folders, folder, forge.hosts);
   const config = folders.config(folder);
   const fromRemotes = declared.length === 1 && !config.mapped ? declared[0] : null;
@@ -307,8 +307,8 @@ function entryRows(entry, index, folder, context) {
 // The ledger rows of one shell call that succeeded, every field checked, duplicates once, MAX_ROWS at most: `command`
 // its text, `cwd` the payload's folder, `output` what it printed as the host's adapter reads it (null when unreadable:
 // no numbered created row, though `exitZero` may still allow a branch row), `env` the hook's environment, `forge` the adapter forgeFor gives, and `readers` the table of forge
-// readers by id, each with `readCall(invocation, env)`, `createdChanges(output)`, `program`, the name its command is
-// run by (soleCommand), and `variables`, the environment
+// readers by id, each with `readCall(invocation, env)`, `createdChanges(output)`, `isProgram(word)`, whether a word
+// names the program its command is run by (soleCommand), and `variables`, the environment
 // names its command reads. A line that changes a variable git reads its repository or config from, or reads a shell
 // file into the shell (`source`, `.`), which may set any, records nothing.
 // `exitZero` is whether the host reported the line finished with exit 0, which a create's branch row needs

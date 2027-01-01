@@ -698,6 +698,54 @@ test('records the session that marked the plan, on each host, for set and record
   }
 });
 
+// A session resuming a brief typed by a person has no chain floor naming the session that marked the plan, so the mark
+// the earlier session made does not reach it: `adopt` records the plan for it without changing a byte of the plan.
+test('adopt records the session on each host and changes no byte of the plan or the folder it sits in', async (t) => {
+  for (const [host, variables, id] of HOST_SHELLS) {
+    const fx = fixture(t);
+    const [bytes, names] = [readFileSync(fx.file), readdirSync(fx.plans)];
+    const marked = await fx.run.as({ ...process.env, ...variables }, 'adopt', fx.file);
+    assert.deepEqual([marked.status, marked.stderr], [0, ''], host);
+    assert.match(marked.stdout, new RegExp(`adopted for session ${id}`), host);
+    const rows = planMarks(fx, id);
+    assert.equal(rows.length, 1, host);
+    assert.ok(isPlanRow(rows[0]), host);
+    assert.equal(rows[0].plan, 'abc-483-implementation.md', host);
+    assert.deepEqual(readFileSync(fx.file), bytes, `${host}: the plan is as it was`);
+    assert.deepEqual(readdirSync(fx.plans), names, `${host}: no lock or other file beside the plan`);
+  }
+});
+
+test('adopt with no host session, or a second operand, records nothing and does not pass for a mark', async (t) => {
+  const fx = fixture(t);
+  const bare = await fx.run('adopt', fx.file);
+  assert.equal(bare.status, 1);
+  assert.match(bare.stderr, /^[^\n]*: not adopted: the host names no session to this shell\n?$/, 'one line');
+  assert.equal(fs.existsSync(path.join(fx.state, 'sessions')), false, 'no session named: no sessions folder');
+  await refused(fx, ['adopt', fx.file, 'S1'], /unexpected argument: S1/);
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' };
+  const outside = await fx.run.as(env, 'adopt', path.join(fx.root, 'elsewhere.md'));
+  assert.equal(outside.status, 2, 'a file outside the plans folder is refused as set refuses it');
+  assert.equal(planMarks(fx, 'ses_A'), null);
+});
+
+test('adopt exits 1 with one line when the record refuses it or cannot write it, and never passes for a mark', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}POSIX file names` }, async (t) => {
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' };
+  const named = fixture(t, PLAN, 'a\\b-plan.md');
+  const odd = await named.run.as(env, 'adopt', named.file);
+  assert.deepEqual([odd.status, odd.stdout], [1, '']);
+  assert.match(odd.stderr, /^[^\n]*: not adopted for session ses_A: the session record under [^\n]* refused it or could not be written: [^\n]*\n?$/, 'one line');
+  assert.equal(planMarks(named, 'ses_A'), null);
+  const fx = fixture(t);
+  mkdirSync(path.join(fx.state, 'sessions'), { recursive: true });
+  writeFileSync(path.join(fx.state, 'sessions', 'ses_A'), 'a file where the folder goes');
+  const bytes = readFileSync(fx.file);
+  const blocked = await fx.run.as(env, 'adopt', fx.file);
+  assert.deepEqual([blocked.status, blocked.stdout], [1, '']);
+  assert.match(blocked.stderr, /^[^\n]*: not adopted for session ses_A: the session record under [^\n]* refused it or could not be written: [^\n]*\n?$/, 'one line');
+  assert.deepEqual(readFileSync(fx.file), bytes, 'the plan is as it was');
+});
+
 // The longest plan names `aidrian plan` marks on a file system whose names hold 255 bytes. Every mark releases the
 // plan's lock as `<name>.lock.<generation>.released`, so a name of up to 238 bytes can be marked repeatedly, through
 // lock generation 99. An edit also writes `.<name>.<pid>.<12 hex>.tmp`: 229 bytes for a seven-digit process id. The

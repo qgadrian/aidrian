@@ -1818,7 +1818,7 @@ and the first group with any match decides, a refusal included; the groups after
 | 1 | The checkout the session runs in | Where its edits land and its guards apply. First, so every session that resolves a plan today resolves the same plan, from the same reads. |
 | 2 | Each worktree the session's **own** `links.jsonl` rows say it created, while git still lists it | The session's own record of what it made. A plan naming such a worktree is this session's plan, by the session's own ledger. |
 | 3 | Each earlier session's rows in turn, nearest first, as that session hands them down | A handoff hands the task over with the worktree, the same lineage `links` reports as `inherited`. |
-| 4 | The plans the session's own `plans.jsonl` names, the plans it [marked](project-folder.md#marking-a-plan) with `aidrian plan set` or `aidrian plan record`, together with those each `--member` session's `plans.jsonl` names, as one family | The session that marks a plan owns it, wherever the plan's path or branch points. Last but one, so no plan that groups 1–3 resolve changes. |
+| 4 | The plans the session's own `plans.jsonl` names, the plans it [marked](project-folder.md#marking-a-plan) with `aidrian plan set`, `aidrian plan record`, or `aidrian plan adopt`, together with those each `--member` session's `plans.jsonl` names, as one family | The session that marks a plan owns it, wherever the plan's path or branch points. Last but one, so no plan that groups 1–3 resolve changes. |
 | 5.. | Each earlier session's marks in turn, nearest first, up to its handoff | A handoff hands the plan over with the task, along the same lineage as group 3. |
 
 A links-derived candidate takes its **path** from the row's `cwd`, which must be, string for string, the path of an
@@ -1866,6 +1866,8 @@ matches, both are null, no review is tied, and the row keeps its fraction. So a 
 and a plan that records `x` on a worktree of `feat/x` shows its fraction with no review.
 An earlier session hands down every plan row it wrote up to its handoff, on any repository. Such a row names a file in
 this project's own state folder, so it is already scoped to the project, and the walk does not ask for the remotes.
+A typed resume writes no chain floor, so nothing hands such rows down to it: the `session-continue` skill runs
+`aidrian plan adopt` for the plan its brief names instead ([Marking a plan](project-folder.md#marking-a-plan)).
 So a project whose remotes cannot be read still inherits marks, while its created and worktree rows are not handed down.
 The `plans.jsonl` of each session is read at most once a snapshot, through the same reader as `links.jsonl`. A
 member's is read to the same 16 KiB cap and held to the same row checks as the session's own, so a row of another

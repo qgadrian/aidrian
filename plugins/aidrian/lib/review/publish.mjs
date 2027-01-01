@@ -474,6 +474,8 @@ function withoutEvidence(state) {
   const { substitutes, residualBriefs } = state;
   const view = { ...state };
   delete view.residualVerdicts;
+  // The record file's id (state.mjs writeState) is this machine's: a machine that adopted it would take its holds for its own.
+  delete view.writer;
   if (Array.isArray(residualBriefs)) view.residualBriefs = residualBriefs.filter(isObject).map(({ kind, head, at }) => ({ ...(kind === undefined ? {} : { kind }), head, at }));
   if (Array.isArray(substitutes)) view.substitutes = substitutes.map((entry) => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([key]) => !EVIDENCE_KEYS.has(key))) : entry));
   return view;

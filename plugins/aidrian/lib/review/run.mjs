@@ -51,7 +51,7 @@ import { where } from './settled.mjs';
 import { countedFor, humanMerge, noteAnswers } from './settled-bot.mjs';
 import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
-import { answerPending, CAPPED, emptyState, heldRevision, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
+import { answerPending, CAPPED, emptyState, foreignHold, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
@@ -302,9 +302,9 @@ function settle(s, result) {
   // takeRecorded), or kept in a record a clean merge carries, can make a finding it accepted block, and raise its pass's
   // `open` count. Both merge gates trust a finished outcome, so the step saves the retry, whose next step decides on
   // the marked record.
-  // A step whose tail could not read the posted record again, or found it held newer (closeOut), decided on a copy that
-  // may be stale: whatever it decided, a cap included, is saved as the retry, at the revision the step read, so the next
-  // step's opening read still refuses a hold one revision past it (state.mjs readRecord).
+  // A step whose tail could not read the posted record again, or found another machine's hold (closeOut), decided on a
+  // copy that may be stale: whatever it decided, a cap included, is saved as the retry, and the next step's opening read
+  // refuses that hold by whose it is, whatever revision this write reaches (state.mjs foreignHold).
   const decide = (taken) => {
     if (s.rereadError && !UNDECIDED.has(result.status)) retryInstead(result, [], `${s.rereadError}: run the step again`);
     else if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
@@ -314,7 +314,7 @@ function settle(s, result) {
     }
     noteOutcome(state, result, (a, b) => isAncestor(root, a, b), repo);
   };
-  writeLocalState(project, state, { repo, removed, decide, settleExtensions: true, preserveRevision: Boolean(s.rereadError) });
+  writeLocalState(project, state, { repo, removed, decide, settleExtensions: true });
   return result;
 }
 
@@ -402,9 +402,9 @@ export const preExisting = (passes, resultFor) => passes.flatMap((pass) => {
 // lost, and no security mark is lost to a publish of this step's older copy. A copy that is not private by the step's
 // reading is never built on (readRecord): from it the merge takes only what a restart from it would, the security marks
 // of this machine's own findings, by id and mint mark, and the forge's ids of their posts, which hold no text; never a
-// closed state. A read that fails, or finds a hold newer than the revision the step read (`s.readRevision`), merges
-// nothing and sets `s.rereadError`: the step then posts nothing (closeOut) and publishes no summary, which keeps the
-// posted record, and saves only the retry, at the revision it read (settle).
+// closed state. A read that fails, or finds another machine's hold (`s.readAs`, state.mjs foreignHold), merges nothing
+// and sets `s.rereadError`: the step then posts nothing (closeOut) and publishes no summary, which keeps the posted
+// record, and saves only the retry (settle).
 function mergePosted(s) {
   if (!s.onPr) return;
   const own = isPrivate(s.post().reading);
@@ -417,10 +417,10 @@ function mergePosted(s) {
   }
   const body = summaryComment(comments)?.body;
   const posted = stateFromComment(body, s.n);
-  // A hold newer than the record the step read, as the opening read refuses one (state.mjs readRecord), is a failed read.
-  const held = posted ? null : heldRevision(body);
-  if (held !== null && (s.readRevision ?? 0) < held) {
-    s.rereadError = `the posted review record is held at revision ${held}, newer than the revision ${s.readRevision ?? 0} this step read: the summary comment was left as it was`;
+  // Another machine's hold, as the opening read refuses one (state.mjs readRecord), is a failed read.
+  const held = posted ? null : foreignHold(body, s.readAs);
+  if (held !== null) {
+    s.rereadError = `the posted review record is held at revision ${held} by another machine: the summary comment was left as it was`;
     return;
   }
   if (posted) mergeIndex(s.state, posted, removedPosts(s.deletes), { closed: own, strict: !own });

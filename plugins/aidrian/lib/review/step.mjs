@@ -215,9 +215,8 @@ export async function prepareStep(s) {
   // This machine's record of another repository with this number is left out: the step starts from the pull request's.
   const record = readRecord(project, n, comments, repo, readingOnce, { ignoreOther: true });
   if (record.held !== undefined) {
-    // From this machine's own record alone, and no write: every write raises the revision the hold compares. A hold for
-    // another machine's finding notes the stop on this machine's record without raising it, so its merge guard keeps
-    // refusing the head.
+    // From this machine's own record alone, and no write. A hold for another machine's finding notes the stop on this
+    // machine's record without raising its revision, so its merge guard keeps refusing the head.
     s.deletes = sweep(record.own ?? readLocalState(project, n, repo), 'held');
     const reason = heldMessage(n, record.held, record.why, record.finding);
     if (record.why === 'findings') noteLocalOutcome(project, n, repo, { status: 'incomplete', head, reason });
@@ -261,8 +260,10 @@ export async function prepareStep(s) {
   try {
     botComments = botCommentsOf(onPr ? comments : conversation(), committed.github.reviewer ?? null);
   } catch {}
-  // `readRevision`: the revision the opening read built on, which a hold the final reread finds is compared with (run.mjs mergePosted).
-  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments, readRevision: state.revision ?? 0 });
+  // `readAs`: this machine's record file and the revision the opening read built on, by which the final reread tells
+  // another machine's hold from this one's (run.mjs mergePosted, state.mjs foreignHold).
+  const readAs = { writer: record.local?.writer ?? null, revision: state.revision ?? 0 };
+  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments, readAs });
 
   // The pull request's own change, the files it adds, changes, or deletes against the merge base with the base's current
   // tip, read from commits once a step, never a merge's own scope, which after a merge from the base holds only what the

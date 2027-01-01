@@ -2764,7 +2764,10 @@ A send-back can have several causes, such as a missing file and a test claim at 
 `sent_back_for` existed shows its send-back under `cause not recorded`, whose key is `delivery-check:<agent type>`.
 
 Each cause's lesson has that one key, built by `sendBackLesson` in `lib/lesson-signals.mjs`, and one inbox: the plugin's
-for an `aidrian:` agent, the project's for any other, and the plugin's for `background` whatever the agent.
+for one of this plugin's own agents in any host's spelling, `aidrian:<name>` in Claude Code and `aidrian-<name>` in
+Codex and OpenCode, the project's for any other, such as a project agent whose name only starts with `aidrian-`, and
+the plugin's for `background` whatever the agent. Before that rule knew the `aidrian-<name>` spelling, the lessons of
+those plugin agents went to the project's inbox; while that inbox alone holds one, its occurrences and its fix stay there.
 `delivery-check:<agent type>` is also the old key of `missing_file`, `handoff`, `marker`, and `evidence`, which shared it
 before each had its own: an inbox that holds a lesson under it, and none under the cause's own key, keeps that lesson.
 The stop hook itself files only two [automatic lessons](lessons.md#automatic-lessons): the delivery lesson, at a

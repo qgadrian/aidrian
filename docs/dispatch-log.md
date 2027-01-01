@@ -978,9 +978,13 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
   The problem takes the lesson of that cause, the key the [send-back causes table](hooks.md#send-back-causes) gives it,
   so a fix for one cause is never judged by another: `background` is `idle-with-children:<agent>`, in the plugin's inbox
   whatever the agent; `missing_file`, `handoff`, `marker`, and `evidence` are `sent-back:<cause>:<agent>`, in the
-  plugin's inbox for an `aidrian:` agent and the project's for any other; a cause not recorded is `delivery-check:<agent>`.
-  Each other recorded cause whose own share of the runs is over `sentBackPercent` is a `sent-back` problem of its own,
-  with its `cause`, its lesson, and a summary that ends `while another cause leads`.
+  plugin's inbox for one of this plugin's agents in any host's spelling and the project's for any other; a cause not
+  recorded is `delivery-check:<agent>`. A lesson of a Codex or OpenCode plugin agent, `aidrian-<name>`, that an earlier
+  plugin filed in the project's inbox still holds its problem there while the plugin's inbox holds none.
+  Each problem carries one cause's lesson, so that cause's own share of the runs, not the agent's combined share, must be
+  over `sentBackPercent` and is the problem's `value`, by which it ranks: the leading cause's problem, whose summary gives
+  both shares, and each other recorded cause's, whose summary ends `while another cause leads`. An agent over the
+  threshold only in its combined share, with no one cause over it, shows `problem` on the signal and offers no lesson.
   Lessons filed before each cause had its own key keep matching the causes they stood for:
 
   | Old key | Causes it covers |

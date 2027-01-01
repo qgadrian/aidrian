@@ -14,7 +14,7 @@ import { CHILD_SEND_BACKS } from '../plugins/aidrian/lib/child-send-backs.mjs';
 import { BUDGET_CAUSES } from '../plugins/aidrian/lib/deadline.mjs';
 import { SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import {
-  agentOwner, deliverySignal, denialSignal, forgetDenials, heldKey, idleChildrenSignal, keyCauses, noteDenial, recordSignal, REPEATED_DENIALS, roundLimitSignal, sendBackLesson,
+  agentOwner, deliverySignal, denialSignal, forgetDenials, formerInbox, heldKey, heldLesson, idleChildrenSignal, keyCauses, noteDenial, recordSignal, REPEATED_DENIALS, roundLimitSignal, sendBackLesson,
 } from '../plugins/aidrian/lib/lesson-signals.mjs';
 import { projectAt, projectId, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { shellWord } from '../plugins/aidrian/lib/shell-lex.mjs';
@@ -84,7 +84,7 @@ test('each signal names its key, tier, and target; a plugin agent is the plugin\
 // delivery-check:<agent>, so a fix for a missing file was judged by handoff send-backs too.
 test('sendBackLesson gives each send-back cause one key and one inbox owner', () => {
   const row = (cause, agent, key, target, kind, old) => [cause, agent, { tier: 'P2', kind, target, key, old }];
-  const table = ['aidrian:planner', 'planner'].flatMap((agent) => {
+  const table = ['aidrian:planning-agent', 'planner'].flatMap((agent) => {
     const owner = agent.startsWith('aidrian:') ? 'plugin' : 'project';
     return [
       row('background', agent, `idle-with-children:${agent}`, 'plugin', 'gap', null),
@@ -99,10 +99,10 @@ test('sendBackLesson gives each send-back cause one key and one inbox owner', ()
   assert.deepEqual(table.map(([cause]) => cause).slice(0, 6), Object.keys(SEND_BACK_CAUSES), 'every cause the dispatch log knows');
   assert.equal(sendBackLesson('tests', 'planner'), null);
   assert.equal(sendBackLesson('toString', 'planner'), null);
-  assert.deepEqual([agentOwner('aidrian:planner'), agentOwner('planner')], ['plugin', 'project']);
+  assert.deepEqual([agentOwner('aidrian:planning-agent'), agentOwner('planner')], ['plugin', 'project']);
 
   assert.deepEqual(keyCauses('delivery-check:planner', 'planner'), ['missing_file', 'handoff', 'marker', 'evidence', 'unrecorded']);
-  assert.deepEqual(keyCauses('idle-with-children:aidrian:planner', 'aidrian:planner'), ['background']);
+  assert.deepEqual(keyCauses('idle-with-children:aidrian:planning-agent', 'aidrian:planning-agent'), ['background']);
   for (const cause of ['missing_file', 'handoff', 'marker', 'evidence']) assert.deepEqual(keyCauses(`sent-back:${cause}:planner`, 'planner'), [cause]);
   assert.deepEqual([keyCauses('sent-back:evidence:planner', 'fixer'), keyCauses('hook-deny:git-amend', 'planner')], [[], []]);
 
@@ -151,6 +151,45 @@ test('recordSignal keeps a delivery occurrence on an old delivery-check lesson u
   assert.equal(recordSignal(proj, signal('both')).key, 'sent-back:missing_file:both', 'an inbox that holds both keys takes the new one');
   assert.deepEqual(all().filter((lesson) => lesson.key.endsWith(':both')).map((lesson) => [lesson.key, lesson.seen]), [['delivery-check:both', 1], ['sent-back:missing_file:both', 2]]);
   assert.deepEqual(rows().filter((row) => Object.hasOwn(row, 'old')), [], 'no row holds an old field');
+});
+
+// Codex and OpenCode name this plugin's agents `aidrian-<name>`; a rule that knew only Claude Code's `aidrian:<name>`
+// filed their lessons in the project's inbox, where no fix of the plugin's could close them.
+test('a plugin agent is the plugin`s in every host`s spelling, and a project agent that only starts like one stays the project`s', () => {
+  const spellings = ['aidrian:code-reviewer', 'aidrian-code-reviewer', 'aidrian-explorer', 'aidrian-my-helper', 'aidrian:my-helper', 'code-reviewer', 'Explore'];
+  assert.deepEqual(spellings.map((agent) => [agent, agentOwner(agent)]), [
+    ['aidrian:code-reviewer', 'plugin'], ['aidrian-code-reviewer', 'plugin'], ['aidrian-explorer', 'plugin'],
+    ['aidrian-my-helper', 'project'], ['aidrian:my-helper', 'project'], ['code-reviewer', 'project'], ['Explore', 'project'],
+  ]);
+  assert.deepEqual(spellings.map((agent) => formerInbox(agent)), [{}, { was: 'project' }, { was: 'project' }, {}, { was: 'plugin' }, {}, {}]);
+  for (const agent of ['aidrian:code-reviewer', 'aidrian-code-reviewer']) {
+    assert.equal(deliverySignal({ agentType: agent, missing: ['a.md'] }).target, 'plugin', agent);
+    assert.deepEqual(['missing_file', 'handoff', 'marker', 'evidence', 'unrecorded'].map((cause) => sendBackLesson(cause, agent).target), Array(5).fill('plugin'), agent);
+  }
+  assert.equal(deliverySignal({ agentType: 'aidrian-my-helper', missing: ['a.md'] }).target, 'project');
+  assert.deepEqual(
+    [heldLesson({ plugin: [], project: [{ key: 'o' }] }, { target: 'plugin', key: 'k', old: 'o', was: 'project' }),
+      heldLesson({ plugin: [{ key: 'k' }], project: [{ key: 'o' }] }, { target: 'plugin', key: 'k', old: 'o', was: 'project' }),
+      heldLesson({ plugin: [], project: [{ key: 'o' }] }, { target: 'plugin', key: 'k', old: 'o' }),
+      heldLesson({ plugin: [], project: [] }, { target: 'plugin', key: 'k', old: 'o', was: 'project' })],
+    [{ target: 'project', key: 'o' }, { target: 'plugin', key: 'k' }, { target: 'plugin', key: 'k' }, { target: 'plugin', key: 'k' }],
+  );
+});
+
+test('recordSignal files a Codex or OpenCode plugin agent`s delivery lesson in the plugin`s inbox, and keeps one the project`s inbox already holds', (t) => {
+  const { proj, all, plugin } = project(t);
+  const signal = (agentType) => deliverySignal({ agentType, missing: ['x.md'] });
+  const fresh = recordSignal(proj, signal('aidrian-code-reviewer'));
+  assert.deepEqual([fresh.key, fresh.target, Object.hasOwn(fresh, 'was')], ['sent-back:missing_file:aidrian-code-reviewer', 'plugin', false]);
+  assert.deepEqual(plugin().map((lesson) => lesson.key), ['sent-back:missing_file:aidrian-code-reviewer']);
+  assert.deepEqual(all(), [], 'the project`s inbox gets none of it');
+  // A lesson an earlier plugin filed in the project's inbox, under the old key: it keeps its occurrences there.
+  recordSignal(proj, { ...signal('aidrian-explorer'), ...sendBackLesson('unrecorded', 'aidrian-explorer'), target: 'project', was: null });
+  const kept = recordSignal(proj, signal('aidrian-explorer'));
+  assert.deepEqual([kept.key, kept.target], ['delivery-check:aidrian-explorer', 'project']);
+  assert.deepEqual(all().map((lesson) => [lesson.key, lesson.seen]), [['delivery-check:aidrian-explorer', 2]]);
+  assert.equal(plugin().length, 1, 'the plugin`s inbox gets no second lesson of it');
+  assert.equal(recordSignal(proj, signal('aidrian-my-helper')).target, 'project', 'a project agent that only starts like a plugin one');
 });
 
 test('a signal dedupes by its key, reopens a fix it recurs after, and stays off when the project turns signals off', (t) => {

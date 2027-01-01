@@ -217,28 +217,28 @@ test('summarizeHealth: a run that named a missing file before stop rows recorded
   assert.deepEqual(enough.signals.agents.agents[0].sent_back, { n: 5, percent: 20, status: 'problem', unknown: 2, leading: { cause: 'missing_file', runs: 1 } });
   const [problem] = enough.problems.filter((item) => item.kind === 'sent-back');
   assert.deepEqual([problem.value, problem.sample], [20, { n: 5, of: 'runs with a known send-back' }]);
-  assert.equal(problem.summary, 'planner: the stop hook sent back 1 of 5 runs (20%), over 10%; the leading cause, in 1 run: missing file, from the delivery check.');
+  assert.equal(problem.summary, 'planner: the stop hook sent back 1 of 5 runs (20%); the leading cause, in 1 run (20%), over 10%: missing file, from the delivery check.');
   assert.match(formatHealth(enough, { file: 'f', since: '30d', skipped: 0 }), /\n {4}planner: .*, 20% sent back \(n=5, 2 unknown; most often missing file\)\n/);
 });
 
 test('summarizeHealth names the leading cause of the send-backs, and gives the sent-back problem the lesson of its leading cause', () => {
-  // aidrian:fixer: 5 runs, 3 sent back for a background task, 1 for a handoff marker, and 1 before rows named causes.
+  // aidrian:harness-mechanic: 5 runs, 3 sent back for a background task, 1 for a handoff marker, and 1 before rows named causes.
   const rows = [
-    ...['f1', 'f2', 'f3'].flatMap((task) => run('aidrian:fixer', 's9', task, { sentBack: true, cause: 'background' })),
-    ...run('aidrian:fixer', 's9', 'f4', { sentBack: true, cause: 'marker' }),
-    ...run('aidrian:fixer', 's9', 'f5', { sentBack: true, cause: null }),
+    ...['f1', 'f2', 'f3'].flatMap((task) => run('aidrian:harness-mechanic', 's9', task, { sentBack: true, cause: 'background' })),
+    ...run('aidrian:harness-mechanic', 's9', 'f4', { sentBack: true, cause: 'marker' }),
+    ...run('aidrian:harness-mechanic', 's9', 'f5', { sentBack: true, cause: null }),
   ];
   const health = (list) => summarizeHealth({ rows: list, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() });
   const [background] = health(rows).problems.filter((item) => item.kind === 'sent-back');
-  assert.equal(background.summary, 'aidrian:fixer: the stop hook sent back 5 of 5 runs (100%), over 10%; the leading cause, in 3 runs: background task, from the background check.');
+  assert.equal(background.summary, 'aidrian:harness-mechanic: the stop hook sent back 5 of 5 runs (100%); the leading cause, in 3 runs (60%), over 10%: background task, from the background check.');
   assert.doesNotMatch(background.summary, /delivery check/u);
-  assert.match(formatHealth(health(rows), { file: 'f', since: '30d' }), /\n {4}aidrian:fixer: .*, 100% sent back \(n=5; most often background task\)\n/);
-  const marker = [...rows.slice(6), ...['f6', 'f7'].flatMap((task) => run('aidrian:fixer', 's9', task, { sentBack: true, cause: 'marker' }))];
+  assert.match(formatHealth(health(rows), { file: 'f', since: '30d' }), /\n {4}aidrian:harness-mechanic: .*, 100% sent back \(n=5; most often background task\)\n/);
+  const marker = [...rows.slice(6), ...['f6', 'f7'].flatMap((task) => run('aidrian:harness-mechanic', 's9', task, { sentBack: true, cause: 'marker' }))];
   const [byMarker] = health(marker).problems.filter((item) => item.kind === 'sent-back');
-  assert.match(byMarker.summary, /the leading cause, in 3 runs: handoff marker, from the marker check\.$/u);
+  assert.match(byMarker.summary, /the leading cause, in 3 runs \(60%\), over 10%: handoff marker, from the marker check\.$/u);
   const legacy = ['f8', 'f9'].flatMap((task) => run('code-reviewer', 's9', task, { sentBack: true, cause: null }));
   const [unrecorded] = health([...legacy, ...['g1', 'g2', 'g3'].flatMap((task) => run('code-reviewer', 's9', task))]).problems;
-  assert.equal(unrecorded.summary, 'code-reviewer: the stop hook sent back 2 of 5 runs (40%), over 10%; the leading cause, in 2 runs: cause not recorded.');
+  assert.equal(unrecorded.summary, 'code-reviewer: the stop hook sent back 2 of 5 runs (40%); the leading cause, in 2 runs (40%), over 10%: cause not recorded.');
   // Each cause leading, for a plugin agent and a project agent: the problem carries that cause and that cause's lesson.
   // Background stays the stop hook's own background lesson, in the plugin's inbox whoever the agent.
   const expected = (cause, agent) => {
@@ -253,7 +253,7 @@ test('summarizeHealth names the leading cause of the send-backs, and gives the s
     }[cause];
   };
   const causes = ['background', 'missing_file', 'handoff', 'marker', 'evidence', 'unrecorded'];
-  for (const agent of ['aidrian:fixer', 'fixer']) {
+  for (const agent of ['aidrian:harness-mechanic', 'fixer']) {
     for (const cause of causes) {
       const led = ['a', 'b', 'c', 'd', 'e'].flatMap((task) => run(agent, 's9', `${cause}-${task}`, { sentBack: task !== 'e', cause: cause === 'unrecorded' ? null : cause }));
       const found = health(led).problems.filter((item) => item.kind === 'sent-back');
@@ -282,6 +282,39 @@ const byKey = (problems) => Object.fromEntries(problems.map((item) => [item.less
 const RESOLVED = 24 * 5;
 const BEFORE = 24 * 10;
 const AFTER = 48;
+
+// A problem offers its cause's lesson, so its cause's share, not the agent's combined one, decides the offer and the rank.
+test('summarizeHealth qualifies and ranks a sent-back problem by its own cause`s share; the signal keeps the combined share', () => {
+  // 15 runs: one sent back for a marker and one for a test claim, 13.3% combined and 6.7% each, at a 10% threshold.
+  const split = runsAt('planner', AFTER, ['marker', 'evidence', ...Array(13).fill(false)]);
+  const health = (rows) => summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() });
+  const under = health(split);
+  assert.deepEqual(under.signals.agents.agents[0].sent_back, { n: 15, percent: 13, status: 'problem', unknown: 0, leading: { cause: 'marker', runs: 1 } });
+  assert.deepEqual(under.problems.filter((item) => item.kind === 'sent-back'), [], 'no cause is over 10%, so no cause`s lesson is offered');
+  // 10 runs: 2 missing files and 1 marker, 30% combined: the missing-file problem is 20%, and ranks under a 25% agent's.
+  const led = [...runsAt('planner', AFTER, ['missing_file', 'missing_file', 'marker', ...Array(7).fill(false)]),
+    ...runsAt('Explore', AFTER, ['evidence', 'evidence', false, false, false, false, false, false])];
+  const found = health(led).problems.filter((item) => item.kind === 'sent-back');
+  assert.deepEqual(found.map((item) => [item.subject, item.cause, item.value]), [['Explore', 'evidence', 25], ['planner', 'missing_file', 20]]);
+  assert.equal(found[1].summary, 'planner: the stop hook sent back 3 of 10 runs (30%); the leading cause, in 2 runs (20%), over 10%: missing file, from the delivery check.');
+});
+
+// Codex and OpenCode spell this plugin's agents `aidrian-<name>`: their problems take the plugin's inbox, and a lesson an
+// earlier plugin filed for one in the project's inbox still holds its problem there.
+test('summarizeHealth gives a plugin agent`s problems the plugin`s inbox in every host`s spelling, and finds a lesson filed in the project`s before', () => {
+  const rows = (agent) => [...runsAt(agent, BEFORE, ['missing_file', 'missing_file', false, false, false]), ...runsAt(agent, AFTER, ['missing_file', false, false, false, false])];
+  for (const agent of ['aidrian:code-reviewer', 'aidrian-code-reviewer']) {
+    const [problem] = sentBackOf(rows(agent), []);
+    assert.deepEqual([problem.lesson.target, problem.lesson.key], ['plugin', `sent-back:missing_file:${agent}`], agent);
+  }
+  assert.equal(sentBackOf(rows('aidrian-my-helper'), [])[0].lesson.target, 'project', 'a project agent that only starts like a plugin one');
+  const legacy = resolvedInbox(RESOLVED, 'delivery-check:aidrian-code-reviewer');
+  const [kept] = sentBackOf(rows('aidrian-code-reviewer'), legacy, { pluginLessons: [] });
+  assert.deepEqual([kept.lesson.target, kept.lesson.key, kept.resolved?.id], ['project', 'delivery-check:aidrian-code-reviewer', 'cccc0000']);
+  assert.deepEqual(kept.since_resolution, { n: 5, status: 'problem' });
+  const [claude] = sentBackOf(rows('aidrian:code-reviewer'), resolvedInbox(RESOLVED, 'delivery-check:aidrian:code-reviewer'), { pluginLessons: [] });
+  assert.deepEqual([claude.lesson.target, claude.resolved], ['plugin', null], 'a Claude Code plugin agent`s lesson was always the plugin`s');
+});
 
 test('summarizeHealth judges a resolved send-back lesson by its own cause alone', () => {
   const lessons = resolvedInbox(RESOLVED, 'sent-back:missing_file:planner');
@@ -376,8 +409,8 @@ test('summarizeHealth reads a send-back lesson in its owner`s inbox: the plugin`
     return byKey(problems)[key]?.resolved?.id ?? null;
   };
   assert.deepEqual([
-    found('aidrian:fixer', 'missing_file', 'sent-back:missing_file:aidrian:fixer', 'plugin'),
-    found('aidrian:fixer', 'missing_file', 'sent-back:missing_file:aidrian:fixer', 'project'),
+    found('aidrian:harness-mechanic', 'missing_file', 'sent-back:missing_file:aidrian:harness-mechanic', 'plugin'),
+    found('aidrian:harness-mechanic', 'missing_file', 'sent-back:missing_file:aidrian:harness-mechanic', 'project'),
     found('planner', 'missing_file', 'sent-back:missing_file:planner', 'project'),
     found('planner', 'missing_file', 'sent-back:missing_file:planner', 'plugin'),
     found('planner', 'background', 'idle-with-children:planner', 'plugin'),
@@ -518,7 +551,7 @@ test('summarizeHealth judges rates and averages unrounded, and prints a tenth wh
     rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews, config: configWith({ redispatchPercent: 33, sentBackPercent: 33 }),
   });
   assert.deepEqual(health.problems.map((item) => [item.kind, item.value, item.threshold]), [['redispatch', 33.3, 33], ['sent-back', 33.3, 33], ['review-rounds', 3.04, 3]]);
-  assert.equal(health.problems[1].summary, 'planner: the stop hook sent back 2 of 6 runs (33.3%), over 33%; the leading cause, in 2 runs: missing file, from the delivery check.');
+  assert.equal(health.problems[1].summary, 'planner: the stop hook sent back 2 of 6 runs (33.3%); the leading cause, in 2 runs (33.3%), over 33%: missing file, from the delivery check.');
   assert.equal(health.problems[2].summary, 'The review bot took 3.04 rounds a pull request on 25 reviewed, over 3; 0 needed 5 or more.');
 });
 
@@ -679,7 +712,7 @@ test('formatHealth prints the problems worst first, then each signal with its sa
     '  2. The always docs are 20000 bytes, over knowledge.budgets.alwaysBytes (16384); every session and subagent reads them. Fix: split-doc.',
     '  3. docs/a.md is 30000 bytes, over knowledge.budgets.taggedDocBytes (24576); every route to testing reads it whole. Fix: split-doc.',
     '  4. aidrian:explorer: 40% of 10 dispatches repeated a task already dispatched in the same session, over 20%. Fix: agent-prompt.',
-    '  5. aidrian:explorer: the stop hook sent back 2 of 10 runs (20%), over 10%; the leading cause, in 2 runs: missing file, from the delivery check. Fix: agent-prompt.',
+    '  5. aidrian:explorer: the stop hook sent back 2 of 10 runs (20%); the leading cause, in 2 runs (20%), over 10%: missing file, from the delivery check. Fix: agent-prompt.',
     '  6. The review bot took 3.5 rounds a pull request on 6 reviewed, over 3; 2 needed 5 or more. Fix: round-cap.',
     '  7. The git-amend rule blocked 6 calls in 12 sessions, 5 or more: by main 6; most often: this rewrites the branch tip. Fix: deny-rule.',
     '  8. 1 of 1 fix in the window recurred, so the problem came back: aaaa0003. Fix: lesson-triage.',

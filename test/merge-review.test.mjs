@@ -1267,8 +1267,10 @@ test('for a session no Human attends, a pointer file that does not read strictly
   r.record(forged());
   const merge = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
   // `pointers` maps a branch to its `.aidrian.json`, `extra` `<branch>:<file>` to a file only REST reads give. `broken`
-  // is the `<branch>:<file>` neither the trail nor the forge can give.
-  const guard = (base, pointers, extra = {}, broken = null) => {
+  // is the `<branch>:<file>` neither the trail nor the forge can give, and `late` the one whose read the guard's deadline
+  // runs out in, so no read after it is made.
+  const guard = (base, pointers, extra = {}, broken = null, late = null) => {
+    let expired = false;
     const config = (branch) => (broken === `${branch}:.aidrian/config.json` ? false : r.text);
     const trail = trailOf(r.text, {
       base,
@@ -1277,6 +1279,10 @@ test('for a session no Human attends, a pointer file that does not read strictly
     // The REST reads a pointer to another folder needs, which the trail did not read; a head commit's config is the same.
     const contents = (repoName, file, ref) => {
       const branch = ref.replace(/^refs\/heads\//u, '');
+      if (late === `${branch}:${file}`) {
+        expired = true;
+        throw new Error('gh: timed out');
+      }
       if (broken === `${branch}:${file}`) throw Object.assign(new Error('gh: Server Error (HTTP 500)'), { stderr: 'gh: Server Error (HTTP 500)\n' });
       const text = file === '.aidrian/config.json' ? r.text : file === '.aidrian.json' ? pointers[branch] ?? null : extra[`${branch}:${file}`] ?? null;
       if (text === null) throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)\n' });
@@ -1285,7 +1291,7 @@ test('for a session no Human attends, a pointer file that does not read strictly
     const forge = () => ({ repository: () => ({ default_branch: 'main' }), compare: () => ({ behind_by: 0 }), tree: (repoName, sha) => treeOf(sha), contents, reviewTrail: () => trail });
     // The guard's clock stands at the call's start, so its budget never runs out on a loaded machine.
     const at = Date.now();
-    return check(merge, { cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: () => ({ number: 7, headRefOid: HEAD }), unattendedMark: () => ({ root: r.dir }), trustForge: forge, startedAt: at, now: () => at });
+    return check(merge, { cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: () => ({ number: 7, headRefOid: HEAD }), unattendedMark: () => ({ root: r.dir }), trustForge: forge, startedAt: at, now: () => (expired ? at + 60_000 : at) });
   };
   for (const base of ['main', 'release']) {
     assert.equal(guard(base, {}), null, `${base}: no pointer`);
@@ -1301,6 +1307,9 @@ test('for a session no Human attends, a pointer file that does not read strictly
       // On a feature base, the default branch's pointer names another folder, so the trail does not stand in, and that
       // folder's config.json the forge cannot read, read before the base's pointer.
       if (base !== 'main') cases.push([', the default branch unreadable', guard(base, { main: JSON.stringify({ dir: 'team' }), [base]: text }, {}, 'main:team/config.json') ?? '']);
+      // The same, with the guard's deadline run out in that read, so the base is read no more: the pointer the trail held
+      // is still why. A folder other than the default one the trail did not read, so only the REST read could name it.
+      if (base !== 'main' && !text.includes('"team"')) cases.push([', the deadline out in the default branch\'s read', guard(base, { main: JSON.stringify({ dir: 'team' }), [base]: text }, {}, null, 'main:team/config.json') ?? '']);
       for (const [how, denied] of cases) {
         assert.ok(denied.startsWith('Blocked: no Human attends this session, and this merges pull request #7, but the team\'s github.autoMerge could not be read (.aidrian.json: '), `${kind} on ${base}${how}: ${denied}`);
         assert.ok(denied.includes(error) && denied.includes(`, on ${base}), which a merge no Human asks for needs`), `${kind} on ${base}${how}: ${denied}`);

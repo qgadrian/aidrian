@@ -540,6 +540,30 @@ function strictPointerOf(texts, branch) {
   return null;
 }
 
+// pointerProblem from a review trail's own reads alone, for the branches of `pr`'s base (trailPolicies' `pr`), or null:
+// the merge guard's answer when the REST read that stands in for a trail fails, its deadline included, after the trail
+// already held a pointer that does not read strictly. Only what the trail's texts decide counts: a folder other than the
+// default one, which the trail did not read, is no problem here.
+export function trailPointerProblem(trail, pr, prefix = '') {
+  const { default: main, base } = trail?.branches ?? {};
+  const paths = trailPaths(prefix);
+  for (const files of [main, ...(base?.name === (pr.base ?? main?.name) ? [base] : [])]) {
+    if (typeof files?.name !== 'string' || typeof files.pointer !== 'string') continue;
+    let missing = false;
+    try {
+      strictConfigPathIn((name) => {
+        const text = { [paths.pointer]: files.pointer, [paths.config]: files.config }[`${prefix}${name}`];
+        if (typeof text === 'string' || text === null) return text;
+        missing = true;
+        throw new TrailMiss();
+      });
+    } catch (error) {
+      if (!missing) return `${String(error?.message ?? error).split('\n')[0]}, on ${files.name}`;
+    }
+  }
+  return null;
+}
+
 // branchPolicies' answer, or the one its failed read carries when that branch's pointer file did not read strictly on
 // its own (branchPolicies `error.policies`): the pointer is then why, and pointerProblem says so, where the read's
 // failure would hide it. Any other failure throws as branchPolicies does.

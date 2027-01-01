@@ -210,6 +210,7 @@ test('a first file renamed by a fix stays a first file: its finding is fixed, ne
   await r.step({ exec: seen.exec });
   // Close enough to its first text for git to call it a rename, grown past half of the change, and no other new file,
   // so only the rename can keep it a first file.
+  // process-proof: git itself records the move, so its rename detection sees the file it moved.
   r.git('mv', 'src/app.js', 'src/main.js');
   r.write('src/main.js', `${src(2)}${'//\n'.repeat(45)}`);
   r.commit();
@@ -240,8 +241,11 @@ test('overflowBase: every first file, ignored ones too, both paths of a rename, 
   }
   // process-proof: the history reads the first change's files from git, a file review.ignore lists among them.
   const r = stopRepo(t, { change: (write) => (write('src/app.js', src(2)), write('src/gen/x.js', '1\n')) });
+  // process-proof: the first reviewed head is the change's commit, which only git names.
   const first = r.git('rev-parse', 'HEAD');
-  const read = buildHistory({ root: r.dir, rounds: [{ round: 1, head: first }], baseTip: r.git('rev-parse', 'main'), head: first, review: { ignore: ['src/gen/**'], nonBehaviour: [] } });
+  // process-proof: the base tip the history diffs against is the main branch's commit.
+  const tip = r.git('rev-parse', 'main');
+  const read = buildHistory({ root: r.dir, rounds: [{ round: 1, head: first }], baseTip: tip, head: first, review: { ignore: ['src/gen/**'], nonBehaviour: [] } });
   assert.deepEqual([read.originalFiles, read.firstAll.sort()], [['src/app.js'], ['src/app.js', 'src/gen/x.js']]);
 });
 

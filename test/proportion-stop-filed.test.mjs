@@ -41,6 +41,7 @@ const guardForge = (trail) => ({
 });
 
 test('at the proportion stop the team\'s auto-merge consent backs the filing at merge, where the round cap asks for full autonomy', (t) => {
+  // process-proof: the gate reads the team's consent from the config a real repository's branches commit.
   const r = repo(t, autoMergeOnly());
   const project = optIn(r, false);
   r.record(stopped());
@@ -58,6 +59,7 @@ test('at the proportion stop the team\'s auto-merge consent backs the filing at 
 });
 
 test('the merge guard takes the proportion stop\'s filing under the auto-merge consent, with this machine\'s full autonomy off', (t) => {
+  // process-proof: the merge guard reads this machine's switch and the project's folder from a real checkout.
   const r = repo(t, autoMergeOnly());
   optIn(r, false);
   r.record(stopped());
@@ -70,6 +72,7 @@ test('the merge guard takes the proportion stop\'s filing under the auto-merge c
 });
 
 test('aidrian pr file-findings files the proportion stop\'s overflow under the auto-merge consent alone', async (t) => {
+  // process-proof: the writer reads the project's git user for the entry it records.
   const r = repo(t, autoMergeOnly());
   const project = optIn(r, false);
   const run = async () => {

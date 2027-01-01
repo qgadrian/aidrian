@@ -383,6 +383,20 @@ test('a target built from a variable is expanded from the hook\'s environment, a
   assert.match(denial?.reason ?? '', /a shell startup file/u, 'ZDOTDIR, inside the temporary folder');
 });
 
+// `env -i`, `env -u`, and a `sudo` reset clear a variable for the program they run, never for the shell that expands the
+// line: `env -i rm -rf "$HOME/notes"` removes the session's home folder entry, as does a write after a reset earlier on
+// the line. Each target is judged by the hook's value too, where a cleared reading alone passes on its names.
+test('a variable the line clears for a command is still judged by the hook value', (t) => {
+  const fx = fixture(t);
+  const ask = fx.steady();
+  const passed = [
+    'env -u HOME tee "$HOME/notes.md" </dev/null', 'env -i true; echo x > "$HOME/notes.md"', 'sudo true; cp f "$HOME/notes.md"',
+    'env -i true; rmdir "$HOME/docs"', 'env -i true; ln -s "$HOME/notes.md" link', 'env -i true; cd ~ && echo x > notes.md',
+  ].filter((command) => !/outside the places/u.test(ask(bash(command))?.reason ?? ''));
+  assert.deepEqual(passed, [], 'each is refused');
+  assert.equal(ask(bash('env -i true; echo x > "$TMPDIR/scratch.txt"')), null, 'the temporary folder, by its variable');
+});
+
 test('a program that writes its own config is refused to a session no Human attends', (t) => {
   const fx = fixture(t);
   const ask = fx.steady();

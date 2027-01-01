@@ -17,10 +17,10 @@
 // git cannot tell, a tool write is denied to be safe and a Bash command runs: a command line is never as certain as a
 // file path.
 
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
-import { expandKnown } from '../expand-known.mjs';
+import { assignsVariable, expandKnown } from '../expand-known.mjs';
 import { joinSpelled } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { fileEditOf, isFileEditTool } from '../hosts/index.mjs';
@@ -85,12 +85,24 @@ function expansionDenial(command, cwd, env) {
 // The spellings of `found` to judge: the word itself, or for a home `~` word (bash-writes.mjs tilde) the word with `~`
 // replaced by each home folder the shell may use, the hook's HOME and the account's, or left as `${HOME}` when the line
 // assigns or exports HOME. HOME is read with `cleared: false`: clearing it leaves the outer shell its HOME and a shell
-// with none the account's home folder.
+// with none the account's home folder. An `unset HOME` drops the hook's HOME alone, since a shell with no HOME expands
+// `~` to the account's home folder.
 function tildeReadings(found, env, command) {
   if (found.tilde === undefined) return [found.text];
   const rest = found.tilde.slice(1);
-  const homes = [env.HOME, homedir()].map((value) => expandKnown(`\${HOME}`, { HOME: value }, command, { cleared: false })).filter((value) => path.isAbsolute(value));
+  const hook = expandKnown(`\${HOME}`, { HOME: env.HOME }, command, { cleared: false });
+  const homes = [hook, ...(assignsVariable(command, 'HOME') ? [] : [accountHome()])].filter((value) => typeof value === 'string' && path.isAbsolute(value));
   return homes.length ? [...new Set(homes.map((value) => `${value}${rest}`))] : [`\${HOME}${rest}`];
+}
+
+// The account's home folder from its passwd entry, which a shell with no HOME uses: os.homedir() gives HOME when it is
+// set, so it names the account's folder only when HOME is unset. An account with no passwd entry has only homedir().
+function accountHome() {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return homedir();
+  }
 }
 
 // One reading `text` of a variable target `write`, from the shell's folders `dirs`: the deny reason, or null.

@@ -1495,9 +1495,10 @@ worktree too, where an unread target passes.
 A target that still holds a `$` or a backtick, such as `cat > "$S/x"`, a loop's variable, or `$(…)`, is blocked
 while the shell may be in the main checkout, unless the literal path before its first `$` is an absolute folder
 outside it, as `/tmp/$x` is: it may name a tracked file.
-An unquoted leading `~` is judged as both the hook's `HOME` and the account's home folder: from a linked worktree,
-`rm -rf ~/<path to the main checkout>` is blocked as `rm -rf "$HOME/…"` is. A line that only clears `HOME`, as
-`env -i sh -c 'echo x > ~/a'` does, still reads `~` as a home folder, since a shell with no `HOME` uses the account's;
+An unquoted leading `~` is judged as both the hook's `HOME` and the account's home folder, which its passwd entry names
+whatever `HOME` says: from a linked worktree, `rm -rf ~/<path to the main checkout>` is blocked as `rm -rf "$HOME/…"` is.
+A line that only clears or unsets `HOME`, as `env -i sh -c 'echo x > ~/a'` and `unset HOME; echo x > ~/a` do, still reads
+`~` as the account's home folder, since a shell with no `HOME` uses it;
 only a line that sets `HOME`, as `HOME=/x; echo x > ~/a` does, leaves `~/x` unread.
 A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
 as bash, zsh, and sh read it: `rm -rf "~"` removes no home folder, `echo x > "~/t.txt"` is a
@@ -2285,12 +2286,16 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
     path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
     is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. A `..` from such a folder is placed when
-    no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets,
-    clears, or removes `HOME` (as [Main checkout](#main-checkout) lists), a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not followed:
-    a relative target after them is judged by its names.
+    no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
+    or unsets `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not
+    followed: a relative target after them is judged by its names. One that clears `HOME` only for what `env -i`,
+    `env -u`, or a `sudo` reset runs is followed, since the shell that runs the `cd` keeps its own.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
     expanded from the hook's environment, unless the command sets, clears, or removes that variable itself, as `env -i`,
-    `env -u`, `unset`, or a `sudo` reset does ([Main checkout](#main-checkout) lists each, line-wide). One that still holds `$` or a
+    `env -u`, `unset`, or a `sudo` reset does ([Main checkout](#main-checkout) lists each, line-wide). The outer shell
+    still expands a variable that `env -i`, `env -u`, or a `sudo` reset clears for the program it runs, so such a target
+    is judged from the hook's environment as well, and either reading's refusal stands: `env -i true; echo x > "$HOME/a"`
+    is placed at the session's home folder. One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it
     asks git for, as `"$(git rev-parse --git-common-dir)/hooks/x"` does, and by its literal path before the first `$`,
     which must not meet a refused entry or lie outside the places. A bare `"$f"`, `"$out"`, or `"$dir"` has no such

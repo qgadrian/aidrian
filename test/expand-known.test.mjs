@@ -36,8 +36,10 @@ test('cleared: false reads a variable the line only clears from the environment'
   }
 });
 
-test('the home folder of a folder change is written out unless the line clears HOME', () => {
+// A clear in a child process leaves the shell's own `cd ~` its HOME; only a line that sets or unsets HOME keeps it spelled.
+test('the home folder of a folder change is written out unless the line sets or unsets HOME', () => {
   assert.equal(spellHome('cd ~ && touch a', ENV).command, 'cd /h && touch a');
-  assert.equal(spellHome('env -i true; cd ~ && touch a', ENV).command, 'env -i true; cd ~ && touch a');
-  assert.equal(spellHome('env -u HOME true; cd ~ && touch a', ENV).command, 'env -u HOME true; cd ~ && touch a');
+  assert.equal(spellHome('env -i true; cd ~ && touch a', ENV).command, 'env -i true; cd /h && touch a');
+  assert.equal(spellHome('env -u HOME true; cd ~ && touch a', ENV).command, 'env -u HOME true; cd /h && touch a');
+  for (const command of ['HOME=/x; cd ~ && touch a', 'unset HOME; cd ~ && touch a']) assert.equal(spellHome(command, ENV).command, command);
 });

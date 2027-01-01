@@ -2,7 +2,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 
@@ -246,6 +247,44 @@ test('a removal through ~ is judged by the hook HOME from a linked worktree', (t
   assert.match(at('rm -rf ~/repo/src/app.js') ?? '', /a tracked file/u, 'a tracked file through ~');
   assert.equal(at('rm -rf ~/repo/wt/task/build'), null, 'a worktree path through ~');
   assert.equal(at('rm -rf "~/repo"'), null, 'a quoted ~ is a folder in the worktree');
+});
+
+// A name a writer builds from a quoted `~` destination or folder keeps the quote: `cp src/app.js "~/"` makes `~/app.js`
+// in the shell's folder, and ruby's `-C "~"` runs in the folder named `~` there. The shell is in a linked worktree and
+// HOME is the main checkout's src, so a built name read as the home folder lands on the tracked src/app.js.
+test('a name built from a quoted tilde destination or folder stays in the shell folder', (t) => {
+  const home = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = home;
+  });
+  const { repo } = fixture(t);
+  const worktree = path.join(repo, 'wt/task');
+  mkdirSync(path.join(worktree, '~'));
+  process.env.HOME = path.join(repo, 'src');
+  const at = (command) => check(command, { cwd: worktree, env: { HOME: path.join(repo, 'src') } });
+  for (const command of ['cp /tmp/app.js "~/"', "cp -t '~' /tmp/app.js", 'ruby -C "~" -i -pe x app.js', 'ruby -C "~" -C x -i -pe x ../app.js']) {
+    assert.equal(at(command), null, command);
+  }
+  assert.match(at('ruby -C ~ -i -pe x app.js') ?? '', /writes 'src\/app\.js', a tracked file/u, 'an unquoted ~ folder is the home folder');
+});
+
+// `~` in a shell with no HOME, as after `unset HOME`, is the account's home folder from its passwd entry, which
+// os.homedir() does not give while HOME is set. The account's home is the fixture's base and HOME points beside it.
+test('a removal through ~ is judged by the account home folder, with HOME set elsewhere or unset', (t) => {
+  const { base, repo } = fixture(t);
+  const home = process.env.HOME;
+  const original = os.userInfo;
+  os.userInfo = (...args) => ({ ...original(...args), homedir: base });
+  syncBuiltinESMExports();
+  t.after(() => {
+    os.userInfo = original;
+    syncBuiltinESMExports();
+    process.env.HOME = home;
+  });
+  process.env.HOME = path.join(base, 'beside');
+  const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: path.join(base, 'beside') } });
+  for (const command of ['rm -rf ~/repo', 'unset HOME; rm -rf ~/repo', "env -i sh -c 'rm -rf ~/repo'"]) assert.match(at(command) ?? '', /which holds the main checkout/u, command);
+  assert.equal(at('rm -rf ~/repo/wt/task/build'), null, 'a worktree path through the account home');
 });
 
 // Clearing HOME, by `env -i`, `env -u HOME`, or a sudo reset, leaves `~` a home folder: the outer shell expands it with

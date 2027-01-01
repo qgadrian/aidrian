@@ -39,10 +39,11 @@ const BARE_CD = /(?<![\w$./=-])cd(?=[ \t]*(?:[\n;&|<>]|$))/gu;
 
 // `command` with the home folder of each folder change written out, as { command, folders }, since the lexer follows a
 // `cd` to a plain path alone: a relative write after `cd ~/.ssh` was judged in the folder before it. The home folder is
-// the one `env` names, and stays as spelled in a command that sets, clears, or removes HOME (expand-known.mjs).
+// the one `env` names, and stays as spelled in a command that sets or unsets HOME (expand-known.mjs). One that only
+// clears it for what a command runs, as `env -i` or `env -u HOME` does, leaves the shell's own `cd ~` its HOME.
 // `folders` are those a change names, as spelled, that lie past no link, so a `..` from one lands where its text says.
 export function spellHome(command, env) {
-  const home = expandKnown('~', env, command);
+  const home = expandKnown('~', env, command, { cleared: false });
   if (!PLAIN_FOLDER.test(home)) return { command, folders: [] };
   const folders = [];
   const spelled = command.replace(BARE_CD, () => `cd ${home}`).replace(HOME_CHANGE, (_, before, rest = '') => {

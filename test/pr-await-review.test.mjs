@@ -1497,10 +1497,21 @@ test('latestBotSignal: a clean receipt beside a card written before its threads 
   assert.deepEqual(read(() => { throw new Error('gh: HTTP 502'); }), WAITS, 'a read that fails');
   assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], { reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 63, user: BOT, pull_request_review_id: 5 }] }), WAITS, 'a bot comment with no thread in the list');
   // With the unresolved flag true, no resolved bot thread is no evidence the finding was answered: it may have lived only
-  // in a review body, which opens no thread.
-  assert.deepEqual(read(() => [], { reviewComments: [] }), WAITS, 'no thread at all');
-  assert.deepEqual(read(() => [threadBy('adrian', true, 70), threadBy('adrian', false, 71)], { reviewComments: [] }), WAITS, 'only human threads');
+  // in a review body, which opens no thread. Here the bot's one review has no inline comment, so that body holds the
+  // head, and no thread is left to resolve (no `threads_open`).
+  const BODY = [undefined, undefined, true, undefined, head];
+  assert.deepEqual(read(() => [], { reviewComments: [] }), BODY, 'no thread at all');
+  assert.deepEqual(read(() => [threadBy('adrian', true, 70), threadBy('adrian', false, 71)], { reviewComments: [] }), BODY, 'only human threads');
+  // With no review of the bot's either, the empty list still proves nothing, and the threads are what hold it.
+  const noReview = (threads) => latestBotSignal({ reviews: [], reviewComments: [], reactions: [], reviewer: DEFAULT_REVIEWER, since: T(5), issueComments: [card, receipt], threads });
+  assert.deepEqual([noReview(() => []).holds_finding, noReview(() => []).threads_open, noReview(() => []).settled_finding], [true, true, undefined], 'no review and no thread');
   assert.deepEqual(read(() => [threadBy('adrian', false, 70), threadBy(BOT_NAME, true)]), [true, true, undefined, undefined, head], 'an open human thread beside a resolved bot thread');
+  // A later review of an earlier head with its finding in its body alone opened no thread, so the resolved thread of the
+  // first review does not answer it: the head is held, with no thread to resolve. An approval there holds nothing.
+  const middle = (state) => ({ reviews: [{ id: 7, user: BOT, submitted_at: T(3), commit_id: 'd'.repeat(40), state }] });
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('COMMENTED')), [undefined, undefined, true, undefined, head], 'a body-only review after a resolved thread');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('CHANGES_REQUESTED')), [undefined, undefined, true, undefined, head], 'a body-only request for changes');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('APPROVED')), [true, true, undefined, undefined, head], 'an approval of an earlier head');
   // A review of the head by the bot with an inline comment is a finding of this run, whatever its thread says.
   const onHead = { reviews: [{ id: 6, user: BOT, submitted_at: T(6), commit_id: head, state: 'COMMENTED' }], reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 64, user: BOT, pull_request_review_id: 6 }] };
   assert.deepEqual(read(() => [threadBy(BOT_NAME, true), threadBy(BOT_NAME, true, 64)], onHead), [undefined, undefined, true, undefined, head], 'an inline comment on the head, its thread resolved');

@@ -365,15 +365,19 @@ export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], r
   // own, so a receipt beside it is open review work (the bot's earlier threads still stand).
   // `settled_finding`, with `clean`: the card records a finding (recordsFinding) and holds no open security review, the
   // comment is the clean receipt, no review of that commit by the bot says otherwise (one that is not an approval, or has
-  // an inline comment), and every thread of its is resolved, with at least one of them where the card's unresolved flag
-  // is true, so the bot has nothing left to fix. Merge trust still
-  // refuses the card. `threads_open`, with `holds_finding`: the threads alone keep it from that.
+  // an inline comment), and every thread of its is resolved. Where the card's unresolved flag is true, at least one of
+  // them must be, and no review of the bot's may hold a finding no thread answers (`unthreaded`), so the bot has nothing
+  // left to fix. Merge trust still refuses the card. `threads_open`, with `holds_finding`: the threads alone keep it from
+  // that: one of the bot's is open, they could not be read, or, with the unresolved flag true, none of the bot's is resolved.
   // `card_pending`: a clean receipt with no vouching card while the card still runs a review is not yet an answer, so
   // the wait goes on (`answers`) until the card completes or the wait times out.
   const card = kind === 'comment' ? vouchingReview(issueComments, reviewer, commit, comment, since) : null;
   const objected = (sha) => reviews.some((r) => r.user?.login === reviewer && typeof r.commit_id === 'string' && sameCommit(r.commit_id, sha) && (r.state !== 'APPROVED' || inlineOf(reviewComments, r).length > 0));
+  // A review of the bot's, of any commit, that is no approval and has no inline comment: a finding it holds lives in its
+  // body, which no thread answers, so resolved threads cannot read over a card that still says a finding is unresolved.
+  const unthreaded = reviews.some((r) => r.user?.login === reviewer && r.state !== 'APPROVED' && inlineOf(reviewComments, r).length === 0);
   const answered = card !== null && recordsFinding(card) && securityDone(cardState(newestCard(issueComments, reviewer).body).security_review)
-    && isCleanReceipt(comment.body) && !objected(card.commit_sha);
+    && isCleanReceipt(comment.body) && !objected(card.commit_sha) && !(card.has_unresolved_findings === true && unthreaded);
   const settled = answered && threadsResolved(threads, reviewComments, reviewer, card.has_unresolved_findings === true);
   const holds = card !== null && holdsFinding(card) && !settled;
   const receipt = kind === 'comment' && card === null && isCleanReceipt(comment.body);

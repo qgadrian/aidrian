@@ -1235,7 +1235,9 @@ or false, and where it reads true the resolved threads below are read over it; t
 `has_unresolved_findings` exactly false; the comment is the clean receipt; every review of that commit by the bot is an
 approval with no inline comment; and every review thread the bot opened on the pull request is resolved, with at least
 one such thread where the card reads `has_unresolved_findings` true, since no bot thread at all, or only other people's,
-shows nothing of the bot's was answered: a finding that lived only in a review body opens no thread. The bot's pass
+shows nothing of the bot's was answered: a finding that lived only in a review body opens no thread. For the same
+reason, with that flag true, no review by the bot of any commit of the pull request may be other than an approval
+without an inline comment: such a review's finding lives in its body, and no resolved thread answers it. The bot's pass
 then has no open finding, the signal carries `clean` and `settled_finding`, and every step result that counts the
 answer, a clean base merge that carries it included, carries `human_merge`: one line that says the card still records an
 earlier finding, that the bot has nothing left to fix, and that the Human merges, because [merge trust](#merge-trust)
@@ -1249,8 +1251,11 @@ While an answer carries `holds_finding`, the next step on that head reads the bo
 the bot may update its card later, and resolving the last answered thread needs no push. Once the Human chose a
 fallback for the bot's usage limit on that head, the step acts on the choice instead, and what the bot holds stays open
 there, whatever an attest says: a new commit, on which the bot is asked again, clears it. When only the threads keep the
-answer from being settled, the signal and the `open[]` entry carry `threads_open` too. An approving review with no inline comment needs none of this: it is clean, and it
-passes merge trust too.
+answer from being settled, the signal and the `open[]` entry carry `threads_open` too: a bot thread is open, the read
+failed or left one out, or, with `has_unresolved_findings` true, no bot thread is resolved, the bot having opened none
+or only open ones. With that flag true, a review of the bot's with a finding in its body alone holds the head without
+`threads_open`.
+An approving review with no inline comment needs none of this: it is clean, and it passes merge trust too.
 
 What clears either flag is unknown. On earlier cards the bot cleared both once the findings were fixed. On the one
 card whose edit history was read, `has_unresolved_findings` turned false on the first review after one finding was
@@ -2429,7 +2434,9 @@ cannot tell refuses. The guard and `aidrian pr auto-merge` both hold it.
    every edit of the card the bot's, its last editor and anyone who deleted an edit from its history included. A card of
    the head with either flag not false is refused with that reason, and no receipt or resolved thread changes that. The
    review loop is looser on one card: with `has_any_findings` true it can settle the head once every bot thread is
-   resolved (a settled bot answer, under [Rounds](#rounds)), and its result says the Human merges. The refusal here
+   resolved, and, with `has_unresolved_findings` true too, at least one bot thread exists and is resolved and no review
+   of the bot's holds a finding in its body alone (a settled bot answer, under [Rounds](#rounds)); its result says the
+   Human merges. The refusal here
    says the same only with `has_unresolved_findings` false, since a later review may never clear that flag; with both
    flags true it says to fix the finding and let the bot review the new head, and that refusal comes before the loop's
    Human merge line. Merge trust does not follow the loop because the threads

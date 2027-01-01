@@ -2278,7 +2278,13 @@ gets a reading. These are the variables [Claude Code reads](https://code.claude.
 `env` block of the profile's `settings.json`, whose values Claude Code writes over the shell's
 ([precedence](https://code.claude.com/docs/en/env-vars#precedence)): a proxy set there moves the read to the
 reply, a `NO_PROXY` there lifts one the shell set, and an empty value there cancels it. A `settings.json` that
-is there and cannot be read may set one, so it sends nothing at all. Managed settings are not read for them.
+is there and cannot be read may set one, so it sends nothing at all. The `env` of Claude Code's managed settings
+files stands over both: `managed-settings.json`, then each `*.json` in `managed-settings.d/` that is not hidden,
+by name, in `/Library/Application Support/ClaudeCode/` on macOS, `/etc/claude-code/` on Linux and WSL, and
+`C:\Program Files\ClaudeCode\` on Windows ([file-based delivery](https://code.claude.com/docs/en/managed-settings#delivery-mechanisms)).
+A managed file or folder that is there and cannot be read or is not a JSON object may set a proxy, so the
+login is neither read nor sent, and the reply reads the account. Server-managed settings and the macOS and
+Windows policy profiles are not read for them: a proxy set only there is not seen.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
 another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
@@ -2322,7 +2328,8 @@ Under the lock the refresh takes the first of these that applies, in this order:
    or `ANTHROPIC_AUTH_TOKEN` set to a non-empty string in the environment or in the `env` of the profile's
    `settings.json`, or a non-empty `apiKeyHelper` there. Nothing is read or run: `unavailable`, with the
    variable and where it was found in `reason`, never its value.
-   Only the profile's own `settings.json` is read for these: system-wide managed settings are not. On a managed
+   Only the profile's own `settings.json` is read for these: system-wide managed settings, read for a proxy
+   (below), are not read for a login. On a managed
    machine whose managed settings set an API key, the fallback reply may bill that key; `claudeLimits: false`
    avoids it.
    The login's store is then checked, whichever path reads the account: a store that is not the account file's
@@ -2331,7 +2338,8 @@ Under the lock the refresh takes the first of these that applies, in this order:
 4. The direct read was sent less than ten minutes ago, by any caller: `floor`. That is the stale line the row
    is dated by, shared by the cockpit, manual runs and schedules, so aidrian sends at most six direct reads an
    hour for one account from every source together.
-5. The direct read is sent, unless a proxy variable is set (above) or a wait on it or on the keychain holds, and its answer decides: a `200` with
+5. The direct read is sent, unless a proxy variable is set or a managed settings file cannot be read (above),
+   or a wait on it or on the keychain holds, and its answer decides: a `200` with
    a window publishes the reading (`refreshed`, `source: "usage"`, free), and a `200` with none answers `none`.
    The windows are judged again under the reading's lock and last just before its rename, and `refreshed` shows
    the windows the write kept, not the ones measured before it.
@@ -2352,7 +2360,8 @@ Under the lock the refresh takes the first of these that applies, in this order:
    as a switcher that writes the keychain first makes it, is never sent for, and one that changed while the
    request was in flight drops the answer: either writes nothing and answers `unavailable` with
    `reason: "account changed"`.
-6. Otherwise — a proxy variable set, no saved login, an expired login or a setup-token, a keychain failure, another `401` or `403`,
+6. Otherwise — a proxy variable set, a managed settings file that cannot be read,
+   no saved login, an expired login or a setup-token, a keychain failure, another `401` or `403`,
    a redirect, a `5xx`, or a changed shape (a body that is not a JSON object or names neither window, a window that is no object, or a
    `utilization` that is missing, not a number, or outside 0-100, or a `resets_at` that does not parse) — the
    fallback reply is taken, and `fallback` in the answer says why. A keychain failure other than no item, a timeout included, which is how

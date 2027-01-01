@@ -66,14 +66,16 @@ Each is a row of Claude Code's config menu:
   keychain item `Claude Code-credentials`, a profile's hashed item, or `.credentials.json`) and sends its token
   to `api.anthropic.com` as `aidrian`, at most six times an hour per account from every source, never through a
   proxy: while `HTTPS_PROXY` or `HTTP_PROXY`, the variables Claude Code reads, is set and `NO_PROXY` does not
-  cover `api.anthropic.com`, in the environment or in `settings.json`'s `env` over it, it reads no login and takes
-  the reply instead; `ALL_PROXY` alone keeps the free read, and a `settings.json` it cannot read stops both.
+  cover `api.anthropic.com`, in the environment, in `settings.json`'s `env` over it, or in the `env` of the managed
+  settings files (`managed-settings.json` and `managed-settings.d/`) over both, it reads no login and takes the
+  reply instead; `ALL_PROXY` alone keeps the free read, a managed settings file it cannot read takes the reply,
+  and a `settings.json` it cannot read stops both.
   Only when that cannot answer does it spend one short reply, which this mod publishes. A relative
   `CLAUDE_CONFIG_DIR` or `CLAUDE_SECURESTORAGE_CONFIG_DIR`, or a store that is not the profile's own, stops
   both. A keychain prompt for it is answered
   **Deny**, never **Always Allow**. `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, in the
   environment or in `settings.json`'s `env`, or an `apiKeyHelper`, stop it; system-wide managed settings are not
-  read for them, so on a managed machine that sets an API key the fallback reply may bill it. Each wait it keeps, the 429 backoff,
+  read for a login, so on a managed machine that sets an API key the fallback reply may bill it. Each wait it keeps, the 429 backoff,
   the no-plan day, the other 4xx, keychain and direct-read waits and the fallback quiet, is cleared by deleting
   `~/.cache/aidrian/anthropic-usage.*.json`. It shares its budget with any other tool reading that endpoint,
   such as cswap; `claudeLimits: false` in the cockpit removes aidrian's share. Windows is unverified.

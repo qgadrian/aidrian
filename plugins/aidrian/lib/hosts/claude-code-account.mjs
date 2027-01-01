@@ -13,7 +13,7 @@
 // login in its place.
 
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { inspect } from 'node:util';
@@ -103,8 +103,9 @@ const given = (value) => typeof value === 'string' && value !== '';
 // { settings }, { settings: null } when there is none, or { unreadable: true } for one there that cannot be used. It is
 // opened once, without waiting, so a FIFO cannot hang the refresh, and what is judged is what is read: the open file's
 // own stat, and at most one byte past the cap of it.
-export function readSettings(env) {
-  const file = join(configDir(env), 'settings.json');
+export const readSettings = (env) => readSettingsFile(join(configDir(env), 'settings.json'));
+
+function readSettingsFile(file) {
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
@@ -141,14 +142,44 @@ export function loginOverride(env = process.env, read = readSettings(env)) {
   return inSettings ? { override: `${inSettings} is set in settings.json's env` } : {};
 }
 
-// The environment Claude Code runs with: the process's, with each string of settings.json's `env` written over it, as
-// Claude Code writes that block into its own environment over the shell's (code.claude.com/docs/en/env-vars#precedence,
-// and settings-reference#how-env-values-interact-with-your-shell). An empty string there cancels a shell export.
-export function claudeEnv(env, settings) {
+// The strings of a settings document's `env` block, or none when it has no such block.
+function envStrings(settings) {
   const block = settings?.env;
-  if (block === null || typeof block !== 'object' || Array.isArray(block)) return env;
-  return { ...env, ...Object.fromEntries(Object.entries(block).filter(([, value]) => typeof value === 'string')) };
+  if (block === null || typeof block !== 'object' || Array.isArray(block)) return {};
+  return Object.fromEntries(Object.entries(block).filter(([, value]) => typeof value === 'string'));
 }
+
+// The system folder of Claude Code's managed settings files (code.claude.com/docs/en/managed-settings, delivery
+// mechanisms, file-based).
+const MANAGED_DIRS = Object.freeze({ darwin: '/Library/Application Support/ClaudeCode', linux: '/etc/claude-code', win32: 'C:\\Program Files\\ClaudeCode' });
+
+// The `env` of Claude Code's managed settings files in `dir`: `managed-settings.json`, then each `*.json` of
+// `managed-settings.d/` that is not hidden, by name, merged key by key with the later file's value over the earlier
+// (managed-settings#split-a-file-based-policy-across-teams). { env }, empty where there are none, or { unreadable: true }
+// when a file or the folder is there and cannot be used, which may set a proxy. Each file is read as settings.json is.
+export function managedEnv(dir = MANAGED_DIRS[process.platform]) {
+  if (!dir) return { env: {} };
+  const files = [join(dir, 'managed-settings.json')];
+  const drops = join(dir, 'managed-settings.d');
+  try {
+    files.push(...readdirSync(drops).filter((name) => !name.startsWith('.') && name.endsWith('.json')).sort().map((name) => join(drops, name)));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') return { unreadable: true };
+  }
+  const env = {};
+  for (const file of files) {
+    const { settings, unreadable } = readSettingsFile(file);
+    if (unreadable) return { unreadable: true };
+    Object.assign(env, envStrings(settings));
+  }
+  return { env };
+}
+
+// The environment Claude Code runs with: the process's, with each string of settings.json's `env` written over it, as
+// Claude Code writes that block into its own environment over the shell's, and the managed settings' `env` over both,
+// since a managed entry overrides the same variable in user settings (code.claude.com/docs/en/env-vars#precedence, and
+// settings-reference#how-env-values-interact-with-your-shell). An empty string there cancels a shell export.
+export const claudeEnv = (env, settings, managed = {}) => ({ ...env, ...envStrings(settings), ...managed });
 
 export const DEFAULT_SERVICE = 'Claude Code-credentials';
 // Claude Code's keychain item for a profile other than the default: the default name and the first eight hex digits

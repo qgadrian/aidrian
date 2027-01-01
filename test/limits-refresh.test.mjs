@@ -179,7 +179,9 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
 
 // A keychain with no saved login, and a transport that fails the case if it is called: a case about the fallback
 // reply reaches it through the direct read's own rule, as a machine with no saved login does, and sends nothing.
+// `managedDir` is a folder that is not there, so no test reads the machine's own managed settings.
 const NO_LOGIN = {
+  managedDir: join(tmpdir(), `aidrian-no-managed-settings-${process.pid}`),
   keychain: async () => ({ missing: true }),
   send: async () => { throw new Error('no usage request is sent without a saved login'); },
 };
@@ -1210,6 +1212,78 @@ test('row 19: a NO_PROXY in settings.json\'s env lifts a proxy the environment s
   await writeFile(join(g.home, '.claude', 'settings.json'), JSON.stringify({ env: { HTTPS_PROXY: '' } }));
   const send = endpoint(200, usageBody(30));
   assert.equal((await g.read(send)).answer.source, 'usage', 'an empty HTTPS_PROXY in settings cancels the shell one');
+});
+
+// Claude Code's managed settings files, `managed-settings.json` and `managed-settings.d/*.json` by name, rank above
+// settings.json, so their `env` is written over both it and the environment (code.claude.com/docs/en/env-vars#precedence).
+async function managedFixture(t, vars, files) {
+  const f = await directFixture(t, vars);
+  const dir = join(f.home, 'managed');
+  await mkdir(join(dir, 'managed-settings.d'), { recursive: true });
+  for (const [name, body] of Object.entries(files)) await writeFile(join(dir, name), typeof body === 'string' ? body : JSON.stringify(body));
+  let reads = 0;
+  const send = endpoint(200, usageBody(30));
+  const keychain = async () => { reads += 1; return { password: savedLogin() }; };
+  const read = async () => ({ ...(await f.read(send, { managedDir: dir, keychain })), reads, sent: send.calls.length });
+  return { ...f, dir, read };
+}
+
+test('row 19: a proxy set only in the managed settings\' env sends the refresh to the reply, and the login is never read', async (t) => {
+  for (const file of ['managed-settings.json', 'managed-settings.d/10-network.json']) {
+    const f = await managedFixture(t, {}, { [file]: { env: { HTTPS_PROXY: 'http://127.0.0.1:9' } } });
+    const { answer, reads, sent } = await f.read();
+    assert.equal(answer.source, 'reply', file);
+    assert.match(answer.fallback, /^HTTPS_PROXY is set/u, file);
+    assert.equal(reads + sent, 0, `${file}: no login read, nothing sent`);
+  }
+});
+
+test('row 19: the managed settings\' env overrides settings.json\'s and the environment\'s NO_PROXY, and a later drop-in the earlier', async (t) => {
+  // A managed NO_PROXY of nothing takes back the environment's exemption.
+  const cleared = await managedFixture(t, { HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: 'anthropic.com' }, { 'managed-settings.json': { env: { NO_PROXY: '' } } });
+  const a = await cleared.read();
+  assert.equal(a.answer.source, 'reply', 'the managed NO_PROXY clears the environment one');
+  assert.equal(a.reads + a.sent, 0);
+  // A managed HTTPS_PROXY and NO_PROXY stand over the profile's exemption in settings.json, and over its cancelled proxy.
+  for (const profile of [{ NO_PROXY: 'anthropic.com' }, { HTTPS_PROXY: '' }]) {
+    const over = await managedFixture(t, {}, { 'managed-settings.json': { env: { HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: 'example.com' } } });
+    await writeFile(join(over.home, '.claude', 'settings.json'), JSON.stringify({ env: profile }));
+    const b = await over.read();
+    assert.equal(b.answer.source, 'reply', `the managed env wins over settings.json's ${JSON.stringify(profile)}`);
+    assert.equal(b.reads + b.sent, 0);
+  }
+  // A managed NO_PROXY naming the host lifts the environment's proxy, and the free read is kept.
+  const lifted = await managedFixture(t, { HTTPS_PROXY: 'http://127.0.0.1:9' }, { 'managed-settings.json': { env: { NO_PROXY: 'api.anthropic.com' } } });
+  assert.equal((await lifted.read()).answer.source, 'usage', 'a managed NO_PROXY lifts the proxy');
+  // Drop-ins merge by name, the later one over the earlier: 20- sets the proxy back after 10- cleared it.
+  const ordered = await managedFixture(t, {}, { 'managed-settings.d/20-b.json': { env: { HTTPS_PROXY: 'http://127.0.0.1:9' } }, 'managed-settings.d/10-a.json': { env: { HTTPS_PROXY: '' } }, 'managed-settings.d/.30-hidden.json': { env: { HTTPS_PROXY: '' } } });
+  const c = await ordered.read();
+  assert.equal(c.answer.source, 'reply', 'the later drop-in wins, and a hidden one is ignored');
+  assert.equal(c.reads + c.sent, 0);
+});
+
+test('row 19: a managed settings file that cannot be read sends nothing; none at all keeps the free read', async (t) => {
+  for (const [name, body] of [['managed-settings.json', '{ not json'], ['managed-settings.d/10-a.json', '[]']]) {
+    const f = await managedFixture(t, {}, { [name]: body });
+    const { answer, reads, sent } = await f.read();
+    assert.equal(answer.source, 'reply', name);
+    assert.match(answer.fallback, /^a managed settings file cannot be read/u, name);
+    assert.equal(reads + sent, 0, `${name}: no login read, nothing sent`);
+  }
+  // A folder where a file should be is there and cannot be used.
+  const folder = await managedFixture(t, {}, {});
+  await mkdir(join(folder.dir, 'managed-settings.json'));
+  const d = await folder.read();
+  assert.match(d.answer.fallback, /^a managed settings file cannot be read/u);
+  assert.equal(d.reads + d.sent, 0);
+  // No managed settings, or files that set no proxy, change nothing: the direct read runs.
+  const none = await managedFixture(t, {}, { 'managed-settings.json': { env: { DISABLE_AUTO_COMPACT: '1' } } });
+  const e = await none.read();
+  assert.equal(e.answer.source, 'usage');
+  assert.equal(e.sent, 1);
+  const f = await directFixture(t);
+  const send = endpoint(200, usageBody(30));
+  assert.equal((await f.read(send, { managedDir: join(f.home, 'no-such-folder') })).answer.source, 'usage', 'a missing managed folder is no managed settings');
 });
 
 test('the saved login never reaches stdout, stderr, a state file or a reading', async (t) => {

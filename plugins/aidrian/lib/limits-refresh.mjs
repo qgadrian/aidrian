@@ -33,7 +33,7 @@ import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
 import { ownOnlyFolder, readOwnSmall, releaseLock, takeLock } from './fs.mjs';
-import { claudeEnv, credentialStore, loginOverride, readCredential, readSettings } from './hosts/claude-code-account.mjs';
+import { claudeEnv, credentialStore, loginOverride, managedEnv, readCredential, readSettings } from './hosts/claude-code-account.mjs';
 import { proxyNamed, usageRequest } from './hosts/claude-code-usage.mjs';
 import { accountKey, file, publish, usageFile, usageState, windows } from './subscription-cache.mjs';
 import { usageLines } from './usage.mjs';
@@ -250,7 +250,7 @@ export const runFolderPath = () => path.join(tmpdir(), `aidrian-limits-run-${pro
 // A reason, with what kept the state after it from being recorded when something did.
 const withQuiet = (reason, { unsaved }) => (unsaved ? `${reason}; ${unsaved}` : reason);
 
-async function run(args, { exec = promisify(execFile), clock = Date.now, send, keychain, publishReading = publish, judged } = {}) {
+async function run(args, { exec = promisify(execFile), clock = Date.now, send, keychain, publishReading = publish, judged, managedDir } = {}) {
   let values;
   let positionals;
   try {
@@ -296,7 +296,7 @@ async function run(args, { exec = promisify(execFile), clock = Date.now, send, k
     return print({ status: held.status, spent: false, reason, ...shown(null, clock()) });
   }
   try {
-    return await refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain, publishReading });
+    return await refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain, publishReading, managedDir });
   } finally {
     releaseLock(lock, held.token);
   }
@@ -308,7 +308,7 @@ const until = (at) => new Date(at).toISOString();
 // reading and its state are that account's own, and one that cannot be read has neither, so nothing is run. The rows
 // are the rules table of docs/providers/opencode.md#the-shared-claude-reading, in its order: the first that matches
 // decides. The direct read comes first and is free; the reply is the fallback.
-async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain, publishReading }) {
+async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain, publishReading, managedDir }) {
   const { key, problem } = await accountKey();
   if (!key) return print({ status: 'unavailable', spent: false, reason: problem, ...shown(null, clock()) });
   const { reading: before, readable, reason, now } = await readingOf(home, key, clock);
@@ -331,14 +331,16 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   }
 
   let why;
-  const proxy = login.settingsUnreadable ? undefined : proxyNamed(claudeEnv(process.env, settings.settings));
+  const managed = login.settingsUnreadable ? { unreadable: true } : managedEnv(managedDir);
+  const proxy = managed.unreadable ? undefined : proxyNamed(claudeEnv(process.env, settings.settings, managed.env));
   // The direct read goes to the endpoint itself, never through a proxy, which would see the token; the reply goes the
   // way Claude Code sends it, so on a network that is reached only through one the reply is what reads the account.
-  // The variables are the ones Claude Code itself reads, HTTP_PROXY included and ALL_PROXY not, in the environment or
-  // in settings.json's `env` over it, so the read is skipped exactly where Claude Code would use a proxy; one NO_PROXY
-  // lifts for this host keeps the free read. A settings.json that cannot be read may set one, so it sends nothing.
-  // Accepted gap: managed (system-wide) settings are not read, so a proxy or NO_PROXY set only by policy is not seen.
+  // The variables are the ones Claude Code itself reads, HTTP_PROXY included and ALL_PROXY not, in the environment,
+  // in settings.json's `env` over it, or in the managed settings files' `env` over both, so the read is skipped exactly
+  // where Claude Code would use a proxy; one NO_PROXY lifts for this host keeps the free read. A settings.json or a
+  // managed settings file that cannot be read may set one, so the login is neither read nor sent.
   if (login.settingsUnreadable) why = 'settings.json cannot be read, so a proxy it may set is not ruled out, and the saved login is never sent through a proxy';
+  else if (managed.unreadable) why = 'a managed settings file cannot be read, so a proxy it may set is not ruled out, and the saved login is never sent through a proxy';
   else if (proxy) why = `${proxy} is set for api.anthropic.com, and the saved login is never sent through a proxy`;
   else if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;
   else if (state.directUntil > now) why = `the usage endpoint gave no usable answer in the last half hour; it is asked again from ${until(state.directUntil)}`;

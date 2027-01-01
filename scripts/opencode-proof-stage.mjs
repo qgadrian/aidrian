@@ -1,6 +1,21 @@
 // Names the stage at which a live proof failed, in the proof's own fixed words. A failed command's or assertion's message
 // can hold a prompt, a terminal frame, a tool's text, or a private path, so a proof prints the stage and never the message.
+import { writeFileSync } from 'node:fs';
+
 const stages = new WeakMap();
+
+// The one writer of a live guard pair, for every probe's `--capture`: `<fixture>-refusal.json` and
+// `<fixture>-control.json` under test/fixtures/hosts/opencode/, each { live, script, verdict, provenance, pre }, the
+// shape scripts/opencode-evidence.mjs checkGuards reads. `pair` is the refusal's and the control's hook stdin, with its
+// folder and session ids already replaced; `provenance(verdict, pre)` is each file's line, which names the version.
+export function capturePair(fixture, script, pair, provenance) {
+  if (!/^[a-z0-9-]+$/u.test(fixture) || pair.length !== 2) throw new Error(`no guard pair to write for ${fixture}`);
+  for (const [i, verdict] of ['refusal', 'control'].entries()) {
+    const pre = pair[i];
+    const file = new URL(`../test/fixtures/hosts/opencode/${fixture}-${verdict}.json`, import.meta.url);
+    writeFileSync(file, JSON.stringify({ live: true, script, verdict, provenance: provenance(verdict, pre), pre }, null, 2) + '\n');
+  }
+}
 
 // Runs `work`, sync or async, and gives its result. What it throws passes on unchanged, with `name` as its stage unless a
 // stage inside `work` named it first.

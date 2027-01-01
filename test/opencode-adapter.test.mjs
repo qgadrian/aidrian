@@ -861,6 +861,27 @@ test('the Markdown wrap hook reports the long lines of an OpenCode write, which 
   assert.match(reported.stderr, /notes\.md:3: \d+ characters/u);
 });
 
+// OpenCode 2.7.0's `question` tool takes { questions: [{ question, header, options: [{ label, description }], multiple }] }
+// (its own schema, read from the installed binary), which are the fields hook-ask reads by the same names: the adapter
+// maps the call's name to AskUserQuestion and hands the input over as it came, so no text of it is lost on the way.
+test('a native question reaches the question guard as AskUserQuestion with every field it reads, and the live pair gets its verdicts', async (t) => {
+  const { root, env } = project(t);
+  const pair = ['refusal', 'control'].map((verdict) =>
+    JSON.parse(readFileSync(new URL(`fixtures/hosts/opencode/ask-${verdict}.json`, import.meta.url), 'utf8')).pre);
+  const verdicts = [];
+  for (const pre of pair) {
+    const read = opencode.hookInput(pre);
+    assert.deepEqual([read.tool_name, read.raw_tool_name], ['AskUserQuestion', 'question']);
+    assert.deepEqual(read.tool_input, pre.tool_input, 'the input is the one OpenCode sent');
+    const [asked] = read.tool_input.questions;
+    assert.deepEqual([typeof asked.question, typeof asked.header, asked.options.map((o) => [typeof o.label, typeof o.description])],
+      ['string', 'string', [['string', 'string'], ['string', 'string']]], 'each text field the guard reads is where it reads it');
+    const ran = await hookCall(SCRIPT('hook-ask.mjs'), { input: JSON.stringify({ ...pre, cwd: root, session_id: 'ses_ask1' }), cwd: root, env });
+    verdicts.push([ran.status, ran.stderr.split('\n')[0].slice(0, 33)]);
+  }
+  assert.deepEqual(verdicts, [[2, 'Blocked: the question says "you".'], [0, '']]);
+});
+
 test('the tracker record hook records the workspace an OpenCode Linear read reports, under the tool`s standard name', async (t) => {
   const tracker = { enabled: true, workspace: { expect: 'https://linear.app/acme', field: 'url' }, readTools: ['mcp__linear__get_workspace'], writeTools: ['mcp__linear__save_*'] };
   const { root, env } = project(t, { tracker });

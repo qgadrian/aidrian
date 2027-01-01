@@ -608,7 +608,7 @@ test('installed summary context reaches each summary attempt once and neither pr
 });
 
 // Both registries, each named by its fixtures, so a route that changes hands fails here rather than moving unread: the
-// default's two, which share one idle callback, and the five the option adds on `execute.before`. Naming only the
+// default's two, which share one idle callback, and the six the option adds on `execute.before`. Naming only the
 // option's extras would let a default route go missing without a word, which is the half that decides whether a
 // dispatch's handoff is written at all.
 test('both registries hold the routes they are read for, and every guard of either needs live evidence', () => {
@@ -617,7 +617,7 @@ test('both registries hold the routes they are read for, and every guard of eith
   assert.deepEqual(SESSION_GUARDS.slice(0, GUARDS.length), GUARDS);
   assert.deepEqual(GUARDS.map(g => [g.event, g.fixture]), [['Stop', 'stop'], ['SubagentStop', 'subagent-stop']]);
   assert.deepEqual(SESSION_GUARDS.slice(GUARDS.length).map(g => g.fixture),
-    ['agent-gates', 'bash', 'write', 'github', 'tracker']);
+    ['agent-gates', 'bash', 'write', 'github', 'tracker', 'ask']);
   assert.deepEqual([...new Set(SESSION_GUARDS.slice(GUARDS.length).map(g => g.event))], ['PreToolUse']);
   checkGuards(routes);
   for (const guard of SESSION_GUARDS) {

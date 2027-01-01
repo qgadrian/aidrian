@@ -319,7 +319,7 @@ tool call at all: root Stop, the child Stop that checks and delivers what a suba
 observe a call run, and the plugin entry's `options.sessionGuards` is what admits the rest, since without it the install
 drops the `PreToolUse` event whole (`eventsFor` in `plugins/aidrian/opencode/routes.mjs`). The two Stop routes share one
 `experimental.idle` callback and no tool call passes through it, which is why they are in the default registry and the
-five tool routes are not.
+six tool routes are not.
 The choice is at the install line and not in `.aidrian/config.json`
 ([optional session guards](providers/opencode.md#optional-session-guards)).
 The `harness-setup` skill offers it as a question of its own, on every onboarding run whose `aidrian check` finds an

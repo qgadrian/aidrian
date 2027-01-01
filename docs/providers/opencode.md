@@ -1669,7 +1669,7 @@ OpenCode-only days in one project left 320 dispatches and no `stop` row at all, 
 its review inline, where it existed in one place and the dispatcher copied it out by hand.
 Neither reason above reaches that route: both of the default registry's blocking routes run on `experimental.idle`, one
 callback that no tool call passes through, so Code Mode costs nothing for them (`GUARDS` in
-`plugins/aidrian/opencode/routes.mjs`). It is in the default registry for that reason, and the five tool routes below
+`plugins/aidrian/opencode/routes.mjs`). It is in the default registry for that reason, and the six tool routes below
 are not. An install that opted in is no different here: the option adds no child-Stop route, so the handoff a brief
 named is filled from the agent's final report there too, on the same vouch and under the same path rules.
 
@@ -1684,8 +1684,8 @@ Keep the existing package reference if it differs. Only the boolean `true` enabl
 }
 ```
 
-This adds agent, Bash, file, direct GitHub and tracker checks to `execute.before`, and nothing else: child reports are
-checked at idle either way, and so is the handoff delivery below. It refuses unknown
+This adds agent, Bash, file, direct GitHub, tracker and question checks to `execute.before`, and nothing else: child
+reports are checked at idle either way, and so is the handoff delivery below. It refuses unknown
 tools and session moves. The outer Code Mode `execute` wrapper runs, and each tool call its program makes is checked
 as a direct call is, so a guard's refusal of one reaches the program as a thrown error. What a program does without a
 tool call, such as `fetch()`, reaches no hook, and while OpenCode's `codemode_agents` or `full_codemode` flag is on
@@ -2848,8 +2848,10 @@ events that `plugins/aidrian/lib/hook-result.mjs` says cannot block (`canBlock`,
 `SessionStart` and `SubagentStart`, whose lines reach the model on `context`, `PostToolUse` on `execute.after`, and
 `SessionEnd` on OpenCode's `session.deleted` event, which is no hook: the bridge reads it from the event stream
 ([Session end](#session-end)).
-`UserPromptSubmit` and `PreCompact` remain disabled. `GUARDS` contains only `hook-stop.mjs`.
-`SESSION_GUARDS` adds five `PreToolUse` scripts and `SubagentStop` for [optional session guards](#optional-session-guards).
+`UserPromptSubmit` and `PreCompact` remain disabled. `GUARDS` holds `Stop` (`hook-stop.mjs`) and `SubagentStop`
+(`hook-subagent-stop.mjs`), both on `experimental.idle`. `SESSION_GUARDS` adds six `PreToolUse` scripts for
+[optional session guards](#optional-session-guards): the agent gate, the Bash, file, direct GitHub and tracker guards,
+and the question guard, `hook-ask.mjs`.
 Each entry requires the exact event, script and fixture name. The bridge filters
 the generated list by event and script before it registers callbacks, so a second guard sharing the same callback
 stays out. Both build and build check validate the pair of live fixtures. When one script has multiple matchers,
@@ -2929,7 +2931,7 @@ routes answered, and a call can match several: where one of them refused it in w
 reads, and the startup refusal stands in only where nothing else refused.
 
 `SubagentStop` is in the default registry beside root Stop: the two share this callback, so routing both registers one
-and refuses no tool call, and `sessionGuards: true` adds the five `execute.before` routes and nothing here.
+and refuses no tool call, and `sessionGuards: true` adds the six `execute.before` routes and nothing here.
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections
 separate for each child. Relative claims use the child's own folder. Both folders must exist.
 A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
@@ -3434,18 +3436,18 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-session-start.mjs` | `SessionStart` on `context`, `SubagentStart` on `context` | yes | — | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | `UserPromptSubmit` on `prompt` | no | native prompt context | - | Native prompt context delivers the shared names reminder on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-agent-gates.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
-| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Missing input: a call the leaf names `EnterWorktree`. OpenCode moves a session into a registered worktree, with `opencode_session_move` ([coordinated sessions](#coordinated-sessions-and-personal-settings)); the leaf maps that name to no standard one, so the call selects no route and never reaches this rule's subagent and `path` checks. Where the blocking route runs the bridge refuses every session move as `move`, which is this plugin's own refusal and no host behaviour. |
+| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Not routed: no guard row names it, and none would run it. Missing input: a call the leaf names `EnterWorktree`. OpenCode moves a session into a registered worktree, with `opencode_session_move` ([coordinated sessions](#coordinated-sessions-and-personal-settings)); the leaf maps that name to no standard one, so the call selects no route and never reaches this rule's subagent and `path` checks. Where the blocking route runs the bridge refuses every session move as `move`, which is this plugin's own refusal and no host behaviour. |
 | `hook-bash.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
 | `hook-write.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
 | `hook-mcp-github.mjs` | `PreToolUse` on `execute.before` (2 matchers) | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
 | `hook-tracker-pre.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
-| `hook-ask.mjs` | `PreToolUse` on `execute.before` | no | none | - | Missing evidence: a refusal and a control for the host's `question` tool, the pair `bash-refusal.json` and `bash-control.json` give for the shell, so the guard registry admits this script on no install. |
-| `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook |
+| `hook-ask.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 | Routed by the `ask` row of `SESSION_GUARDS`. `node scripts/opencode-proof.mjs --ask` verified a `question` call that says "you" refused, and the same question naming the Human let through, which OpenCode then cancelled, as a run nobody attends does, and the bridge reported as [unanswered](#unattended-questions). The host's question input has the fields the rule reads under the same names, so the adapter maps the tool's name alone. |
+| `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Not routed: no guard row admits it, because exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook. |
 | `hook-markdown-wrap.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
 | `hook-agent-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
 | `hook-plan-exit.mjs` | `PostToolUse` on `execute.after`, no call matches | no | none | - | Missing input: a call the leaf names `ExitPlanMode`. OpenCode has Plan as a primary agent beside Build, but a session leaves it by switching agents, `session.switchAgent`, which is no tool call and carries an agent id alone, so no call carries an approved plan to record. |
 | `hook-tracker-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
-| `hook-compact.mjs` | `PreCompact` on `compaction` | no | native summary context | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
+| `hook-compact.mjs` | `PreCompact` on `compaction` | no | the bridge adds the shared checklist (`lib/summary-context.mjs` summaryContext) to every compaction request ([the compaction callback](#the-compaction-callback) says when that callback registers) | - | none — it never refuses, and a compaction is never blocked here. |
 | `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | yes | — | live on OpenCode 2.6.6 (checks), 2.7.0 (delivery) | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. `node scripts/opencode-child-delivery-proof.mjs` verified [the delivery write](#the-delivery-write-at-a-childs-idle). It shares root Stop's callback, so routing it refuses no tool call and adds no registration ([the `setup` trace](#hooks)). |
 | `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.6.7 | `node scripts/opencode-root-delete-proof.mjs` archived a completed root, then deleted it. The archive ran no hook and kept its issue reads, and the session read back with `time.archived`; the delete removed those reads alone, and a second root's records stayed byte-for-byte identical. A root deleted under a live child published its own `session.deleted` before the child's, and left neither the child nor a listing of one. |
@@ -4867,8 +4869,8 @@ definition because the source changed, and nothing refuses that write because Op
 no longer be resumed, which is the one thing a refusal would have to read
 ([the operator's side](../project-folder.md#a-projects-own-agents)).
 
-**An unattended question is cancelled, not held.** OpenCode 2.6.7 offers the `question` tool
-whether or not anyone is there to answer. Its unattended runner cancels the form with a message of its own,
+<a id="unattended-questions"></a>**An unattended question is cancelled, not held.** OpenCode 2.6.7 offers the
+`question` tool whether or not anyone is there to answer. Its unattended runner cancels the form with a message of its own,
 verbatim in the 2.6.7 binary:
 
 ```
@@ -4887,7 +4889,9 @@ OpenCode reads an error with a string `message` and no `error` of its own as the
 the shape the cancellation itself has, so the replacement imports none of OpenCode's classes.
 It needs the `execute.after` hook, which the installed routes register. A reworded OpenCode message that no
 longer says `cannot ask the user questions` would leave the original in place, so `test/opencode-bridge.test.mjs`
-pins this version's text. The replacement is unit-tested on the bridge's callback; no live run produced it.
+pins this version's text. `node scripts/opencode-proof.mjs --ask` produced the replacement live on OpenCode 2.7.0, on
+a question that passed the question guard. A question that guard refused never ran, so OpenCode cancelled nothing and
+the model reads the guard's refusal as it was written, never these words (`test/opencode-bridge.test.mjs`).
 
 **An answered question carries no answerer.** The `question` tool asks through a session form, and
 [any client with the server's password may reply to it](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)

@@ -219,7 +219,7 @@ test('only registered guards add callbacks to the nonblocking events', () => {
   assert.deepEqual(GUARDS, [{ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' },
     { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }]);
   // Both default blocking routes run on one callback, and no tool call reaches it: that is why child idle is here and
-  // the five tool routes of SESSION_GUARDS are not. A row added to GUARDS on another callback fails this.
+  // the six tool routes of SESSION_GUARDS are not. A row added to GUARDS on another callback fails this.
   assert.deepEqual([...new Set(GUARDS.map((row) => OPENCODE_HOOKS[row.event]))], ['experimental.idle']);
   assert.deepEqual([...new Set(SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => OPENCODE_HOOKS[row.event]))], ['execute.before']);
   assert.deepEqual(EVENTS, { SessionStart: 'context', SubagentStart: 'context', PostToolUse: 'execute.after', Stop: 'experimental.idle', SubagentStop: 'experimental.idle', SessionEnd: 'session.deleted' });
@@ -1902,6 +1902,7 @@ for (const verdict of ['refusal', 'control']) {
   replayPreTool('edit', verdict, 'Edit');
   replayPreTool('patch', verdict, 'Edit');
   replayPreTool('tracker', verdict, 'mcp__linear__save_issue');
+  replayPreTool('ask', verdict, 'AskUserQuestion');
   const action = verdict === 'refusal' ? 'merge_pull_request' : 'add_issue_comment';
   for (const prefix of ['', 'child-']) {
     replayPreTool(`${prefix}bash`, verdict, 'Bash');
@@ -2114,7 +2115,7 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
   assert.deepEqual(staleReasons(PAGE), { unread: [], dated: [] },
     'each reading in a reason was taken on a version the table was verified on, and no claim is scoped to a release');
   assert.deepEqual(rows.filter((row) => row.runs === 'no' && row.native === 'none').map((row) => row.script),
-    ['hook-enter-worktree.mjs', 'hook-ask.mjs', 'hook-plan-exit.mjs']);
+    ['hook-enter-worktree.mjs', 'hook-plan-exit.mjs']);
   assert.deepEqual(rows.filter((row) => row.native !== 'none' && row.native !== '—').map((row) => row.script),
     ['hook-prompt.mjs', 'hook-agent-pre.mjs', 'hook-compact.mjs']);
 });
@@ -2756,6 +2757,58 @@ test('a question OpenCode cancelled for want of anyone to ask ends with what not
   }
 });
 
+// The live question pair (test/fixtures/hosts/opencode/ask-*.json), whose native input is the one the guard reads.
+const askPair = () => ['refusal', 'control'].map((verdict) =>
+  JSON.parse(readFileSync(path.join(REPO, `test/fixtures/hosts/opencode/ask-${verdict}.json`), 'utf8')).pre);
+
+test('the default registry is GUARDS and routes no question; the option`s is SESSION_GUARDS and routes the question guard', async () => {
+  const route = GENERATED.find((each) => each.script === 'hook-ask.mjs');
+  assert.deepEqual(SESSION_GUARDS.filter((row) => row.script === 'hook-ask.mjs'), [{ event: 'PreToolUse', script: 'hook-ask.mjs', fixture: 'ask' }]);
+  assert.ok(!GUARDS.some((row) => row.script === 'hook-ask.mjs'));
+  assert.deepEqual([admits(route, GUARDS), admits(route, SESSION_GUARDS)], [false, true]);
+  const [, control] = askPair();
+  const question = () => beforeEvent({ tool: control.tool_name, id: control.tool_use_id, input: structuredClone(control.tool_input) });
+  // The default install: setup with no registry of its own registers no blocking tool hook, so a question reaches the
+  // host with no script in between.
+  const plain = fakeContext();
+  await setup(plain, { spawn: fakeSpawn(writes({ status: 0 })).spawn, env: ENV, node: process.execPath });
+  assert.equal(plain.hooks['execute.before'], undefined);
+  // The option's registry runs the question guard on it, beside the agent gate every call meets.
+  const opted = fakeContext();
+  const spawn = fakeSpawn(writes({ status: 0 }));
+  await setup(opted, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+  await opted.hooks['execute.before'](question());
+  const ran = spawn.calls.filter((call) => sent(call).hook_event_name === 'PreToolUse');
+  assert.deepEqual(ran.map((call) => path.basename(call.args[0])).sort(), ['hook-agent-gates.mjs', 'hook-ask.mjs']);
+  assert.ok(ran.every((call) => opencode.hookInput(sent(call)).tool_name === 'AskUserQuestion'));
+});
+
+// A question the guard refused never ran, so OpenCode never cancelled it: its after event carries the guard's words, and
+// the bridge's unanswered-question replacement, which matches OpenCode's cancellation alone, leaves them. The control,
+// let through and then cancelled because nobody attends, is the one that reads as unanswered.
+test('a refused question call is reported as refused, not as unanswered; the control OpenCode cancelled reads as unanswered', async () => {
+  const [refusal, control] = askPair();
+  const reason = 'Blocked: the question says "you". the Human may see only the dialog, so name both sides.';
+  const context = fakeContext();
+  const spawn = fakeSpawn((child, call) => answers(child, path.basename(call.args[0]) === 'hook-ask.mjs' &&
+    JSON.stringify(sent(call).tool_input).includes('for you?') ? { status: 2, stderr: `${reason}\n` } : { status: 0 }));
+  await setup(context, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const [before, after] = [context.hooks['execute.before'], context.hooks['execute.after']];
+  const call = (pre) => ({ tool: pre.tool_name, sessionID: 'ses_root', id: pre.tool_use_id, input: structuredClone(pre.tool_input) });
+
+  await assert.rejects(before(call(refusal)), { message: reason });
+  const refused = questionEvent({ ...call(refusal), error: { message: reason } });
+  const copy = structuredClone(refused);
+  await after(refused);
+  assert.deepEqual(refused, copy, 'the refusal reaches the model as the guard wrote it');
+  assert.notEqual(refused.error.message, UNANSWERED_QUESTION);
+
+  assert.equal(await before(call(control)), undefined, 'the control passes the guard');
+  const cancelled = questionEvent(call(control));
+  await after(cancelled);
+  assert.deepEqual(cancelled.error, { message: UNANSWERED_QUESTION });
+});
+
 test('a PreToolUse context is kept for its call and ends its completed result; an errored call`s result is left as it was, and the kept context is gone', async () => {
   const warn = 'This command reads a file the project marks as secret.';
   const spawn = fakeSpawn((child, call) => answers(child, contextAnswer('PreToolUse', warn)));
@@ -3169,12 +3222,12 @@ test('a root idle carries the brief it issued, and a child idle carries the rece
     ['SessionStart', 'PostToolUse', 'Stop', 'PostToolUse', 'Stop', 'SubagentStart', 'SubagentStop']);
   assert.deepEqual([plain.last().session_id, plain.last().agent_id], ['ses_root', 'ses_child']);
   assert.equal(Object.hasOwn(plain.last(), 'dispatch_evidence'), false, 'a child idle carries no brief of its own');
-  // The option adds the five tool routes and nothing here: the same idle reaches the same script with the same payload.
+  // The option adds the six tool routes and nothing here: the same idle reaches the same script with the same payload.
   const opted = await open(SESSION_GUARDS);
   await opted.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
   assert.equal(opted.last().hook_event_name, 'SubagentStop');
   assert.deepEqual(opted.last(), plain.last());
-  assert.deepEqual(SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => row.event), Array(5).fill('PreToolUse'));
+  assert.deepEqual(SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => row.event), Array(6).fill('PreToolUse'));
 });
 
 // The bridge held one dispatch a root, so two dispatches before a single idle reached the Stop hook as the later brief

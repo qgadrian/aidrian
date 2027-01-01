@@ -115,4 +115,8 @@ test('a question about doing more in this pull request that recommends yes is bl
   assert.equal((await ask('Fold the sibling fix into this PR?', { options: against })).status, 0, 'a description that mentions yes recommends nothing');
   const caution = [{ label: 'Yes (Recommended)', description: 'Do not merge until CI passes.' }, { label: 'No', description: 'Leave it.' }];
   assert.equal((await ask('Fold the sibling fix into this PR?', { options: caution })).status, 2, 'a caution in the description is no negation of the recommendation');
+  // The rule reads the change named and a recommended yes, not what the question asks: dropping work from the pull
+  // request is refused as adding it is, as docs/config-recipes.md and the setup offer say.
+  assert.equal((await ask('Should the Human drop the optional refactor from this pull request?', { options: recommended })).status, 2,
+    'a scope reduction that names the change and recommends yes');
 });

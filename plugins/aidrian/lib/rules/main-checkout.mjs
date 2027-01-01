@@ -54,8 +54,8 @@ export function check(command, { cwd = process.cwd(), env = process.env } = {}) 
 // removal through `~/…` is blocked where `"$HOME/…"` is. A quoted or escaped one (shell-lex.mjs quotedTilde) is a folder
 // named `~` in the shell's folder, so `"~/$x"` is a relative path built from a variable. A `~` is judged at each home
 // folder its shell may use (expand-known.mjs homesIn): the hook's HOME and the account's home folder from its passwd
-// entry, the account's alone in a shell with no HOME, as under `env -i sh -c` or after `unset HOME`, and none, so unread,
-// where HOME is assigned.
+// entry, both where an `unset HOME` in the text may not have run, the account's alone in a shell with no HOME, as under
+// `env -i sh -c`, and none, so unread, where HOME is assigned.
 function expansionDenial(command, cwd, env) {
   for (const found of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true })) {
     if (!found.expansion && (found.tilde === undefined || found.glob)) continue;

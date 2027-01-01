@@ -5,7 +5,7 @@
 import path from 'node:path';
 
 import { checkDeadline } from './deadline.mjs';
-import { homesIn } from './expand-known.mjs';
+import { homesIn, scopeState } from './expand-known.mjs';
 import { foldCase, globParts, systemPath } from './fs.mjs';
 import { GLOB_WORD } from './glob-links.mjs';
 import { lineShell, shellPlain, walkCommands } from './shell-lex.mjs';
@@ -44,12 +44,19 @@ const BARE_CD = /(?<![\w$./=-])cd(?=[ \t]*(?:[\n;&|<>]|$))/gu;
 // starts has none and uses the account's home folder. It stays as spelled where HOME is assigned. The text is written out
 // with one folder, so a line whose shells that change folder use different ones is `unsure`, and left as spelled, for the
 // caller to refuse: `env -i bash -c 'cd ~ && touch a'` writes in the account's home folder, not the session's.
+// So is a line where a shell that changes folder may have no HOME by an `unset` in its text, which may not run first,
+// and one where a shell with no HOME runs a bare `cd`: bash and sh refuse it and stay, dash stays, and zsh goes home.
 // `folders` are those a change names, as spelled, that lie past no link, so a `..` from one lands where its text says.
 export function spellHome(command, env) {
   const changes = (text) => text.search(HOME_CHANGE) >= 0 || text.search(BARE_CD) >= 0;
   if (!changes(command)) return { command, folders: [], unsure: false };
   // The line's first shell, and each shell it starts, whose text holds a folder change to the home folder.
   const shells = [lineShell(command), ...walkCommands(command, null).flatMap((entry) => entry.opens)].filter((shell) => changes(shell.text));
+  const unknown = (shell) => {
+    const state = scopeState(shell, 'HOME');
+    return state === 'unsure' || (state === 'cleared' && shell.text.search(BARE_CD) >= 0);
+  };
+  if (shells.some(unknown)) return { command, folders: [], unsure: true };
   const homes = new Set(shells.map((shell) => homesIn(shell, env)[0] ?? null));
   if (homes.size > 1) return { command, folders: [], unsure: true };
   const [home] = homes;

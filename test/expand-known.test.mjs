@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { accountHome, expandKnown } from '../plugins/aidrian/lib/expand-known.mjs';
+import { accountHome, expandKnown, homesIn } from '../plugins/aidrian/lib/expand-known.mjs';
 import { walkCommands } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { spellHome } from '../plugins/aidrian/lib/unattended-spelling.mjs';
 
@@ -12,7 +12,7 @@ const touchShell = (command) => walkCommands(command, null).find((entry) => entr
 
 // The line's first shell expands the words of every command on it, before env, sudo, or a prefix assignment runs, so what
 // a command clears for what it runs leaves them the session's values.
-test('a word the line\'s own shell expands is read from the environment, whatever a command clears for itself', () => {
+test('a word the line\'s first shell expands is read from the environment, whatever a command clears for itself', () => {
   for (const command of ['env -i touch x', 'env -u HOME touch x', 'env --ignore-environment touch x', 'sudo touch x', 'env -i true; touch x', '']) {
     assert.equal(expandKnown('$HOME/x', ENV, command), '/h/x', command);
     assert.equal(expandKnown('${HOME}/x', ENV, command), '/h/x', command);
@@ -42,8 +42,17 @@ test('a variable a reaching assignment may set is not read', () => {
     assert.equal(expandKnown('$HOME/x', ENV, touchShell(command)), '$HOME/x', command);
     assert.equal(expandKnown('~/x', ENV, touchShell(command)), '${HOME}/x', command);
   }
-  assert.equal(expandKnown('~/x', ENV, touchShell('unset HOME; touch x')), `${accountHome()}/x`, 'unset leaves the account home');
-  assert.equal(expandKnown('$HOME/x', ENV, touchShell('unset HOME; touch x')), '$HOME/x', 'unset leaves no value');
+  assert.equal(expandKnown('$HOME/x', ENV, touchShell('unset HOME; touch x')), '$HOME/x', 'unset leaves no value to read');
+});
+
+// An `unset` the text holds may not run before the word, or at all: in a child shell's string, a subshell, or an
+// argument. So the shell keeps both the hook's HOME and the account's home folder as readings, the hook's first.
+test('an unset the text holds leaves the hook home and the account home', () => {
+  const homes = [...new Set(['/h', accountHome()])];
+  for (const command of ['unset HOME; touch x', "bash -c 'unset HOME'; touch x", '(unset HOME); touch x', 'echo unset HOME; touch x']) {
+    assert.deepEqual(homesIn(touchShell(command), ENV), homes, command);
+    assert.equal(expandKnown('~/x', ENV, touchShell(command)), '/h/x', command);
+  }
 });
 
 // A `cd ~` is spelled with the home folder of the shell that makes it; a line whose shells that change folder use
@@ -53,9 +62,15 @@ test('the home folder of a folder change is the one its shell uses', () => {
   assert.equal(spellHome('env -i true; cd ~ && touch a', ENV).command, 'env -i true; cd /h && touch a');
   assert.equal(spellHome('env -u HOME true; cd ~ && touch a', ENV).command, 'env -u HOME true; cd /h && touch a');
   assert.equal(spellHome("bash -c 'cd ~ && touch a'", ENV).command, "bash -c 'cd /h && touch a'");
-  assert.equal(spellHome('unset HOME; cd ~ && touch a', ENV).command, `unset HOME; cd ${accountHome()} && touch a`);
   for (const command of ["env -i bash -c 'cd ~ && touch a'", "env -u HOME sh -c 'cd && touch a'", "env -i sh -c 'bash -c \"pushd ~ && touch a\"'", "env -i bash -c 'git -C ~ rm a'"]) {
     assert.deepEqual(spellHome(command, ENV), { command, folders: [], unsure: true }, command);
+  }
+  // With the hook's HOME the account's home folder, each shell uses the same one, and only these stay unsure: an unset
+  // the text holds may not run first, and bash and sh refuse a bare `cd` with no HOME, where zsh goes home.
+  const same = { HOME: accountHome() };
+  assert.equal(spellHome("env -i bash -c 'cd ~; touch a'", same).command, `env -i bash -c 'cd ${accountHome()}; touch a'`);
+  for (const command of ["env -i bash -c 'cd; touch a'", "env -i sh -c 'cd && touch a'", 'unset HOME; cd; touch a', 'unset HOME; cd ~ && touch a', "bash -c 'unset HOME'; cd; touch a", 'echo unset HOME; cd ~; touch a']) {
+    assert.deepEqual(spellHome(command, same), { command, folders: [], unsure: true }, command);
   }
   assert.deepEqual(spellHome('HOME=/x; cd ~ && touch a', ENV), { command: 'HOME=/x; cd ~ && touch a', folders: [], unsure: false });
 });

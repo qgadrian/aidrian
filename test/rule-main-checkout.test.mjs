@@ -294,6 +294,27 @@ test('a removal through ~ is judged by the account home folder, with HOME set el
   for (const command of ["env -i HOME=/tmp bash -c 'rm -rf ~/repo'", "env -i bash -c 'HOME=/tmp; rm -rf ~/repo'"]) assert.equal(at(command), null, command);
 });
 
+// An `unset HOME` the text holds may not run before the word: in a child shell's string, a subshell, or an argument, the
+// shell that expands `~` keeps the hook's HOME. So `~` is judged at the hook's HOME as well as the account's home folder.
+// Here HOME is the fixture's base, which holds the main checkout, and the account's home lies beside it.
+test('an unset HOME the text holds leaves both home folders read', (t) => {
+  const { base, repo } = fixture(t);
+  const home = process.env.HOME;
+  const original = os.userInfo;
+  os.userInfo = (...args) => ({ ...original(...args), homedir: path.join(base, 'beside') });
+  syncBuiltinESMExports();
+  t.after(() => {
+    os.userInfo = original;
+    syncBuiltinESMExports();
+    process.env.HOME = home;
+  });
+  process.env.HOME = base;
+  const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: base } });
+  for (const command of ["bash -c 'unset HOME'; rm -rf ~/repo", '(unset HOME); rm -rf ~/repo', 'echo unset HOME; rm -rf ~/repo', ': unset HOME; rm -rf ~/repo', 'rm -rf ~/repo; unset HOME']) {
+    assert.match(at(command) ?? '', /which holds the main checkout/u, command);
+  }
+});
+
 // ruby `-C ~` runs in the home folder and opens a quoted `"~/a"` as a file in a folder named `~` there: the joined name
 // takes the folder's mark, so it is read under HOME, the main checkout's src, where `~/a` is a tracked file.
 test('a file ruby or perl joins to its folder takes the folder tilde mark', (t) => {

@@ -1499,8 +1499,10 @@ while the shell may be in the main checkout, unless the literal path before its 
 outside it, as `/tmp/$x` is: it may name a tracked file.
 An unquoted leading `~` is judged as both the hook's `HOME` and the account's home folder, which its passwd entry names
 whatever `HOME` says: from a linked worktree, `rm -rf ~/<path to the main checkout>` is blocked as `rm -rf "$HOME/…"` is.
-In a shell with no `HOME`, as `env -i sh -c 'echo x > ~/a'` starts and `unset HOME; echo x > ~/a` leaves, `~` is the
-account's home folder alone, since such a shell uses it, and an assignment outside that shell, as in
+In a shell with no `HOME`, as `env -i sh -c 'echo x > ~/a'` starts, `~` is the
+account's home folder alone, since such a shell uses it. An `unset HOME` in a shell's text may not run before the
+target, or at all, as in `bash -c 'unset HOME'`, `(unset HOME)`, or `echo unset HOME`, so that shell's `~` keeps both
+readings and its `$HOME` stays unread. An assignment outside a shell with no `HOME`, as in
 `HOME=/x true; env -i bash -c 'rm -rf ~/…'`, does not change that; only a `HOME` that reaches the shell, as
 `HOME=/x; echo x > ~/a` or `env -i HOME=/x sh -c '…'` gives it, leaves `~/x` unread.
 A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
@@ -2291,9 +2293,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
     `cd ~/.ssh && echo x > config` is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. The
     line's first shell, and an `sh -c` it starts plainly, use the hook's own `HOME`, whatever `env -i true;` or
     `env -u HOME` clears for the program it runs; a shell that `env -i`, `env -u HOME`, or a `sudo` reset starts uses the
-    account's home folder, as does one after `unset HOME`. The command is written out with one home folder, so a line
+    account's home folder. The command is written out with one home folder, so a line
     whose shells that change folder use different ones, as `env -i bash -c 'cd ~ && touch a'` does beside the session's
-    shell, is refused as a write after a home folder change. A `..` from such a folder is placed when
+    shell, is refused as a write after a home folder change. So is one whose folder-changing shell holds an `unset HOME`
+    in its text, which may not run first, and a bare `cd` in a shell with no `HOME`, as `env -i bash -c 'cd; touch a'`:
+    bash and sh refuse it and stay where they were, dash stays, and zsh goes to the account's home folder. A `..` from such a folder is placed when
     no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
     `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not
     followed: a relative target after them is judged by its names.

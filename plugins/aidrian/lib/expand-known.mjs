@@ -4,8 +4,8 @@
 // plugin, which has no node_modules.
 //
 // One model serves every reader: a word is expanded by the shell that runs its command (shell-lex.mjs lineShell), and
-// only what reaches that shell counts. The line's first shell has the session's variables, less any the line assigns or
-// unsets. A shell an `sh -c` string or a heredoc starts inherits them from the shell that started it, less what the
+// only what reaches that shell counts. The line's first shell has the session's variables, less any the line assigns, and
+// with or without any it unsets. A shell an `sh -c` string or a heredoc starts inherits them from the shell that started it, less what the
 // call that started it changes: `env -i`, `env -u NAME`, and a `sudo` reset clear them, a prefix or `env` assignment sets
 // them, and the inner text may assign or unset them in turn. So `env -i rm -rf "$HOME"` is read with the session's HOME,
 // since the outer shell expands it before env runs, and `env -i bash -c 'rm -rf ~/x'` with the account's home folder,
@@ -22,6 +22,8 @@ const EXPANDED = Object.freeze(['HOME', 'XDG_CONFIG_HOME', 'ZDOTDIR', 'TMPDIR'])
 // Whether the text `text` may give the variable `name` a value in a shell that reads it: an assignment, or a word of
 // `export`, `declare`, `typeset`, `local`, `readonly`, or `read` that names it. An `unset` removes it and sets none.
 // The whole text counts, since whether an assignment runs before a word, or only for one command, the text does not say.
+// For the same reason an `unset` the text holds may not run before the word, or at all: it may stand in a child shell's
+// string, in a subshell, or in an argument, as `echo unset HOME` does.
 export const assignsVariable = (text, name) => new RegExp(String.raw`(?<![\w$])${name}\+?=|\b(?:export|declare|typeset|local|readonly|read)\b[^;&|\n]*\b${name}\b`, 'u').test(text);
 const unsetsVariable = (text, name) => new RegExp(String.raw`\bunset\b[^;&|\n]*\b${name}\b`, 'u').test(text);
 
@@ -39,8 +41,9 @@ function changesAny(command) {
 }
 
 // What the shell `scope` has for the variable `name`: 'session', the hook's value; 'cleared', none, as after `env -i`,
-// `env -u NAME`, a `sudo` reset, or an `unset` in its text; or 'set', a value the guard cannot read, as after an
-// assignment in its text or the call that started it. A shell inherits its parent's answer before its call's changes.
+// `env -u NAME`, or a `sudo` reset; 'unsure', the hook's value or none, as with an `unset` in its text, which may not
+// run first (unsetsVariable); or 'set', a value the guard cannot read, as after an assignment in its text or the call
+// that started it. A shell inherits its parent's answer before its call's changes.
 export function scopeState(scope, name) {
   let root = scope;
   while (root.parent) root = root.parent;
@@ -55,19 +58,19 @@ function stateOf(scope, name) {
     } else if (change.name === name) state = change.value === null ? 'cleared' : 'set';
   }
   if (assignsVariable(scope.text, name)) return 'set';
-  return unsetsVariable(scope.text, name) && state === 'session' ? 'cleared' : state;
+  return unsetsVariable(scope.text, name) && state === 'session' ? 'unsure' : state;
 }
 
 // The shell of `scope`, or the line's first shell of a line given as text.
 const shellOf = (scope) => (typeof scope === 'string' ? lineShell(scope) : scope);
 
-// The home folders a leading `~` may be in the shell `scope`, the first the one it uses: with the session's HOME, the
-// hook's HOME and then the account's home folder (accountHome), as the guard cannot tell the two apart; with HOME cleared,
-// the account's alone, since a shell with no HOME expands `~` to it; with HOME set, none.
+// The home folders a leading `~` may be in the shell `scope`, the first the one it uses: with the session's HOME, or one
+// an `unset` may have removed, the hook's HOME and then the account's home folder (accountHome), as the guard cannot tell
+// the two apart; with HOME cleared, the account's alone, since a shell with no HOME expands `~` to it; with HOME set, none.
 export function homesIn(scope, env) {
   const state = scopeState(shellOf(scope), 'HOME');
   if (state === 'set') return [];
-  const hook = state === 'session' && typeof env.HOME === 'string' && path.isAbsolute(env.HOME) ? [env.HOME] : [];
+  const hook = state !== 'cleared' && typeof env.HOME === 'string' && path.isAbsolute(env.HOME) ? [env.HOME] : [];
   return [...new Set([...hook, accountHome()])].filter((each) => typeof each === 'string' && path.isAbsolute(each));
 }
 

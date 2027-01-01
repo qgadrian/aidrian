@@ -1875,7 +1875,9 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   `credentialStores`, which hold the service's password (`hostServiceDenial` in `lib/handoff-guard.mjs`): for OpenCode,
   its folders under the data, state, and config folders, such as the `service.json` of `~/.local/state/opencode`, and
   `127.0.0.1:49374`, `localhost:49374`, `[::1]:49374`, or a device path such as `/dev/tcp/127.0.0.1/49374` or
-  `/dev/udp/<host>/49374`, after any host, with or without leading zeros before the port. The
+  `/dev/udp/<host>/49374`, after any host, with or without leading zeros before the port. A device path counts from
+  `/dev/` at a word's start, after whitespace, a quote, a redirect or an operator, to the whole port as its last
+  component, so `./fixtures/dev/tcp/demo/49374-report.txt` and `/dev/udp/demo/49374/README.md` run. The
   [compact route](handoff.md#the-compact-route)'s service call is not this guard's: no shell text is read for it, and
   the call itself refuses without the single-use grant the handoff gate issues
   ([The gate makes the call](handoff.md#the-gate-makes-the-call)).
@@ -1887,7 +1889,8 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   The whole command's text counts: a heredoc body, a commit message, the arguments of `echo` or `printf`, and a `jq`
   filter that name a store refuse like a read of it. One exemption, as the security ruling sets it: the body of a
   heredoc is cut out before the text is read, by the range the shared lexer measured in the raw command and before any
-  unquoting, when the command is exactly one lexed segment, a newline after the terminator counting as a separator,
+  unquoting, when the command is exactly one lexed segment, so a further shell command after the terminator line,
+  on the same or a later line, makes the call ineligible, while the terminator line's own final newline is fine,
   with no command substitution anywhere; the program is the literal word `cat` or `tee`, with no assignment before it,
   no wrapper, no path, and no option but tee's `-a` and `--`, and at least one file written; every heredoc in it has a
   delimiter that is a plain name wholly in single or double quotes or after a backslash, a terminator line, and

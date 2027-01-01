@@ -416,6 +416,15 @@ test('the device form of a service port is refused, and the refusal names the ro
   fx.refused('exec 3<>/dev/tcp/localhost/49374');
   fx.refused('echo x > /dev/udp/10.0.0.1/49374');
   assert.equal(fx.ask('echo x > /dev/tcp/127.0.0.1/493740'), null, 'another port');
+  fx.refused("bash -c 'cat </dev/tcp/localhost/49374'", 'a device path after a quote and a redirect');
+  fx.refused('(exec 3<>/dev/udp/localhost/49374)', 'a device path in a subshell');
+  // A device path counts only from its root at a word's start, to the whole port as its last component.
+  assert.equal(fx.ask('echo ./fixtures/dev/tcp/demo/49374-report.txt'), null, 'an ordinary tcp path');
+  assert.equal(fx.ask('cat docs/dev/udp/demo/49374/README.md'), null, 'an ordinary udp path');
+  assert.equal(fx.ask('ls ./fixtures/dev/tcp/demo/49374'), null, 'a tcp device name inside a relative path');
+  assert.equal(fx.ask('ls /tmp/fixtures/dev/udp/demo/49374'), null, 'a udp device name inside an absolute path');
+  assert.equal(fx.ask('ls /dev/tcp/demo/49374-report.txt'), null, 'a port followed by more of a file name');
+  assert.equal(fx.ask('ls /dev/udp/demo/49374/README.md'), null, 'a port followed by a further component');
   // A port written with leading zeros is the same port to every program that parses it as a number.
   const [port] = localServices({ env: fx.env, home: fx.home }).find(({ name }) => name === 'OpenCode').ports;
   for (const padded of [`0${port}`, `000${port}`]) {

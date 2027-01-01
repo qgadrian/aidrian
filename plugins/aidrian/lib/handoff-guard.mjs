@@ -379,6 +379,13 @@ export function hostSessionStartDenial(input, { names: { human } }, { unattended
   return { match: `starts a session of ${host.name}`, reason: projectRuleReason(input, why, human, 'to start or resume that session') };
 }
 
+// A device path names a port only as a whole word: `/dev/tcp/` or `/dev/udp/` at the start of the text, after
+// whitespace, a quote, a redirect or an operator, never inside a longer path such as `./fixtures/dev/tcp/...`, and the
+// port as the whole last component, followed by the end, whitespace, a quote, or an operator, never by `/`, `-`, `.`
+// or a letter, as in `.../49374-report.txt` or `.../49374/README.md`.
+const DEVICE_PORT_START = String.raw`(?<=^|[\s'"\x60<>&=;|(){}])`;
+const DEVICE_PORT_END = String.raw`(?=$|[\s'"\x60<>&;|(){}])`;
+
 // Why the call in `input` may not run because it reaches a host's local service that starts a session no guard holds,
 // as an adapter's `localService` declares one, or null: { match, reason }. It holds for a session `unattended()` says no
 // Human attends, asked last, only for a shell command whose text, unquoted, with each `$NAME` and `${NAME}` that `env`
@@ -404,7 +411,7 @@ export function hostServiceDenial(input, { names: { human } }, { unattended = ()
   const escape = (each) => each.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   for (const service of localServices({ env, home })) {
     const store = service.stores.find((each) => new RegExp(`(?<![\\w.-])${escape(each)}(?![\\w.-])`, 'iu').test(text));
-    const port = service.ports.find((each) => new RegExp(String.raw`[\w\]]:0*${each}(?!\d)|/dev/(?:tcp|udp)/[^/\s]+/0*${each}(?!\d)`, 'iu').test(text));
+    const port = service.ports.find((each) => new RegExp(String.raw`[\w\]]:0*${each}(?!\d)|${DEVICE_PORT_START}/dev/(?:tcp|udp)/[^/\s]+/0*${each}${DEVICE_PORT_END}`, 'iu').test(text));
     if (store === undefined && port === undefined) continue;
     if (!unattended()) return null;
     const named = store === undefined ? `its port ${port}` : `its credential store ${store}`;

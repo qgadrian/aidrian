@@ -445,8 +445,8 @@ export function recordedFindings(state) {
   return [...passes, ...rounds, ...index].filter(isObject);
 }
 
-// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not, recorded
-// as accepted or an uncited dropped low whatever its state (droppedLow), and each one above low an attest kept in
+// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not, not fixed
+// (isBodyAccepted), and each one above low an attest kept in
 // `carried` (recordResult). Only the passes count: the step sets and clears the mark in their lists on each step
 // (settled.mjs acceptByBody), while a round's copy, or the index entry of a finding a later result left out, keeps the
 // mark it had.
@@ -454,10 +454,12 @@ export function bodyAccepted(state) {
   return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject).flatMap((result) => [...listOf(result.list), ...listOf(result.carried)])
     .filter(isBodyAccepted);
 }
-// Whether a finding carries a residual line's acceptance the gates read: marked BODY_ACCEPTED, and recorded as accepted
-// or an uncited dropped low whatever its state. bodyAccepted and holdsMerge both read this one predicate, so what a gate
-// holds for the Human an attest that replaces the result carries too.
-const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && (finding.state === 'accepted' || droppedLow(finding));
+// Whether a finding carries a residual line's acceptance the gates read: marked BODY_ACCEPTED and not fixed, whether it
+// still qualifies or not, as holdUnacceptable reads the mark: one that lost an axis or gained a security mark since, such
+// as in a shared copy whose text check withheld `affects`, holds for the Human (heldForHuman) until the next step takes
+// the mark off. bodyAccepted and holdsMerge both read this one predicate, so what a gate holds for the Human an attest
+// that replaces the result carries too.
+const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && finding.state !== 'fixed';
 
 // The first of those above low severity, or that no longer qualifies (bodyAcceptable), such as one a security twin
 // marked since, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` and a judge's

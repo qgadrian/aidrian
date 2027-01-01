@@ -871,7 +871,8 @@ as for a [waiver above low](#reviewers), and no judge's waiver at the round cap 
 A `low` one lets auto-merge through, waived at the cap or not, only while the body at the head, which the gate reads once,
 still names it: a line dropped after the step keeps the merge off until the next step.
 A security mark a twin brings later makes the finding block on the write that brings it: the pass's `open` count follows,
-and its index entry opens.
+and its index entry opens. So does a marked finding that lost `likelihood` or `affects`, as in a posted copy whose text
+check withheld the word, and both hold the merge for the Human, whatever their severity.
 The mark stays until the next step takes it off, so on a write outside a step, such as `aidrian pr attest`,
 auto-merge and a judge's waiver at the round cap keep holding the finding.
 An attest that raises the count notes a finished outcome as `incomplete` (**An attest after a finished review** below).

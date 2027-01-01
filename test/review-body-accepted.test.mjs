@@ -396,6 +396,18 @@ test('only a pass result\'s own exec tag passes the text checks as a fixed key: 
   assert.deepEqual(allowing.signoffs.exec, signoff, 'a text check that allows the name keeps the sign-off');
 });
 
+test('a shared copy whose text check withholds an axis of a body-accepted low still holds the merge for the Human', () => {
+  const state = { ...emptyState(7, 'o/r'), ...execMarked() };
+  const withholding = { allows: (value) => String(value) !== 'internal' };
+  const { copy } = postedCopy(state, { reading: { visibility: 'PRIVATE', inside: true }, checker: withholding });
+  const [finding] = copy.passes['engine:codex-local'].list;
+  assert.deepEqual([finding.accepted_by, finding.affects], [BODY_ACCEPTED, undefined], 'the mark posts, the withheld axis does not');
+  assert.equal(bodyAcceptedHeld(copy)?.id, 'R1-4', 'no longer a dropped low: the gates hold it for the Human');
+  assert.match(reviewProblem(copy, HEAD, {}, { accepts: bodyAccepts(NO_RESIDUALS) }) ?? '', /so the merge waits for the Human/u);
+  recordFindings(copy, 'engine:codex-local', { head: HEAD, list: [], open: 0 }, { released: new Map() });
+  assert.deepEqual(copy.passes['engine:codex-local'].carried?.map((each) => each.id), ['R1-4'], 'a replacing attest carries the hold');
+});
+
 test('the review step: an exec dropped low marked security stays fix_required with its line in the body', async (t) => {
   // process-proof: the step's own recordFindings must keep the security mark through a reused result on a real head.
   const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });

@@ -51,7 +51,8 @@ export function check(command, { cwd = process.cwd(), env = process.env } = {}) 
 function expansionDenial(command, cwd, env) {
   for (const write of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true })) {
     if (!write.expansion) continue;
-    const text = expandKnown(write.text, env, command);
+    // A quoted or escaped leading `~` (shell-lex.mjs quotedTilde) is a folder named `~`, so `"~/$x"` is a relative path.
+    const text = expandKnown(write.text, env, command, { home: !write.quotedTilde });
     // After a directory change, the shell is where the rule's own walk says (afterChanges), a worktree's trusted `cd`
     // taken as done; none when the line starts in no guarded main checkout.
     const walk = write.cds.length ? afterChanges(write.cds) : null;

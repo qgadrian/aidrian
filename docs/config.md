@@ -3055,11 +3055,13 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
   `Save*`, `Create*`, `Delete*`, `Post*`, `Update*`, `Share*`, `Unshare*`, `Submit*`, `Retire*`, `Restore*`, and
   `Prepare*` for a connection that names the same tools in PascalCase. Every verb carries no underscore, so one pattern
   covers `save_issue` and the `saveissue` a Codex app connector sends, and `resolve_diff_thread`, a whole name, matches
-  every spelling already. `merge_*` is the one that keeps its underscore and gets no PascalCase pattern, so a label
-  merge stays out of the write patterns. The verbs a live connection's own schemas added, in both spellings, are
-  `add*`, `bulk*`, `edit*`, `pin*`, `prompt*`, `remove*`, `rerun*`, `resolve*`, `retry*`, `run*`, `set*`, `stop*`, and
-  `upsert*`: they add or remove a team's members, fan one change across issues, edit a comment, pin a document, set a
-  reminder, steer or stop a coding session, start a review, a check, or an automation, and write or create a draft.
+  every spelling already. `merge_*` is the one that keeps its underscore and gets no PascalCase pattern, so no broad
+  `Merge*` pattern sweeps a code merge in.
+  The three PascalCase label merges below are listed by whole name, and are writes.
+  The verbs a live connection's own schemas added, in both spellings, are `add*`, `bulk*`, `edit*`, `pin*`,
+  `prompt*`, `remove*`, `rerun*`, `resolve*`, `retry*`, `run*`, `set*`, `stop*`, and `upsert*`: they add or remove a team's members,
+  fan one change across issues, edit a comment, pin a document, set a reminder, steer or stop a coding session,
+  start a review, a check, or an automation, and write or create a draft.
   `MergeIssueLabels`, `MergeProjectLabels`, and `MergeInitiativeLabels` are whole names there too: each deletes the
   source label and moves every item carrying it to the target, so the workspace, team, and project rules judge all
   three, while no pattern sweeps a code merge in with them.
@@ -3116,7 +3118,11 @@ What such a connection's own input schemas settle, read from the tool list of a 
 
 `MergePullRequest` and `EnablePullRequestAutoMerge` stay out of the write patterns: the merge rule refuses them to every
 session, ahead of the workspace rule and whatever `tracker.enabled` says. `MergeIssueLabels` and its kind merge labels, not
-code, and are neither, so they leave a lesson.
+code, so the merge rule passes them, and they are judged writes: whole names in the write patterns, judged for the
+workspace, team, and project like any other write, and leaving no `tracker-unlisted` lesson.
+A project run needs both `save_issue` and `save_comment`, and cannot be driven through a connection that offers only the
+PascalCase tools, so `aidrian project preflight` prints an `ask tracker` line that makes either a blocker
+([The tracker connection](project-run-setup.md#the-tracker-connection)).
 The guard judges the tool calls of a session: what Linear's own agents and automations do is outside it.
 
 `mcp__<server>__<tool>` is the [standard format](working-agreement.md#rules-for-every-change) for naming an MCP tool in permissions and config.

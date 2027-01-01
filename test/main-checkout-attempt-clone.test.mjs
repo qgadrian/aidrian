@@ -1,15 +1,16 @@
 // The answer every main-checkout guard entry point gives in a project run's attempt clone, linked or unlinked (#1365).
 // Three readers of the checkout roots judge a write, and each treats an attempt clone apart (checkout.mjs guardedMain,
-// judged, holdsMainDenial); a fourth compares the roots with no exemption (main-commits.mjs commitProblems). A linked
-// clone's `roots.main` is the run's main checkout and an unlinked one's is the clone itself, so the same exemption is a
-// no-op in one reader and changes the answer in another: at #1196's review head holdsMainDenial exempted a linked clone
-// too, and `rm -rf <the run's main checkout>` from inside the clone was no longer refused. Only running the readers tells
-// the two clones apart, so this file holds the answers, not the source: it never names the key the exemption reads.
+// judged, holdsMainDenial); the directory-change rule reads them through guardedMain (directory-change.mjs trustOf); and
+// the commit guard compares them with no exemption (main-commits.mjs commitProblems). A linked clone's `roots.main` is
+// the run's main checkout and an unlinked one's is the clone itself, so the same exemption is a no-op in one reader and
+// changes the answer in another: at #1196's review head holdsMainDenial exempted a linked clone too, and
+// `rm -rf <the run's main checkout>` from inside the clone was no longer refused. Only running the readers tells the two
+// clones apart, so this file holds the answers, not the source: it never names the key the exemption reads.
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -20,13 +21,16 @@ import { commitProblems } from '../plugins/aidrian/lib/main-commits.mjs';
 import { attemptFolder } from '../plugins/aidrian/lib/project-start.mjs';
 import { bashTargets, canonical, check, checkTool } from '../plugins/aidrian/lib/rules/main-checkout.mjs';
 import { guardedMain, holdsMainDenial } from '../plugins/aidrian/lib/rules/main-checkout/checkout.mjs';
-import { mainsOf } from '../plugins/aidrian/lib/rules/main-checkout/directory-change.mjs';
+import { mainsOf, trustOf } from '../plugins/aidrian/lib/rules/main-checkout/directory-change.mjs';
+import { shellWord } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { runFixture, STARTED } from './project-start-fixture.mjs';
 
 const ENV = {};
 const GUARD = { mainCheckout: { guard: true } };
 const VERB = 'this command removes or moves';
 const MAIN_CHECKOUT = /this is the main checkout, which sessions share/u;
+// A path as one shell word, whatever the temporary folder's name holds.
+const sh = (file) => shellWord({ text: file });
 
 // Turns the guard on in the working copy of the project folder at `root`, keeping what the committed config holds.
 function guardOn(root) {
@@ -62,11 +66,14 @@ function unlinkedClone(t) {
 }
 
 // The linked clone, as `aidrian project start` makes it for ENG-1's first attempt, anchored on the session it started,
-// whose mark names the run, the issue, and the run's main checkout. The guard is turned on in the clone and in the main
-// checkout, so a refusal that reaches either comes from the guard and not from a project with it off.
-function linkedClone(t) {
-  // process-proof: a real start makes the clone as every issue session gets it, git folder, hooks folder, and config alike
+// whose mark names the run, the issue, and the run's main checkout. `before(fx)` runs on the main checkout before the
+// start clones it. The guard is turned on in the clone and in the main checkout, so a refusal that reaches either comes
+// from the guard and not from a project with it off. `unlink()` anchors the same clone on a session with no mark, as a
+// confined session's sandbox reads it: the link is then unconfirmed.
+function linkedClone(t, { before = () => {} } = {}) {
   const fx = runFixture(t);
+  before(fx);
+  // process-proof: a real start makes the clone as every issue session gets it, git folder, hooks folder, and config alike
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0, 'the start made the attempt clone');
   const folder = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
   const work = path.join(folder, 'work');
@@ -74,7 +81,15 @@ function linkedClone(t) {
   guardOn(work);
   anchorClones({ session: STARTED[0].session, env: fx.as(STARTED[0].session), home: fx.home });
   t.after(() => anchorClones(null));
-  return { fx, folder, work, main: fx.dir };
+  const unlink = () => anchorClones({ session: STARTED[1].session, env: fx.as(STARTED[1].session), home: fx.home });
+  return { fx, folder, work, main: fx.dir, unlink };
+}
+
+// The precondition of every linked row: the link is confirmed, so the clone's main checkout is the run's, not itself.
+function assertLinked(work, main) {
+  const roots = checkoutRoots(work);
+  assert.deepEqual([canonical(roots?.main), roots?.attempt?.main, roots?.unlinked], [canonical(main), realpathSync(main), undefined], JSON.stringify(roots));
+  assert.equal(attemptClone(work)?.unlinked, undefined);
 }
 
 // The answers of the write readers in the clone `work`: each Bash command and edit is denied (a match) or allowed (null),
@@ -107,24 +122,43 @@ test('an unlinked attempt clone is its own to edit and clear, through every writ
   const roots = checkoutRoots(work);
   assert.deepEqual([canonical(roots.main) === canonical(roots.current), Boolean(roots.attempt), roots.unlinked], [true, true, true], JSON.stringify(roots));
   assertAnswers('unlinked', work, {
-    bash: [[`rm -rf ${work}`, false], ['rm -rf .', false], ['rm -rf ..', false], [`rm -rf ${folder}`, false]],
+    bash: [[`rm -rf ${sh(work)}`, false], ['rm -rf .', false], ['rm -rf ..', false], [`rm -rf ${sh(folder)}`, false]],
     edits: [[path.join(work, 'README.md'), false]],
   });
 });
 
 test('a linked attempt clone is its own to edit and clear, and never removes the run`s main checkout', (t) => {
   const { folder, work, main } = linkedClone(t);
-  // The precondition: the link is confirmed, so the clone's main checkout is the run's and not the clone itself.
-  const roots = checkoutRoots(work);
-  assert.deepEqual([canonical(roots.main), roots.attempt?.main, roots.unlinked], [canonical(main), realpathSync(main), undefined], JSON.stringify(roots));
-  assert.equal(attemptClone(work)?.unlinked, undefined);
+  assertLinked(work, main);
   assertAnswers('linked', work, {
     bash: [
-      [`rm -rf ${main}`, true], [`rm -rf ${path.dirname(main)}`, true],
-      [`rm -rf ${work}`, false], ['rm -rf .', false], ['rm -rf ..', false], [`rm -rf ${folder}`, false],
+      [`rm -rf ${sh(main)}`, true], [`rm -rf ${sh(path.dirname(main))}`, true],
+      [`rm -rf ${sh(work)}`, false], ['rm -rf .', false], ['rm -rf ..', false], [`rm -rf ${sh(folder)}`, false],
     ],
     edits: [[path.join(work, 'README.md'), false], [path.join(main, 'README.md'), true]],
   });
+});
+
+// The directory-change rule, from the run's main checkout: a `cd` into its linked clone moves the shell into a checkout
+// of that main checkout, as into a linked worktree, and what follows is judged in the clone. Unlinked, the clone belongs to
+// no guarded main checkout the shell started in, so the cd is one this rule cannot trust, as one that leaves the
+// repository, and a write after it is judged where the shell may still be, the main checkout.
+test('a cd from the run`s main checkout into its attempt clone is trusted while the link holds', (t) => {
+  const { fx, work, main, unlink } = linkedClone(t);
+  const mains = mainsOf([main]);
+  assert.deepEqual([...mains], [canonical(main)], 'the precondition: the main checkout is guarded');
+  const into = (to) => trustOf({ program: 'cd', to: { text: to } }, [main], mains).kind;
+  const afterCd = (to) => check(`cd ${sh(to)} && rm README.md`, { cwd: main, env: ENV });
+  assertLinked(work, main);
+  assert.equal(into(work), 'worktree', 'linked, trustOf');
+  assert.equal(afterCd(work), null, 'linked: the write after the cd is judged in the clone');
+  // Both readers keep a folder's roots for the process, so the unlinked clone is reached by a second spelling of it.
+  const link = path.join(fx.root, 'clone-link');
+  symlinkSync(work, link);
+  unlink();
+  assert.equal(checkoutRoots(link)?.unlinked, true, 'the precondition: this anchor leaves the clone unlinked');
+  assert.equal(into(link), 'untrusted', 'unlinked, trustOf');
+  assert.match(afterCd(link) ?? '', /^Blocked: this command writes 'README\.md' after a cd that leaves the repository/u, 'unlinked: the write after the cd is judged in the main checkout');
 });
 
 // The commit guard is a git hook (aidrian pre-commit), so it judges only a commit whose git runs the project's hook.
@@ -136,34 +170,50 @@ test('a linked attempt clone is its own to edit and clear, and never removes the
 // answer is the wrong one, as the edit check's was before #1196, and is reported for an issue of its own rather than
 // changed here; change this row when that issue lands.
 test('a commit in an attempt clone runs no project git hook, and the commit guard`s answer where a user-level one reaches it', (t) => {
-  const { fx, work, main } = linkedClone(t);
-  const marker = path.join(fx.root, 'hook-ran');
-  const hooks = path.join(fx.root, 'hooks');
-  mkdirSync(hooks);
-  const hook = `#!/bin/sh\nprintf '%s\\n' "$PWD" >> '${marker}'\n`;
-  for (const at of [path.join(main, '.git/hooks'), hooks]) writeFileSync(path.join(at, 'pre-commit'), hook, { mode: 0o755 });
+  const at = {};
+  const hookOf = (name) => `#!/bin/sh\nprintf '%s %s\\n' ${name} "$PWD" >> ${sh(at.marker)}\n`;
+  // Both installs hooks.md names are in the main checkout before the start clones it, so a start that copied either
+  // into the clone would show here.
+  const { fx, work, main, unlink } = linkedClone(t, {
+    before: (run) => {
+      at.marker = path.join(run.root, 'hook-ran');
+      at.hooks = path.join(run.root, 'hooks');
+      mkdirSync(at.hooks);
+      writeFileSync(path.join(run.dir, '.git/hooks/pre-commit'), hookOf('git-folder'), { mode: 0o755 });
+      writeFileSync(path.join(at.hooks, 'pre-commit'), hookOf('hooks-path'), { mode: 0o755 });
+      // process-proof: the main checkout's local config names the hooks folder by absolute path, as hooks.md installs it
+      execFileSync('git', ['-C', run.dir, 'config', 'core.hooksPath', at.hooks]);
+    },
+  });
   // process-proof: only a real git commit shows whether git starts a pre-commit hook from the folder it is run in
   const commit = (cwd, env = fx.env) => spawnSync('git', ['-C', cwd, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x'], { encoding: 'utf8', env });
-  const ran = () => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean) : []);
-  // process-proof: the control: the hook installed in the main checkout runs for a commit there, so its absence below is the clone's
+  const ran = () => (existsSync(at.marker) ? readFileSync(at.marker, 'utf8').split('\n').filter(Boolean) : [])
+    .map((line) => [line.slice(0, line.indexOf(' ')), realpathSync(line.slice(line.indexOf(' ') + 1))]);
+  // process-proof: a commit in the clone, with both installs in the main checkout since before the clone was made
+  assert.equal(commit(work).status, 0);
+  assert.deepEqual(ran(), [], 'no install of the main checkout reaches the attempt clone');
+  // process-proof: the control: the absolute hooks path runs for a commit in the main checkout
   assert.equal(commit(main).status, 0);
-  assert.deepEqual(ran(), [realpathSync(main)], 'the hook runs in the main checkout');
-  // process-proof: a commit in the clone, with the hook in the main checkout's own hooks folder, starts no hook
+  // process-proof: with the hooks path unset, the main checkout's own hooks folder is the install
+  execFileSync('git', ['-C', main, 'config', '--unset', 'core.hooksPath']);
+  // process-proof: a commit in the clone still starts no hook from its own hooks folder
   assert.equal(commit(work).status, 0);
-  // process-proof: the main checkout's local config names the hooks folder by absolute path, as hooks.md installs it
-  execFileSync('git', ['-C', main, 'config', 'core.hooksPath', hooks]);
-  // process-proof: a commit in the clone still starts no hook, since a clone does not take that config
-  assert.equal(commit(work).status, 0);
-  assert.deepEqual(ran(), [realpathSync(main)], 'neither install reaches the attempt clone');
+  // process-proof: the control: the main checkout's own hooks folder runs for a commit there
+  assert.equal(commit(main).status, 0);
+  const real = realpathSync(main);
+  assert.deepEqual(ran(), [['hooks-path', real], ['git-folder', real]], 'each install runs in the main checkout, and neither in the clone');
   const global = path.join(fx.root, 'user.gitconfig');
-  writeFileSync(global, `[core]\n\thooksPath = ${hooks}\n`);
+  writeFileSync(global, `[core]\n\thooksPath = "${at.hooks.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"\n`);
   // process-proof: a user-level core.hooksPath is the one install git reads in the clone, which is when the guard's answer matters
   assert.equal(commit(work, { ...fx.env, GIT_CONFIG_GLOBAL: global }).status, 0);
-  assert.deepEqual(ran().slice(1).map((at) => realpathSync(at)), [realpathSync(work)], 'a user-level hooksPath reaches the clone');
-  // The guard's answer there: the link confirmed, no commit in the main checkout.
-  assert.doesNotMatch(commitProblems(work).problems.join('\n'), MAIN_CHECKOUT, 'linked');
-  // The same clone with its link unconfirmed, as a confined session's sandbox reads it: a commit in the main checkout.
-  anchorClones({ session: STARTED[1].session, env: fx.as(STARTED[1].session), home: fx.home });
+  assert.deepEqual(ran().slice(2), [['hooks-path', realpathSync(work)]], 'a user-level hooksPath reaches the clone');
+  // The guard's answer there: the link confirmed and the checkout read, no commit in the main checkout.
+  assertLinked(work, main);
+  assert.deepEqual(commitProblems(work), { problems: [], unreadable: [] }, 'linked');
+  // The same clone with its link unconfirmed: a commit in the main checkout.
+  unlink();
   assert.equal(checkoutRoots(work)?.unlinked, true, 'the precondition: this anchor leaves the clone unlinked');
-  assert.match(commitProblems(work).problems.join('\n'), MAIN_CHECKOUT, 'unlinked: the wrong answer, reported for its own issue');
+  const unlinked = commitProblems(work);
+  assert.deepEqual(unlinked.unreadable, [], 'unlinked: the checkout was read');
+  assert.match(unlinked.problems.join('\n'), MAIN_CHECKOUT, 'unlinked: the wrong answer, reported for its own issue');
 });

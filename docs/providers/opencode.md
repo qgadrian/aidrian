@@ -6427,7 +6427,8 @@ On OpenCode 2.6.7 the skill description run printed
   writing data that names a store uses a file tool, a quoted heredoc to `cat` or `tee`, or returns the JSON as its
   final message, which the refusal names. That heredoc is the one exemption, under the conditions
   [Agent gates](../hooks.md#agent-gates) lists: one lexed segment, the literal `cat` or `tee`, quoted delimiters,
-  bodies on standard input, and plain file targets outside `/dev` and `/proc`. A file written through the exemption,
+  bodies on standard input, and plain file targets outside `/dev` and `/proc`, none with a leading `~`, `=`, or `!`
+  (zsh's `>!` and `>>!` force-write operators). A file written through the exemption,
   or by a file tool, can be run by a later call; the text guard cannot see that.
   The exemption trusts that the literal cat or tee is the copy utility. A replacement the session installed earlier,
   through a shell startup file, a function, an alias or an executable on PATH, receives the body unread; installing

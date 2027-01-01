@@ -478,10 +478,12 @@ function dataSink(segment, cwd) {
 }
 
 // Whether `token` is a word that names one file as written: no variable, substitution, glob, leading tilde or `=`
-// (zsh expands `=node` to that command's path), parenthesis or descriptor, and, resolved from `cwd` in any case, under
-// no folder that reaches a device or a process.
+// (zsh expands `=node` to that command's path), leading `!` (zsh's `>!` and `>>!` force-write operators take a `!`
+// written against them, so `>!/dev/fd/3` lexes as `>` and `!/dev/fd/3` while zsh opens `/dev/fd/3`: the path zsh opens
+// differs from the one checked), parenthesis or descriptor, and, resolved from `cwd` in any case, under no folder that
+// reaches a device or a process.
 function plainFile(token, cwd) {
-  if (!token || token.operator || token.fdDup || token.dynamic || token.expands || token.paren || token.text === '' || /^[~=]/u.test(token.text)) return false;
+  if (!token || token.operator || token.fdDup || token.dynamic || token.expands || token.paren || token.text === '' || /^[~=!]/u.test(token.text)) return false;
   if (!path.isAbsolute(token.text) && !(typeof cwd === 'string' && path.isAbsolute(cwd))) return false;
   const resolved = path.resolve(path.isAbsolute(token.text) ? '/' : cwd, token.text).toLowerCase();
   return !DEVICE_ROOTS.some((root) => resolved === root || resolved.startsWith(`${root}/`));

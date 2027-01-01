@@ -1889,7 +1889,8 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   delimiter that is a plain name wholly in single or double quotes or after a backslash, a terminator line, and
   standard input as its descriptor;
   and every redirect is `>` or `>>` to a static word, as is every tee file, none a variable, glob, leading `~` or `=`
-  (which zsh expands to a command's path), or descriptor copy, and none under `/dev` or `/proc` once resolved, so
+  (which zsh expands to a command's path), leading `!` (zsh's `>!` and `>>!` force-write operators take a `!`
+  written against them, so the file zsh opens is not the word checked), or descriptor copy, and none under `/dev` or `/proc` once resolved, so
   `tee f > /dev/null` still refuses. Any heredoc that fails keeps every body read, an opaque shell command or one with
   unread text gets no exemption, and the delimiter line, the terminator, and the redirect targets are still read, so a
   store as a target refuses. What stays open there: a file written through the exemption, or by a file tool, can be

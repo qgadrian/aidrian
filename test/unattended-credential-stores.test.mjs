@@ -375,16 +375,22 @@ test('only the literal cat or tee, with no prefix, wrapper, path or other option
 
 test('a heredoc on another descriptor than standard input stays refused', (t) => {
   const fx = serviceFixture(t);
-  for (const open of ["cat > f 3<<'EOF'", "cat <&3 3<<'EOF'", "cat > f 1<<'EOF'", "cat > f {fd}<<'EOF'"]) fx.refused(`${open}\n${fx.data}EOF`, open);
+  for (const open of ["cat > f 3<<'EOF'", "cat <&3 3<<'EOF'", "cat > f 1<<'EOF'", "cat > f {fd}<<'EOF'", "cat > f 00<<'EOF'"]) fx.refused(`${open}\n${fx.data}EOF`, open);
 });
 
 test('the body goes only to a plain file: a store, a variable, a descriptor, a device or any other operator stays refused', (t) => {
   const fx = serviceFixture(t);
   for (const write of [`> ${fx.store}/opencode.json`, '> $T', '> "$T"', '>&3', '> /dev/fd/3', '> /proc/self/fd/3', '>| f', '>& f', '>&f', `>& ${fx.worktree}/f`, '> /DEV/fd/3',
-    `> ${'../'.repeat(40)}dev/fd/3`, '2> f', '&> f', '< in > f', '> ~/f', '> f*', '<<< x > f', '> >(sh)']) {
+    `> ${'../'.repeat(40)}dev/fd/3`, '2> f', '&> f', '< in > f', '> ~/f', '> f*', '<<< x > f', '> >(sh)',
+    // zsh's `>!` and `>>!` force-write operators take the `!`, which the lexer reads as the start of the target, so
+    // the file zsh opens, `/dev/fd/3` or `f`, is not the `!`-word checked.
+    '>!/dev/fd/3', '>>!/dev/fd/3', '>!f', '>>!f', '>! f', '>>! f']) {
     fx.refused(`cat ${write} <<'EOF'\n${fx.data}EOF`, write);
   }
+  // The same write to a plain file passes: the cases above are refused for their target, not for the body.
+  assert.equal(fx.ask(`cat > f <<'EOF'\n${fx.data}EOF`), null, 'a plain target');
   fx.refused(`tee $T <<'EOF'\n${fx.data}EOF`, 'a variable tee operand');
+  fx.refused(`tee !f <<'EOF'\n${fx.data}EOF`, 'a tee operand starting with !');
   // zsh expands a word that starts with `=` to the path of the command it names, so `=node` overwrites node itself.
   fx.refused(`cat > =node <<'EOF'\n${fx.data}EOF`, 'a target zsh expands to a command path');
   fx.refused(`tee =node <<'EOF'\n${fx.data}EOF`, 'a tee operand zsh expands to a command path');

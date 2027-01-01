@@ -13,12 +13,13 @@
 //   git reset    only of named files, which unstages them and moves nothing
 //   --abort and --quit alone, for merge, rebase, cherry-pick, revert, and am: they clean up a stray operation
 // and never a commit, cherry-pick, revert, rebase, am, or commit-tree: each makes commits on the shared branch. An add,
-// a reset, or a checkout of paths is never plainly safe while the environment sets a pathspec setting.
+// a reset, a checkout, rm, mv, restore, stash, or clean of paths is never plainly safe while the environment sets a
+// pathspec setting.
 
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 
-import { runGit } from '../../git.mjs';
+import { inheritedPathspecSetting, runGit } from '../../git.mjs';
 import { canonical, existingFolder, guardedMain } from './checkout.mjs';
 
 // git's own options that change nothing about the repository or how paths match. `-c` is not one: a value such as
@@ -38,8 +39,11 @@ const HISTORY = new Map([
   ['pull', 'without --ff-only can make a merge commit or rebase'],
   ['reset', 'of anything but named paths moves the branch or unstages other sessions\' work'],
 ]);
+// The git calls that change the checkout by paths and that this rule otherwise leaves to the write checks, or lets
+// run: judged here only for a pathspec setting the environment sets (inheritedPathspecSetting).
+const PATH_CALLS = new Set(['rm', 'mv', 'restore', 'stash', 'clean']);
 // The git calls this rule judges in the main checkout; any other runs.
-export const JUDGED = new Set(['add', 'switch', 'checkout', ...HISTORY.keys()]);
+export const JUDGED = new Set(['add', 'switch', 'checkout', ...HISTORY.keys(), ...PATH_CALLS]);
 // The options a fast-forward merge or pull may carry: none changes what it makes.
 const FF_SAFE = new Set(['--ff-only', '-q', '--quiet', '-v', '--verbose', '--stat', '-n', '--no-stat', '--progress', '--no-progress']);
 const PULL_SAFE = new Set([...FF_SAFE, '--no-rebase']);
@@ -57,11 +61,17 @@ const expands = (token) => token.dynamic || /\{[^{}]*(?:,|\.\.)[^{}]*\}/u.test(t
 
 export const GIT_ASSIGNMENT = /^GIT_[A-Z_]+=/u;
 
-// The settings that change how git matches a path. The probes below run without them (git.mjs runGit), and the
-// command itself runs with the environment it inherits, so under one of them no probe can tell what a path names.
-const PATHSPEC_SETTINGS = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
+// Whether a PATH_CALLS call names paths: any operand or a --pathspec-from-file, and for git stash only those after
+// `--` or after `push`, past a message.
+function namesPaths(subcommand, { options, operands, after }) {
+  if (after.length || options.some((option) => option.startsWith('--pathspec-from-file'))) return true;
+  if (subcommand !== 'stash') return operands.length > 0;
+  if (operands[0] !== 'push') return false;
+  const messages = options.filter((option) => option === '-m' || option === '--message').length;
+  return operands.length - 1 > messages;
+}
 
-// Today's judgement of one add, switch, checkout, or HISTORY call run at `cwd`: the change it makes, or null.
+// Today's judgement of one add, switch, checkout, HISTORY, or PATH_CALLS call run at `cwd`: the change it makes, or null.
 export function knownChange(call, invocation, cwd, scope) {
   const folders = gitFolders(call.globals, invocation.chdir, cwd, scope);
   // Nothing below costs a git call unless one of the folders is a guarded main checkout.
@@ -77,6 +87,10 @@ export function knownChange(call, invocation, cwd, scope) {
   const operands = before.filter((word) => !(word.startsWith('-') && word.length > 1));
   const at = folders[0];
   const { defaultBranch } = folders.map((folder) => guardedMain(folder)).find(Boolean).config.git;
+  // A call that names paths matches them as the inherited pathspec setting says, which no probe here reads: not safe.
+  const inherited = inheritedPathspecSetting();
+  const pathsUnder = () => ({ what: `\`git ${call.subcommand}\` under the inherited ${inherited}, which changes how git matches its paths, can change other sessions' work; unset it first`, folders, target: null });
+  if (PATH_CALLS.has(call.subcommand)) return inherited && (call.rest.some(expands) || namesPaths(call.subcommand, { options, operands, after })) ? pathsUnder() : null;
   if (HISTORY.has(call.subcommand) && !historySafe(call, { options, operands, dashes, after }, at, defaultBranch)) {
     return { what: `\`git ${call.subcommand}\` ${HISTORY.get(call.subcommand)} on the branch every session shares`, folders, target: null };
   }
@@ -84,9 +98,6 @@ export function knownChange(call, invocation, cwd, scope) {
   if (folders.length > 1 || !plainGlobals || gitEnv) {
     return { what: `\`git ${call.subcommand}\` with another repository, work tree, or pathspec option can change the shared checkout`, folders, target: null };
   }
-  // A call whose safe form names paths is judged by probes that cannot read an inherited pathspec setting: not safe.
-  const inherited = PATHSPEC_SETTINGS.find((name) => process.env[name] !== undefined);
-  const pathsUnder = () => ({ what: `\`git ${call.subcommand}\` under the inherited ${inherited}, which changes how git matches its paths, can change other sessions' work; unset it first`, folders, target: null });
   if (inherited && (call.subcommand === 'add' || call.subcommand === 'reset')) return pathsUnder();
   if (HISTORY.has(call.subcommand)) return null;
   if (call.subcommand === 'add') {

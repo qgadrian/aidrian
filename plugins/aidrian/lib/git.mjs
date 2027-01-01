@@ -110,6 +110,10 @@ const PATHSPEC_VARS = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPEC
 // its pathspecs as it spells them, whatever the caller's shell set.
 export const withoutPathspecSettings = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !PATHSPEC_VARS.includes(name)));
 
+// The first of PATHSPEC_VARS `env` (this process's by default) sets, or undefined: a git a command runs under that
+// environment matches its paths in a way no plugin probe, which runs without them, can predict.
+export const inheritedPathspecSetting = (env = process.env) => PATHSPEC_VARS.find((name) => env[name] !== undefined);
+
 // The environment `env` (this process's by default) for a git the plugin runs with arguments it cannot change, as a test
 // replaces its spawn: the HARDENED_PAIRS as GIT_CONFIG_COUNT settings after any the environment has,
 // GIT_NO_REPLACE_OBJECTS=1, so no replace ref stands in for an object it reads, and no PATHSPEC_VARS.

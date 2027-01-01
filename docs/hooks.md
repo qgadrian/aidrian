@@ -1699,10 +1699,16 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   finds, such as `find -delete`.
   An interpreter's code that names the file anywhere, in a quoted text or a comment, counts as naming it, as the
   interpreter rule above says: code can derive the path from any text, as `'see .aidrian.local.json'.split()[1]` does.
-  So a docs or test file edit written from Python or Node whose new text mentions the file and a switch is refused, and
-  the refusal says to make it with the Edit or Write tool, which this rule judges by the file it writes. A shell heredoc
-  to that file, as `cat > docs/x.md <<'EOF'`, writes that file alone and runs too, and so does a read-only search, such
-  as a `grep` of a transcript for the key and the file.
+  So a docs or test file edit, or a handoff brief, written from Python or Node whose new text mentions the file and a
+  switch is refused, and the refusal says to make it with the Edit or Write tool, which this rule judges by the file it
+  writes, or, for a session with neither, such as an OpenCode orchestrator, with a shell heredoc to that file,
+  `cat > '<file>' <<'<END>'`, which writes that file alone and runs too. The path goes in single quotes, each `'` in it
+  written as `'\''`, so a state folder with a space or an apostrophe in it stays one target and no part of it is read as
+  shell syntax, and `<END>` is a word no line of the text is alone, since a line such as
+  `EOF` in a code example would otherwise end the text there and run the rest as commands. That is how a brief whose
+  prior locked a decision about `handoff.maxTokens` in that file carries the line
+  [`aidrian handoff check`](handoff.md) asks for. A read-only search, such as a `grep` of a transcript for the key and
+  the file, runs as well.
 - With or without gates, the same holds for `review.productFeedback` in that file: a Write, Edit, or apply_patch that changes it,
   through a JSON-escaped key, a removed key, or a file left unparsable included, or a Bash command that names `productFeedback`:
   the machine's [product feedback](config.md#product-feedback) choice is the main session's. So does

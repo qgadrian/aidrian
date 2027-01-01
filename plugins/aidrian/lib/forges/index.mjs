@@ -71,6 +71,34 @@ export const forgeTokenNote = (token) => tokenNote(token);
 // Whether a comment's author belongs to the repository. Each forge method object carries it too.
 export { isTrustedCommenter };
 
+// Whether aidrian may treat a comment as its own, as a predicate built from the facade `forge`: a member wrote it
+// (isTrustedCommenter), or the account of the forge's token did, its login compared case-insensitively. The login is
+// read through `forge.viewer()` at most once per predicate, and only for a comment no member wrote, so the usual path
+// makes no extra call. A read that throws or names no login matches no comment, and member comments still count;
+// `own.viewerFailure()` then says which read failed, and is null while the read has not failed.
+export function ownComment(forge) {
+  let viewer;
+  let failure = null;
+  const own = (comment) => {
+    if (isTrustedCommenter(comment)) return true;
+    const login = comment?.user?.login;
+    if (typeof login !== 'string' || login === '') return false;
+    if (viewer === undefined) {
+      try {
+        const read = forge.viewer();
+        viewer = typeof read === 'string' && read !== '' ? read : null;
+        if (viewer === null) failure = "the forge named no login for the session's account";
+      } catch (error) {
+        viewer = null;
+        failure = `the session's account login could not be read (${String(error?.message ?? error).split('\n')[0].slice(0, 200)})`;
+      }
+    }
+    return viewer !== null && login.toLowerCase() === viewer.toLowerCase();
+  };
+  own.viewerFailure = () => failure;
+  return own;
+}
+
 // The repository check: given origin's identity, as repoIdentity reads it, the repository as the active adapter names it
 // to its forge, or null when that adapter does not serve it. Pass the answer as a method's `repo` option; on null, call
 // no forge.

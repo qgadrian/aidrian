@@ -15,7 +15,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
+import { forgeFor, ownComment } from './forges/index.mjs';
 import { knownPrefix, runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { droveRun } from './run-driver.mjs';
@@ -625,21 +625,11 @@ async function showIngest({ project, pr, repo, manifest, forge, visual }) {
   const where = `${repo}#${pr}`;
   const sha = manifest.head.slice(0, 7);
   try {
-    let viewer;
-    const own = (comment) => {
-      if (isTrustedCommenter(comment)) return true;
-      if (viewer === undefined) {
-        try {
-          viewer = forge.viewer() ?? null;
-        } catch {
-          viewer = null;
-        }
-      }
-      return viewer !== null && typeof comment?.user?.login === 'string' && comment.user.login.toLowerCase() === String(viewer).toLowerCase();
-    };
+    const own = ownComment(forge);
     const comment = (forge.conversationComments(repo, pr) ?? []).find((each) => typeof each?.body === 'string' && each.body.startsWith(visual.VISUAL_MARKER) && own(each));
     if (!comment) {
-      console.log(`no captures comment on ${where} yet: the review posts one when it captures this head`);
+      const failed = own.viewerFailure();
+      console.log(`no captures comment on ${where} yet: the review posts one when it captures this head${failed ? `; only a member's marker comment counted, because ${failed}` : ''}`);
       return;
     }
     if (comment.body.split(/\r?\n/u)[1] !== `### Visual capture: \`${sha}\``) {

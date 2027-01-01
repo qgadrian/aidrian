@@ -885,6 +885,7 @@ test('review: a received review planned under other review settings than the def
     checkReview(review, 'c', errors);
     assert.deepEqual(errors, [], 'a setting the checker keeps');
   }
+  // process-proof: the gate reads the committed team policy and this machine's switch from a real checkout before it compares a received review's settings.
   const r = repo(t);
   r.record((state) => finished(state));
   assert.deepEqual(settingsGate(t, r), [0, null, null], 'planned under main as main holds it now');
@@ -906,6 +907,7 @@ test('review: a received review planned under other review settings than the def
 });
 
 test('review: a none_needed review planned under other review settings is off too, a feature base included (#257)', (t) => {
+  // process-proof: the gate reads the committed team policy and this machine's switch from a real checkout before it compares a none_needed review's settings.
   const r = repo(t);
   r.record((state) => noneNeeded(state));
   const docs = (files, view = {}) => ({ files, view: { ...changing('README.md'), ...view } });
@@ -919,6 +921,7 @@ test('review: a none_needed review planned under other review settings is off to
 });
 
 test('review: a record with no review settings is off, and a carried review planned under the settings both branches hold passes (#257)', (t) => {
+  // process-proof: the gate reads the committed team policy and this machine's switch from a real checkout before it judges a record with no settings or a carried one.
   const r = repo(t);
   r.record((state) => {
     finished(state);

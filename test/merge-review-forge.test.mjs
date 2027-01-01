@@ -132,6 +132,7 @@ test('a forged review record with outcome received on the head, and no bot revie
 });
 
 test('the merge guard refuses an unattended merge whose finished review was planned under other review settings than both branches hold now, as auto-merge does (#257)', (t) => {
+  // process-proof: the guard reads the project and this machine's switch from a real checkout before it compares the record's review settings.
   const r = repo(t);
   const flowed = JSON.stringify(configOf({ review: { flows: { payments: { files: ['src/pay/**'] } } } }));
   const onBranches = (main, base = main, name = 'main') => trailOf(r.text, { base: name, branches: { default: { name: 'main', pointer: null, config: main, knowledge: null }, base: { name, pointer: null, config: base } } });

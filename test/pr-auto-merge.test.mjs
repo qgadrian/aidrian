@@ -893,10 +893,13 @@ test('review: a received review planned under other review settings than the def
     [1, 'review', `the review of head abcdef1 is \`received\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`], 'the default branch added a flow');
   assert.deepEqual(settingsGate(t, r, { files: onMain(TEAM, { rules: SPLIT_RULE, flows: PAY_FLOW }) })[2],
     `the review of head abcdef1 is \`received\`, and it was planned under other review settings than main holds now (review.flows, review.rules): ${AGAIN}`, 'every key that moved');
+  // A setting the checker leaves out hashes as its default, so an error in the group refuses whatever the digest says.
+  assert.match(settingsGate(t, r, { files: onMain(TEAM, { flows: [] }) })[2] ?? '',
+    /is `received`, and the review settings of main have an error \(\.aidrian\/config\.json: "review\.flows" must be an object\), so the ones it was planned under cannot be confirmed: fix the config on main, then run `aidrian pr review` again/u, 'a review.flows that is no object, which hashes as no flows');
   // A feature base: planned under its settings, which are not the default branch's.
   r.record((state) => finished(state, HEAD, 'received', plannedUnder({ flows: PAY_FLOW }, 'feat/stack')));
   assert.deepEqual(settingsGate(t, r, onFeature(undefined, { flows: PAY_FLOW })),
-    [1, 'review', `the review of head abcdef1 is \`received\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`], 'a feature base whose settings the default branch does not hold');
+    [1, 'review', `the review of head abcdef1 is \`received\`, and it was planned under the review settings of feat/stack, which are not the ones main holds (review.flows), and a review run again plans under feat/stack's alone: make the review settings of feat/stack and main agree, then ${AGAIN}`], 'a feature base whose settings the default branch does not hold: no rerun helps until they agree');
   assert.deepEqual(settingsGate(t, r, onFeature({ flows: PAY_FLOW }, { flows: PAY_FLOW })), [0, null, null], 'both branches hold the settings it was planned under');
   assert.deepEqual(settingsGate(t, r, onFeature({ flows: PAY_FLOW }, undefined))[2],
     `the review of head abcdef1 is \`received\`, and it was planned under other review settings than feat/stack holds now (review.flows): ${AGAIN}`, 'the base dropped the flow');
@@ -917,7 +920,7 @@ test('review: a none_needed review planned under other review settings is off to
   const feature = { ...onMain(), 'acme/notes@feature:.aidrian/config.json': policy(listing(), { flows: PAY_FLOW }) };
   r.record((state) => noneNeeded(state, HEAD, [ONLY_PROSE], 'none', plannedUnder({ flows: PAY_FLOW }, 'feature')));
   assert.deepEqual(settingsGate(t, r, docs(feature, { baseRefName: 'feature' })),
-    [1, 'review', `the review of head abcdef1 is \`none_needed\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`], 'a feature base');
+    [1, 'review', `the review of head abcdef1 is \`none_needed\`, and it was planned under the review settings of feature, which are not the ones main holds (review.flows), and a review run again plans under feature's alone: make the review settings of feature and main agree, then ${AGAIN}`], 'a feature base');
 });
 
 test('review: a record with no review settings is off, and a carried review planned under the settings both branches hold passes (#257)', (t) => {

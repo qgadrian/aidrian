@@ -2241,8 +2241,13 @@ A finished review counts for a merge no Human asks for only under the review set
 outcome's `settings` ([The record](#the-record)) must name the pull request's base, and its digest must equal the
 digest of the `review` group both the default branch and the base commit on GitHub now. A flow, a rule, a reviewer, or
 any other `review` key added or changed on either branch since, a feature base whose group is not the default branch's,
-a record with no `settings`, as one written before they were recorded, and a branch config.json that does not parse
-each refuse, naming the keys that differ, until `aidrian pr review` runs again. `aidrian pr auto-merge` holds every
+a record with no `settings`, as one written before they were recorded, a branch config.json that does not parse, and
+an error in either branch's `review` group, which leaves an entry out of what is hashed, each refuse, naming the keys
+that differ, until `aidrian pr review` runs again. A feature base and a default branch whose groups differ refuse
+until they agree, since a review run again plans under the base's group alone; the refusal says so. A review run again
+on an unchanged head reuses each pass result of that head whose pass the new plan still holds, as under
+[Rounds](#rounds): the refusal makes the plan run again under the settings in force, with any new flow's or rule's
+passes, but a pass whose reviewer changed under the same id is not run again. `aidrian pr auto-merge` holds every
 merge to it, attended or not; the [merge guard](hooks.md#merge-guard) holds the merges of a session no Human attends.
 
 The record is this machine's word, and a project run's confined session can write it: the state work folders it may

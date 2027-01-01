@@ -6,7 +6,11 @@ import { join } from 'node:path';
 import { run as runIdentity } from '../scripts/opencode-identity-proof.mjs';
 import { linear, trackerFailure, trackerProbe, verify } from '../scripts/opencode-tracker-read-proof.mjs';
 import { expandTracker, trackerById } from '../plugins/aidrian/lib/trackers/index.mjs';
+import { observedSetupRows } from './opencode-setup-rows.mjs';
 
+// The probe installs the session guards, whose blocking tool hook and start route make the setup publish its receipt,
+// so the fixture takes those rows from a real bridge setup (test/opencode-setup-rows.mjs).
+const setup = await observedSetupRows(6, 'registered');
 const run = (script, status = 0) => ({ step: 'run', script: `hook-${script}.mjs`, status });
 const allowed = [run('agent-gates'), run('tracker-pre'), run('tracker-post')];
 const proof = {
@@ -15,7 +19,7 @@ const proof = {
   record: { tool: 'mcp__linear__get_workspace', value: 'probe', unreadable: false, at: '2026-01-01T00:00:00.000Z' },
   received: ['get_workspace', 'save_issue'],
   trace: [
-    { step: 'setup', status: 6 }, run('session-start'), { step: 'run', script: 'names-reminder.mjs', status: 0 },
+    ...setup, run('session-start'), { step: 'run', script: 'names-reminder.mjs', status: 0 },
     run('agent-gates'), run('tracker-pre', 2),
     { step: 'refuse', status: 'hook' }, ...allowed, ...allowed, run('stop'),
   ],
@@ -85,9 +89,11 @@ test('Linear defaults select both direct tools and record the synthetic workspac
 });
 
 test('only the two parallel checks within each call may finish in either order', () => {
-  assert.throws(() => verify({ ...proof, trace: proof.trace.toSpliced(2, 1) }), /^AssertionError.*Session tracker guard trace failed/u,
+  assert.throws(() => verify({ ...proof, trace: proof.trace.toSpliced(3, 1) }), /^AssertionError.*Session tracker guard trace failed/u,
     'the prompt ran no helper');
-  for (const index of [3, 6, 9]) {
+  assert.throws(() => verify({ ...proof, trace: proof.trace.toSpliced(0, 1) }), /^AssertionError.*Session tracker guard trace failed/u,
+    'the setup published no receipt');
+  for (const index of [4, 7, 10]) {
     const swap = i => proof.trace.with(i, proof.trace[i + 1]).with(i + 1, proof.trace[i]);
     verify({ ...proof, trace: swap(index) });
     assert.throws(() => verify({ ...proof, trace: swap(index + 1) }), /^AssertionError.*Session tracker guard trace failed/u);
@@ -111,7 +117,7 @@ test('the direct read must produce readable evidence in the same session', () =>
 test('only the retry reaches the tracker and the model sees the refusal, read and success', () => {
   for (const change of [
     { received: ['save_issue', ...proof.received] }, { received: ['get_workspace'] },
-    { trace: proof.trace.toSpliced(8, 1) }, { trace: proof.trace.with(10, run('tracker-pre', 2)) },
+    { trace: proof.trace.toSpliced(9, 1) }, { trace: proof.trace.with(11, run('tracker-pre', 2)) },
     ...proof.results.map((row, i) => ({
       results: proof.results.with(i, { ...row, content: '{"error":{"message":"unrelated"}}' }),
     })),

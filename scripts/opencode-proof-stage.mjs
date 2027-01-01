@@ -29,13 +29,16 @@ export function capturePair(fixture, script, pair, command, describe) {
 
 const PROBE_COMMAND = /^scripts\/opencode-[a-z0-9-]+\.mjs(?: --[a-z-]+)*$/u;
 
-// The probe a captured pair's provenance names, as the bare script path, or null when it names none in the words
-// `capturePair` writes.
-export function provenanceProbe(provenance) {
-  const found = /^OpenCode \d+\.\d+\.\d+, \d{4}-\d{2}-\d{2}, `node (scripts\/opencode-[a-z0-9-]+\.mjs)(?: --[a-z-]+)*`\. /u
+// The probe command a captured pair's provenance names, its script path first and its flags after, or null when it
+// names none in the words `capturePair` writes.
+export function provenanceCommand(provenance) {
+  const found = /^OpenCode \d+\.\d+\.\d+, \d{4}-\d{2}-\d{2}, `node (scripts\/opencode-[a-z0-9-]+\.mjs(?: --[a-z-]+)*)`\. /u
     .exec(provenance ?? '');
   return found ? found[1] : null;
 }
+
+// The probe a captured pair's provenance names, as the bare script path, or null when it names none.
+export const provenanceProbe = (provenance) => provenanceCommand(provenance)?.split(' ')[0] ?? null;
 
 // Runs `work`, sync or async, and gives its result. What it throws passes on unchanged, with `name` as its stage unless a
 // stage inside `work` named it first.

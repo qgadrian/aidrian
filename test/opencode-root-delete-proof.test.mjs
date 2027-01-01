@@ -107,7 +107,9 @@ test('a lost deletion stream is traced and reaches each model request of the ses
   streamLostNoticed(trace, [title, step]);
   assert.throws(() => streamLostNoticed(trace.slice(1), [title, step]), /trace its lost deletion stream/u);
   assert.throws(() => streamLostNoticed(trace, [title]), /no model request of the session/u);
-  for (const lost of [{ ...step, system: ['Start lines.'] }, { ...step, system: [STREAM_NOTICE, STREAM_NOTICE] }]) {
+  // Missing, in two system messages, or twice in one.
+  for (const lost of [{ ...step, system: ['Start lines.'] }, { ...step, system: [STREAM_NOTICE, STREAM_NOTICE] },
+    { ...step, system: [`Start lines.\n${STREAM_NOTICE}\n${STREAM_NOTICE}`] }]) {
     assert.throws(() => streamLostNoticed(trace, [title, lost]), /carry the notice once/u);
   }
   assert.throws(() => streamLostNoticed(trace, [title, step, { ...step, user: ['Reply done.', STREAM_NOTICE] }]), /Human`s text/u);

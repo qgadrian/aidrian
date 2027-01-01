@@ -3474,7 +3474,10 @@ same root session then wrote `probe.control` successfully. The probe checks the 
 results and the file contents. It compares the inputs with `bash-refusal.json` and `bash-control.json` in
 `test/fixtures/hosts/opencode/`, allowing only the session id and folder to vary. A different OpenCode version
 therefore needs a fresh capture: `node scripts/opencode-proof.mjs --guards --capture` writes both from the run, once
-the call has the shape the probe sends, and each input then carries the root session's `started_at` too.
+the call has the shape the probe sends. Each input also carries the root session's `started_at`, which differs on every
+run, so the probe reads it apart from the calls, from OpenCode's own record of the root through `opencode session export`,
+refusing a child's record (`rootCreated`), and holds both calls to it. A capture writes that run's time, and the child probe,
+`scripts/opencode-github-proof.mjs --child`, holds its shell calls to its dispatch root's the same way.
 The fixture tests replay the inputs against the adapter and Git rule without starting OpenCode.
 `node scripts/opencode-proof.mjs --guards` also creates a temporary main checkout and a pending review request
 in a sibling state folder. A local `./gh` recorder receives only `pr view 7`: the hook refuses the merge because
@@ -4822,8 +4825,10 @@ The row reads `passed` only when both passed on that host, so move it only after
 The guard and lifecycle rows cover these runs, and each reads `passed` only when every run named for it passed on that
 host. A `--capture` run writes the guard pairs it verified under `test/fixtures/hosts/opencode/`, each pair's
 provenance naming the release its calls carried, the day and the command
-(`capturePair` in `scripts/opencode-proof-stage.mjs`), and `test/opencode-fixtures.test.mjs` fails for a pair whose
-release is not the one its probe's row records, so a row moved to a new host without a fresh capture fails there.
+(`capturePair` in `scripts/opencode-proof-stage.mjs`). `test/opencode-fixtures.test.mjs` fails for a pair whose
+command is not the one capture that writes it, and for a pair whose release is not the one its probe's `passed` row
+records, so a row moved to a new host as `passed` without a fresh capture fails there. A `failed` row on a newer host
+may stand beside the pairs of the last passing run, since a failed run verifies nothing a capture could write.
 
 - `scripts/opencode-proof.mjs`: `--guards --capture`, the `bash` pair with the merge and main checkout refusals, and
   `--ask --capture`, the `ask` pair.

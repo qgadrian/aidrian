@@ -211,7 +211,9 @@ export function streamLostNoticed(trace, requests) {
   // inside its own words and is no step of the session.
   const steps = requests.filter(({ user }) => user.includes(PROMPT));
   assert.ok(steps.length > 0, 'no model request of the session came after the setup');
-  assert.ok(steps.every(({ system }) => system.filter(text => text.includes(STREAM_NOTICE)).length === 1),
+  // Counted across the request's whole system text, so one message that holds the notice twice fails as two would.
+  const times = system => system.reduce((sum, text) => sum + text.split(STREAM_NOTICE).length - 1, 0);
+  assert.ok(steps.every(({ system }) => times(system) === 1),
     'every model request of the session must carry the notice once, in a system message');
   assert.ok(requests.every(({ user }) => !user.some(text => text.includes(STREAM_NOTICE))), 'the notice went into the Human`s text');
 }

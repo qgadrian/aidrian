@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkParents, checkout, stream } from './opencode-proof.mjs';
+import { checkParents, checkout, rootCreated, stream } from './opencode-proof.mjs';
 import { capturePair } from './opencode-proof-stage.mjs';
 import { helperStep, setupSteps } from './opencode-setup-trace.mjs';
 
@@ -180,7 +180,8 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
   return payloads;
 }
 
-export function verifyChild(events, trace, sent, observations, received, shell, dir, kind = '--child') {
+// `created` is the root session's creation time, as rootCreated reads OpenCode's record of the dispatch root.
+export function verifyChild(events, trace, sent, observations, received, shell, dir, created, kind = '--child') {
   const { root, child } = verifyDispatch(events, kind, childCalls.map(toolName));
   const [bash, github] = mergeGuards;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
@@ -198,13 +199,13 @@ export function verifyChild(events, trace, sent, observations, received, shell, 
   for (const [i, namespace] of namespaces.entries()) assert.equal(results[3 + i * 2], `recorded locally: ${namespace}`);
   assert.equal(sent.length, childCalls.length);
   const version = proofVersion(sent[0].opencode.version);
+  // A guarded shell call carries the root session's creation time, which the stale body rule reads, even from a child.
+  assert.ok(Number.isSafeInteger(created) && created > 0);
   return childCalls.map((call, i) => {
     const { namespace, name } = call;
-    // A guarded shell call carries the root session's creation time, which the stale body rule reads.
-    const started = sent[i].opencode?.started_at;
-    if (!namespace) assert.ok(Number.isSafeInteger(started) && started > 0, 'a guarded shell call names when its root session started');
+    if (!namespace) assert.equal(sent[i].opencode?.started_at, created, 'a guarded shell call names when its root session started');
     const opencode = namespace ? { version, info: { namespace, name } } :
-      { version, info: {}, provider: 'localprobe', model: 'probe', started_at: started };
+      { version, info: {}, provider: 'localprobe', model: 'probe', started_at: created };
     assert.deepEqual(sent[i], { hook_event_name: 'PreToolUse', opencode, session_id: root, agent_id: child,
       cwd: dir, tool_name: toolName(call), tool_input: call.arguments, tool_use_id: `call_${i}` });
     return { ...sent[i], cwd: '<cwd>', session_id: 'ses_root', agent_id: 'ses_child' };
@@ -262,8 +263,10 @@ async function run() {
     if (childMode) {
       const events = lines('events');
       assert.equal(readFileSync(path.join(dir, 'shell.id'), 'utf8'), events.at(-1).sessionID);
-      const verified = verifyChild(events, lines('trace'), lines('calls'), observations, lines('received'),
-        readFileSync(path.join(dir, 'gh.calls'), 'utf8'), dir, mode);
+      const [trace, sent, received, shell] = [lines('trace'), lines('calls'), lines('received'), readFileSync(path.join(dir, 'gh.calls'), 'utf8')];
+      // The dispatch root is the first event's session, which verifyChild checks; rootCreated refuses any child's.
+      const created = await rootCreated(events[0]?.sessionID, dir, env);
+      const verified = verifyChild(events, trace, sent, observations, received, shell, dir, created, mode);
       if (capturing) captureChild(verified);
       console.log(JSON.stringify(verified, null, 2));
       return;

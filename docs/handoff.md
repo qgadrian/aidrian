@@ -1364,6 +1364,13 @@ a `reason:` line, exit 0, for a session that:
 
 An issue a project run's driver started is no next hop: a driver that ends its run as the last hop still ends.
 
+On a host that cannot end a session from inside it, the `session-continue` skill ends its final report with a fixed
+last line, `Done: this session's work ended with no handoff; it stays open until closed.`, so a person who finds the
+session open can tell its work is over. It prints the same line when the command exits with an error. The skill, not
+the command, writes it: only the session knows its work ended with no new handoff, and the command cannot tell on such
+a host whether a Human took the session over. The line states what the session did, and gives no advice to close it.
+No other `end: stays` reason ends the report with it.
+
 A request the store cannot record exits 1. A subagent may not run it, and neither a subagent nor a session no Human
 attends may run it with a variable the command line sets, since a session id it chooses would end another session
 ([agent gates](hooks.md#agent-gates)). A request it notes acts

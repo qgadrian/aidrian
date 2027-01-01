@@ -89,6 +89,17 @@ export function localBindingNote(cap, platform) {
   return `note local-binding: the team lets issue sessions bind local ports (projectRun.localBinding): ${said}; bind each test server to 127.0.0.1, never 0.0.0.0`;
 }
 
+// The `ask tracker` line for a tracker `adapter` whose connections may name their tools another way (`run.otherNames`),
+// or null for one that lists none. The preflight reads no tracker, so the driver answers it with the tools its own
+// connection offers: a connection with only the other names cannot run a project (lib/tracker-guard.mjs
+// nameStyleRefusal refuses each of them), so it is a blocker, said here before the run starts rather than at its first write.
+export function connectionAsk(adapter) {
+  const run = adapter?.run;
+  const other = (run?.otherNames ?? []).map((each) => each.name);
+  if (!other.length || typeof run?.issue?.tool !== 'string') return null;
+  return `ask tracker: confirm the tracker connection of this session offers ${run.issue.tool}, the tool a project run writes its issues with; a connection that offers only ${other.join(', ')} names its tools another way, the guard refuses a project run each of them, and the run cannot be driven through it, so such a connection is a blocker${setupPointer('tracker-connection')}`;
+}
+
 // Runs every check for `project`, whose loaded config is `config`, with `run` the run these checks are for, which the
 // active-run check leaves out, and returns { exitCode, out, err }: a line `ok NAME`,
 // `blocker NAME: WHY (setup: URL#SECTION)`, `retry NAME: WHY` for a read the forge could not answer, or
@@ -169,6 +180,8 @@ export function preflightCommand({ project, config, run = null, env = process.en
   lines.push(...[...runners.notes, ...runners.unchecked].map((each) => `note runners: ${each}`));
   // Read with the token the access check found, the one the issue sessions get, else with the forge CLI's own login.
   holdLines({ facade, repository, policy, token: access.token, lines, check, asks });
+  const connection = connectionAsk(tracker.adapter);
+  if (connection) asks.push(connection);
   if (tracker.adapter?.run?.labelRead) {
     const status = base.config?.projectRun?.blockedStatus;
     asks.push(`ask labels: confirm with ${tracker.adapter.run.labelRead} that the team has the label ${JSON.stringify(base.config?.projectRun?.decisionLabel)}${typeof status === 'string' ? `, and with ${tracker.adapter.run.statusRead} the status ${JSON.stringify(status)}` : ''}; a missing one is a blocker${setupPointer('labels')}`);

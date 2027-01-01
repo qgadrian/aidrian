@@ -16,7 +16,7 @@ each start reads it on the attempt's clone, which turn 1 has not made, and halts
 Every start also reads the forge rules and the secrets again, with the token the issue session gets, and halts when
 one no longer holds.
 Each line is `ok <name>`, `blocker <name>: <why and fix>`, `note <name>: <what>`, or `ask <name>: <what>`.
-A blocker line, and `ask labels`, ends with `(setup: <repository>/blob/main/docs/project-run-setup.md#<section>)`: the
+A blocker line, `ask tracker`, and `ask labels` end with `(setup: <repository>/blob/main/docs/project-run-setup.md#<section>)`: the
 web address of the section of the plugin repository's setup doc that clears it, to give with the fix when telling the Human.
 
 | Line | What it checks | The usual fix |
@@ -58,6 +58,9 @@ A `note merge-permission` line says the host blocks an unattended merge by defau
 read hold no rule or entry that names a merge, so
 an issue's pull request may end open, for the Human's merge. It blocks nothing, and what to do about it is the Human's
 choice alone: give the line and its setup link, and neither change a host setting nor ask for a change.
+`ask tracker` names the tool the run writes issues with and the other spelling of the run's tools. Answer it from the
+tools this session's connection offers, before `ask labels`: a connection with only the other spelling is a blocker,
+since the guard refuses the run each of those tools; give its setup link to the Human.
 `ask labels` names the tracker's label and status reads: the decision label, and `projectRun.blockedStatus` when set,
 must exist in the team.
 A `note full-auto` line says the team set `projectRun.fullAuto`: the session the host continues this driver as takes the

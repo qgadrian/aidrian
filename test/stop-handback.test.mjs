@@ -974,9 +974,11 @@ const named = (stops, pr) => stops.filter((stop) => stop.stderr.includes(`#${pr}
 
 // A row the stop's read holds is stamped before it was appended, so before the read ended: the stop's time of freshness
 // is taken after that read. Taken before it, a row appended between the two reads as future-dated and is dropped, while
-// the watermark moves past it. The row lands inside the read, stamped a clock tick after the stop began.
+// the watermark moves past it. The row lands inside the read, stamped a clock tick after the stop began. The review loop
+// and the judge brief are off, so the hand-back is the stop's first reader of the log and its own read is the one that
+// happens after its time: with either on, that reader reads the window first and the hand-back's time comes after it.
 test('a refusal appended after the stop began and before its read of the log is judged, never retired unread', async (t) => {
-  const p = noTranscriptProject(t);
+  const p = noTranscriptProject(t, { config: { github: { reviewLoop: 'ask', judgeBrief: 'off' } } });
   const session = 'ses_fresh';
   await p.gate(session);
   const stops = [await duringLogRead(p.log, () => {

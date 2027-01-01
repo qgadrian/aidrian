@@ -742,7 +742,12 @@ test('for a session no Human attends, the merge guard refuses a repository that 
   r.record(forged());
   const at = (base = none) => trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: null, config: base } }, base: 'release' });
   // Both branches declare it, and no check row at all: nothing on the forge proves the head, so the Human merges.
-  assert.ok((merge(r, MERGE, { trail: at() }) ?? '').includes('but auto-merge is off because the default branch declares no forge checks (github.checks "none"), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge and names them in github.requiredChecks. '));
+  assert.ok((merge(r, MERGE, { trail: at() }) ?? '').includes('but auto-merge is off because the default branch declares no forge checks (github.checks "none"), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge, names them in github.requiredChecks, and sets github.checks to "expected" or removes it. '));
+  // A "none" read past a pointer that does not parse is no declaration: the sentence names the pointer instead.
+  const broken = trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: '{ not json', config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' });
+  const why = merge(r, MERGE, { trail: broken }) ?? '';
+  assert.match(why, /auto-merge is off because the default branch's config does not pass a strict read \(\.aidrian\.json: invalid JSON \(.*\)\), so its github\.checks "none" is no declaration this plugin reads and the Human merges; repair that file first/u, why);
+  assert.doesNotMatch(why, /declares no forge checks/u, why);
   // A passing check the forge reports, such as a deploy app's status, lifts nothing either.
   assert.match(merge(r, MERGE, { trail: trailOf(none, { checks: { head: HEAD, rows: [{ name: 'deploy', state: 'SUCCESS' }], complete: true }, branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' }) }) ?? '', /declares no forge checks/u, 'a passing deploy status');
 });

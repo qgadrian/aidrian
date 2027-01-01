@@ -91,7 +91,7 @@ import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.m
 import { isWithin, resolvedPath } from '../../fs.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, noRequiredChecks, pathsProblem, refusingBranches, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
+import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, noRequiredChecks, pathsProblem, refusingBranches, reviewProblem, startDocs, strictReadProblem, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
@@ -1020,7 +1020,7 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
     return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from, { elsewhere: atAnother })}${teamDefaultTail(local, team)})`;
   }
   const github = policies.policy.github;
-  if (!github.requiredChecks.length) return noRequiredChecks(github);
+  if (!github.requiredChecks.length) return noRequiredChecks(github, null, strictReadProblem(policies, prefix));
   const pluginRepository = from !== null && isPluginTarget(from);
   // Accepted residual: on a merge from another project, B's `includeGuardedPaths` still lifts the guarded paths, so a
   // listed project's driver may merge a change to B's hooks and merge guard; a team lists only projects it trusts with

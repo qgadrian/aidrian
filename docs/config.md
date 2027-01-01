@@ -350,7 +350,10 @@ repository waiting to be configured.
   says: its `checks` condition is the default branch naming a required check, and nothing this plugin reads stands in
   for one, a passing check the forge does report, such as a deploy app's status, included. The gate and the
   [merge guard](hooks.md#merge-guard) say so in those words, that auto-merge is off because the default branch declares
-  no forge checks, rather than as a list nobody filled in; the refusal is the same either way. The session reports the
+  no forge checks, rather than as a list nobody filled in; the refusal is the same either way. A default branch whose
+  `"none"` came through a fallback, such as a folder pointer that does not parse, is refused in the same place, but its
+  sentence names the strict read that failed, as [`aidrian pr checks`](#no-forge-checks) refuses that branch, so the
+  operator repairs the file rather than adding checks. The session reports the
   reviewed head and the Human merges. A team that wants auto-merge adds checks on the forge, names them in
   `github.requiredChecks`, and sets `github.checks` back to `"expected"`, or leaves it out.
 - No flow reads the verdict as proof. A judge's `land`, a sign-off, a pull request body line, and a reply each name the

@@ -1670,7 +1670,7 @@ test('no required checks named on the default branch is off (checks): a check th
 
 // A repository that declares github.checks "none" runs no check on the forge, and nothing stands in for one yet: the
 // gate keeps it off for an empty requiredChecks, as any repository that names none, with a sentence that says why.
-const NO_FORGE_CHECKS = /auto-merge is off because the default branch declares no forge checks \(github\.checks "none" on acme\/notes main\), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge and names them in github\.requiredChecks/u;
+const NO_FORGE_CHECKS = /auto-merge is off because the default branch declares no forge checks \(github\.checks "none" on acme\/notes main\), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge, names them in github\.requiredChecks, and sets github\.checks to "expected" or removes it/u;
 
 test('checks: a repository that declares github.checks "none" stays off, and the refusal says it declares no forge checks', (t) => {
   const NONE = { checks: 'none' };
@@ -1692,6 +1692,19 @@ test('checks: a repository that declares github.checks "none" stays off, and the
   const expected = run(t, r, ['7', '--json'], at({}, NONE));
   assert.deepEqual([expected.code, json(expected).reason], [1, 'checks']);
   assert.match(json(expected).why, /^the default branch names no required checks \(github\.requiredChecks on acme\/notes main\)/u);
+});
+
+test('checks: a default branch whose "none" comes through a broken folder pointer stays off, and the refusal names the pointer, not a declaration', (t) => {
+  // The lenient read falls back to .aidrian/config.json past a pointer that does not parse, which `aidrian pr checks`
+  // refuses as a source of the declaration, so the sentence sends the operator to the pointer rather than to add CI.
+  // process-proof: the gate reads the working copy's mode and lists from a real checkout's committed config
+  const r = repo(t, { lists: { checks: 'none' } });
+  r.record((state) => finished(state));
+  const files = { 'acme/notes@main:.aidrian.json': '{ not json', 'acme/notes@main:.aidrian/config.json': configText(TEAM, { checks: 'none' }) };
+  const result = run(t, r, ['7', '--json'], { files });
+  assert.deepEqual([result.code, json(result).reason, json(result).effective, userCalls(result.calls)], [1, 'checks', false, []]);
+  assert.doesNotMatch(json(result).why, /declares no forge checks/u);
+  assert.match(json(result).why, /^auto-merge is off because the default branch's config does not pass a strict read \(\.aidrian\.json: invalid JSON \(.*\)\), so its github\.checks "none" on acme\/notes main is no declaration this plugin reads and the Human merges; repair that file first$/u);
 });
 
 test('checks: a working copy whose github.checks is not the default branch`s is off, since aidrian pr checks reads the working copy', (t) => {

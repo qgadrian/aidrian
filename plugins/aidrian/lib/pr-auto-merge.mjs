@@ -979,23 +979,52 @@ function* bodyProblems(state, head, accepts, covered = null) {
 
 // Why the check policy keeps auto-merge off, or null. `config` is the default branch's config, `working` is loadConfig's
 // answer for the checkout `aidrian pr checks` and the review record read, and `where` names the default branch in the message.
-export const checksProblem = (policy, working, where) => checksProblems(policy, working, where).next().value ?? null;
+export const checksProblem = (policy, working, where, unread = null) => checksProblems(policy, working, where, unread).next().value ?? null;
 
 // Why an empty `github.requiredChecks` on the default branch, whose config is `github`, keeps auto-merge off, with
 // `where` naming that branch when the sentence may. A team that declares `github.checks` "none" (docs/config.md#no-forge-checks)
 // chose that no check runs on the forge, so its sentence says auto-merge is off by that choice and what turns it on,
-// rather than reading as a list nobody filled in. Both read as the same refusal: nothing stands in for a forge check.
-export function noRequiredChecks(github, where = null) {
+// all three steps, since a named check beside "none" is a config error (checksPairProblem), rather than reading as a
+// list nobody filled in. `unread` is why the default branch's config fails the strict read `aidrian pr checks` holds a
+// declaration to (strictReadProblem), or null: such a "none" came through a fallback, such as a broken folder pointer,
+// and is no declaration, so the sentence names the file to repair instead. Each reads as the same refusal: nothing
+// stands in for a forge check.
+export function noRequiredChecks(github, where = null, unread = null) {
   const on = where ? ` on ${where}` : '';
+  if (github.checks === NO_CHECKS && unread) {
+    return `auto-merge is off because the default branch's config does not pass a strict read (${unread}), so its github.checks "none"${on} is no declaration this plugin reads and the Human merges; repair that file first`;
+  }
   if (github.checks === NO_CHECKS) {
-    return `auto-merge is off because the default branch declares no forge checks (github.checks "none"${on}), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge and names them in github.requiredChecks`;
+    return `auto-merge is off because the default branch declares no forge checks (github.checks "none"${on}), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge, names them in github.requiredChecks, and sets github.checks to "expected" or removes it`;
   }
   return `the default branch names no required checks (github.requiredChecks${on}), so a check that has not registered would read as passed`;
 }
 
+// Why the default branch's config, as `policies` (branchPolicies or trailPolicies) read it, fails the strict read
+// `aidrian pr checks` holds a github.checks "none" declaration to (pr-checks.mjs forgeConfirmer), or null. It reads only
+// the texts those reads kept, so it asks the forge nothing: a pointer that does not parse or names no config.json, and a
+// config that does not parse or has any error, each fail, where the lenient read fell back to a default. `prefix` is
+// the project's folder from the top of the repository, as those reads took it.
+export function strictReadProblem({ main, texts = [] }, prefix = '') {
+  const kept = new Map(texts.filter((each) => each.branch === main).map(({ file, text }) => [file, text]));
+  const read = (name) => {
+    const file = `${prefix ?? ''}${name}`;
+    if (!kept.has(file)) throw new Error(`${file} on ${main} was not read`);
+    return kept.get(file);
+  };
+  try {
+    const file = strictConfigPathIn(read);
+    strictConfigFromText(read(file), file, () => true);
+    return null;
+  } catch (error) {
+    return String(error?.message ?? error).split('\n')[0];
+  }
+}
+
 // Each of those: an error of the working copy's config has its own, and its lists are compared only when it can be read.
-function* checksProblems({ github: policy, state }, working, where) {
-  if (!policy.requiredChecks.length) yield noRequiredChecks(policy, where);
+// `unread` is noRequiredChecks'.
+function* checksProblems({ github: policy, state }, working, where, unread = null) {
+  if (!policy.requiredChecks.length) yield noRequiredChecks(policy, where, unread);
   for (const error of working.errors) yield `the working copy's config cannot be read, and aidrian pr checks reads it: ${JSON.stringify(error)}`;
   if (working.errors.length) return;
   if (!working.current) return yield 'the working copy\'s config cannot be read, and aidrian pr checks reads it';
@@ -1506,7 +1535,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let settled;
   const signoffArgs = (state = recordOf()) => signoffInputs(pr, listed, policies, prefix, state);
   if (reason !== 'team') {
-    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
+    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`, strictReadProblem(policies, prefix));
     if (problem) [effective, reason, why] = [false, 'checks', problem];
     else {
       listed = prefix === null ? pr : wholeFiles(forge, pr);
@@ -1820,7 +1849,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
-      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
+      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`, strictReadProblem(policies, prefix))]],
       // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
       ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],

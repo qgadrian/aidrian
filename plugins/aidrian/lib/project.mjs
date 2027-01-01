@@ -345,31 +345,56 @@ export function configFiles(project) {
   return [...new Set(project.checkouts.flatMap((base) => names.map((name) => path.join(base, name))))];
 }
 
-// The config.json path, from the project root, that `commit` names through its own `.aidrian.json`, or the default
-// folder's when that commit has none; null when its `.aidrian.json` cannot be read, names no usable folder, or holds a key besides `dir`. What a
-// working copy's `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when
-// git does not answer, stopped by a timeout or the like, or cannot read a file the commit does have. 128 on the list is
-// git saying there is no such commit here. `git` gives each read's options, asked for before each one, so a hook's two
-// reads end inside the time it has.
+// Whether `commit` lists `name`, from the project root: null when there is no such commit here. Throws as
+// committedConfigFile does.
+function committedLists(project, commit, name, git) {
+  const listed = runGit(['ls-tree', '-z', '--name-only', commit, '--', name], project.root, git());
+  if (listed.status === 128) return null;
+  if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${name} failed`);
+  return listed.stdout !== '';
+}
+
+// The `.aidrian.json` `commit` holds, parsed: undefined when it has none or there is no such commit here, and
+// { broken: true } for text that is no JSON. The commit's own text, with no read of this disk: what the working tree
+// holds at that name cannot change the answer.
 // Most commits have none, so the commit's own list is asked first: git's answer that a list lacks a name is one this
 // process keeps (git-answers.mjs), and its failure to show a missing file is not.
-export function committedConfigFile(project, commit, git = () => undefined) {
-  const listed = runGit(['ls-tree', '-z', '--name-only', commit, '--', OVERRIDE], project.root, git());
-  if (listed.status === 128 || (listed.status === 0 && listed.stdout === '')) return `${DEFAULT_DIR}/config.json`;
-  if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${OVERRIDE} failed`);
+function committedPointer(project, commit, git) {
+  if (!committedLists(project, commit, OVERRIDE, git)) return undefined;
   const shown = runGit(['show', `${commit}:./${OVERRIDE}`, '--'], project.root, git());
   if (shown.status !== 0) throw new Error(`git show ${commit}:./${OVERRIDE} failed`);
-  let raw;
   try {
-    raw = JSON.parse(shown.stdout);
+    return { raw: JSON.parse(shown.stdout) };
   } catch {
-    return null;
+    return { broken: true };
   }
-  // The commit's own text, with no read of this disk: what the working tree holds at that name cannot change the answer.
-  // A key besides `dir` makes it unusable, as strictConfigPathIn reads it.
-  if (unknownPointerKey(raw) !== undefined) return null;
-  const dir = joinedInside('', raw?.dir);
-  return dir ? `${dir}/config.json` : null;
+}
+
+// The config.json path, from the project root, that `commit` names through its own `.aidrian.json`, or the default
+// folder's when that commit has none; null when its `.aidrian.json` cannot be read, names no usable folder, holds a key
+// besides `dir`, or names a folder that commit holds no config.json in, as strictConfigPathIn reads it. A base with
+// neither file is the pull request that adopts aidrian, and keeps the default folder. What a working copy's
+// `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when git does not
+// answer, stopped by a timeout or the like, or cannot read a file the commit does have. 128 on the list is git saying
+// there is no such commit here. `git` gives each read's options, asked for before each one, so a hook's reads end inside
+// the time it has.
+export function committedConfigFile(project, commit, git = () => undefined) {
+  const pointer = committedPointer(project, commit, git);
+  if (pointer === undefined) return `${DEFAULT_DIR}/config.json`;
+  if (pointer.broken || unknownPointerKey(pointer.raw) !== undefined) return null;
+  const dir = joinedInside('', pointer.raw?.dir);
+  // A folder with no config.json would leave a reader on the default folder's stale file, which the pointer retired.
+  return dir && committedLists(project, commit, `${dir}/config.json`, git) ? `${dir}/config.json` : null;
+}
+
+// The config.json path a checkout at `commit` opens, as folderDir picks it from that commit's `.aidrian.json`: the default
+// folder's when it has none, does not parse, or names no usable folder, and the folder it names otherwise, whatever other
+// key it holds and whether that folder has a config.json. For a preflight that must say what that checkout's own hold
+// would say; committedConfigFile is the strict read of a commit's policy. Throws as committedConfigFile does.
+export function checkoutConfigFileAt(project, commit, git = () => undefined) {
+  const pointer = committedPointer(project, commit, git);
+  const dir = isObject(pointer?.raw) ? joinedInside('', pointer.raw.dir) : null;
+  return `${dir ?? DEFAULT_DIR}/config.json`;
 }
 
 // The config path, from the repository top, that the `.aidrian.json` at `<ref>:<prefix>` names, or null when the ref holds

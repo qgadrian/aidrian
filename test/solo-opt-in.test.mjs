@@ -317,7 +317,7 @@ test('a project run reads solo as off under a pointer file on the default branch
 
 // Why an explicit sign-off switch needs no forge pointer read: a local "on" returns from machineSwitch before the solo
 // read is called, and the team's review.unattendedSignoff.allow comes from the base commit this checkout fetched, whose
-// pointer the review step reads strictly. committedConfigFile gives null for a pointer that does not parse or holds a key besides `dir`, and the
+// pointer the review step reads strictly. committedConfigFile gives null for a pointer that does not parse, holds a key besides `dir`, or names a folder with no config.json, and the
 // step's hold (in-force.mjs holdToBase) refuses before any ruling is weighed.
 test('an explicit sign-off switch reads the base commit\'s pointer strictly and never the forge\'s', (t) => {
   const commitPointer = (dir, text) => {

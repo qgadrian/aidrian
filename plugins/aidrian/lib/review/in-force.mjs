@@ -11,7 +11,7 @@ import { committedConfig, firstTip, loadConfig, originDefaultTip, stateDirProble
 import { isWithin, resolvedPath } from '../fs.mjs';
 import { holdsCheckout, repositoryCheckouts } from '../git.mjs';
 import { remotesNaming } from '../remotes.mjs';
-import { committedConfigFile, DEFAULT_CONFIG, recordsFolder, stateDir } from '../project.mjs';
+import { checkoutConfigFileAt, committedConfigFile, recordsFolder, stateDir } from '../project.mjs';
 import { checkReview, REVIEW_DEFAULTS } from './config.mjs';
 import { changedFiles, fileAt } from './diff.mjs';
 import { flowsInForce } from './plan.mjs';
@@ -180,10 +180,11 @@ export function holdToBase(project, config, { repo, base, codex = codexAvailable
 
 // Why a local reviewer cannot finish from a checkout at `head`, for a review step running in another checkout: the hold
 // refuses there when the head's own config differs from the base branch's, so no such checkout is a way forward. Null when
-// a checkout at the head would pass that compare. It reads the head as a checkout there would read itself, with the file the
-// head names and its committed config. `codex` as for holdToBase.
+// a checkout at the head would pass that compare. It reads the head as a checkout there would read itself, with the file
+// that checkout opens (checkoutConfigFileAt, which keeps the folder a pointer with an unknown key names) and its committed
+// config. `codex` as for holdToBase.
 export function refusedAtHead(project, baseTip, head, codex = codexAvailable) {
-  const atHead = { ...project, paths: { ...project.paths, config: committedConfigFile(project, head) ?? DEFAULT_CONFIG } };
+  const atHead = { ...project, paths: { ...project.paths, config: checkoutConfigFileAt(project, head) } };
   if (!againstBase(atHead, committedConfig(atHead, head), baseTip, 'the base branch', defaultGit).differs) return null;
   const why = `the state.dir or project folder of ${head.slice(0, 7)} differs from the base branch's, so the hold refuses a checkout at it.`;
   return basePinsLocal(project, baseTip, codex) ? `${why} ${BEHIND} ${BASE_PINS_LOCAL}` : `${why} ${localLimit(project)} ${BEHIND}`;

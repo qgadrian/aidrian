@@ -19,7 +19,7 @@ import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { runAwaitReview } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { runAttest, runIngest, runSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
 import { runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
-import { baseProblem, boundedReads, holdToBase, insideCheckout, recourse } from '../plugins/aidrian/lib/review/in-force.mjs';
+import { baseProblem, baseReviewAt, boundedReads, holdToBase, insideCheckout, recourse, refusedAtHead } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { runRequest } from '../plugins/aidrian/lib/review/pending.mjs';
 import { reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -260,6 +260,32 @@ test('a base branch whose pointer file cannot be read refuses the working copy',
   const r = repo(t, { baseConfig: { version: 1 }, headConfig: { version: 1 }, baseFiles: { '.aidrian.json': 'not json' }, files: { '.aidrian.json': pointer('.aidrian') } });
   // A checkout on that base cannot read it either, so the message sends no session there.
   assert.throws(() => holdToBase(r.project, r.config, { repo: 'o/r', base: 'main' }), { message: "the working copy's project folder differs from o/r main, and the review record is read from it" });
+});
+
+test('a base branch whose pointer names a folder with no config.json refuses a checkout on the stale default folder', (t) => {
+  // The base retired the default folder for `team`, which it never committed, and left its old config allowing a judge's ruling.
+  const stale = { ...TEAM, review: { unattendedSignoff: { allow: true } } };
+  const r = repo(t, { baseConfig: stale, headConfig: null, baseFiles: { '.aidrian.json': pointer('team') } });
+  // The checkout reads the old folder: its head drops the pointer.
+  r.git('rm', '-q', '.aidrian.json');
+  r.git('commit', '-q', '-m', 'no pointer');
+  const project = projectAt(r.dir);
+  assert.equal(project.paths.config, '.aidrian/config.json');
+  assert.equal(baseReviewAt(project, 'main').unattendedSignoff.allow, true, 'the stale file the hold must not read allows the ruling');
+  assert.throws(() => holdToBase(project, loadConfig(project).config, { repo: 'o/r', base: 'main' }), { message: "the working copy's project folder differs from o/r main, and the review record is read from it" });
+});
+
+test('a head whose pointer adds an unknown key to a folder change is refused from the base checkout, as its own checkout\'s hold refuses it', (t) => {
+  // The head keeps the default folder's config as the base has it, and points at `team` with a key besides `dir`, which
+  // a checkout at it still follows (project.mjs folderDir).
+  const r = repo(t, { baseConfig: TEAM, headConfig: TEAM, files: { '.aidrian.json': JSON.stringify({ dir: 'team', extra: true }), 'team/config.json': JSON.stringify(TEAM) } });
+  const baseTip = r.git('rev-parse', 'main');
+  const refused = refusedAtHead(r.project, baseTip, r.head, () => ({ ok: false }));
+  assert.equal(refused, `the state.dir or project folder of ${r.head.slice(0, 7)} differs from the base branch's, so the hold refuses a checkout at it. ${LOCAL_LIMIT} ${BEHIND}`);
+  // The checkout at the head the preflight would otherwise send a session to.
+  const atHead = linkedAt(t, r, r.head);
+  assert.equal(atHead.project.paths.config, 'team/config.json');
+  assert.throws(atHead.hold, /project folder differs from o\/r main/u);
 });
 
 test('the same relocated project folder on both sides is held by its own config', (t) => {

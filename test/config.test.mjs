@@ -808,7 +808,7 @@ test('the lookup of a commit\'s project folder asks for its options before each 
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-config-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   t.after(() => stubGitSpawn());
-  // What git says to `ls-tree`, then to `show`; an answer left out must not be asked for.
+  // What git says to `ls-tree`, then to `show`, then to `ls-tree` of the folder's config.json; an answer left out must not be asked for.
   const lookup = (...answers) => {
     const limits = [];
     stubGitSpawn((program, args, { timeout }) => {
@@ -827,7 +827,9 @@ test('the lookup of a commit\'s project folder asks for its options before each 
   const named = { stdout: '.aidrian.json\0' };
   assert.deepEqual(lookup({}), ['.aidrian/config.json', [2000]]);
   assert.deepEqual(lookup({ status: 128 }), ['.aidrian/config.json', [2000]], 'no such commit');
-  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }), ['harness/config.json', [2000, 1000]], 'the second read has only the time left');
+  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }, { stdout: 'harness/config.json\0' }), ['harness/config.json', [2000, 1000, 0]], 'each later read has only the time left');
+  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }, {}), [null, [2000, 1000, 0]], 'a folder the commit holds no config.json in');
+  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }, { status: null, signal: 'SIGKILL' }), ['git ls-tree HEAD -- harness/config.json failed', [2000, 1000, 0]], 'a stopped list of the folder ends the lookup');
   assert.deepEqual(lookup({ status: null, signal: 'SIGKILL' }), ['git ls-tree HEAD -- .aidrian.json failed', [2000]], 'a stopped list ends the lookup');
   for (const failed of [{ status: 128 }, { status: null }]) assert.deepEqual(lookup(named, failed), ['git show HEAD:./.aidrian.json failed', [2000, 1000]], 'a file the commit has, and git cannot read');
 });

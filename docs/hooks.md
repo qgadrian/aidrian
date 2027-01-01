@@ -1140,7 +1140,11 @@ gh's own default outranks origin, and a bare `OWNER/NAME` on `GH_HOST` or gh's d
 does `GH_HOST` alone, and the merge tool, which names no host; the denial names the URL form, on the pinned host and
 repository. It must also read
 its record files bounded, each parsed once a call; and pass on the forge, in one GraphQL
-read on the waiver's clock below, `aidrian pr auto-merge`'s policy and [merge trust](review.md#merge-trust). The policy:
+read on the waiver's clock below, `aidrian pr auto-merge`'s policy, the review settings, and [merge trust](review.md#merge-trust). The review settings: a `received` or
+`none_needed` review of the head was planned under the `review` group both the default branch and the base commit now,
+as that read gives them, by the digest the review step recorded on the outcome ([The record](review.md#the-record));
+a record with none, one planned under another base, a group that differs, or a config.json that does not parse refuses,
+names the keys that differ, and says to run `aidrian pr review` again. The policy:
 `github.autoMerge.allow` on both branches, the main checkout's own switch on, the default branch's required checks named,
 the paths check with `includeGuardedPaths` and the policy files, the gh user's own pull request, no outsider's comment
 or review in comment and review lists the forge gave whole, no changes requested, not a draft, and every check of exactly the head finished and passed, so gh merges at

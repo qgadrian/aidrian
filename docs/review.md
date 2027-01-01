@@ -2083,8 +2083,14 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   here then takes the newer of the two.
 
 - **Outcome.** Every return of the step writes its status to this machine's record as `outcome`: `{ status, head, at,
-  reason, reasons, depth, carried_from, carried_base }`, where `reasons` and `depth`, set only on a `none_needed`, are its
-  plan's, which [auto-merge](config.md#when-it-is-on) reads, and `carried_from` and `carried_base` are set only on a `received` that a
+  reason, reasons, depth, carried_from, carried_base, settings }`, where `reasons` and `depth`, set only on a `none_needed`, are its
+  plan's, which [auto-merge](config.md#when-it-is-on) reads. `settings`, set only on a `received` or `none_needed`, is
+  `{ branch, digest, keys }`: the base branch the step planned under and the SHA-256 digest of that branch's `review`
+  group at the tip this checkout had fetched, whole and per key, each object hashed with its keys sorted. It is the
+  base's group, not the one in force with the head's additions, which are reviewed as the head's; a carried review's is
+  the group its carry was checked under. Auto-merge and the merge guard's unattended route refuse the outcome when it
+  has none, or when it differs from what the default branch or the base commit on GitHub now ([Merge trust](#merge-trust)).
+  It stays on this machine: the posted copy drops it. `carried_from` and `carried_base` are set only on a `received` that a
   [clean merge from the base branch](#rounds) carried, or a `round_limit` that a
   catch-up at the round cap carried, and name the head that was reviewed and the base commit merged
   in. The summary comment shows that outcome under **Carried review**, rewritten from the record on every write. The early returns, `none_needed`, `unsatisfied`,
@@ -2230,6 +2236,14 @@ forge view before recommending merge or parking a decision. Discard a stale answ
 Neither a missing answer nor a clean review stands in for `clear`.
 
 ### Merge trust
+
+A finished review counts for a merge no Human asks for only under the review settings it was planned under: the
+outcome's `settings` ([The record](#the-record)) must name the pull request's base, and its digest must equal the
+digest of the `review` group both the default branch and the base commit on GitHub now. A flow, a rule, a reviewer, or
+any other `review` key added or changed on either branch since, a feature base whose group is not the default branch's,
+a record with no `settings`, as one written before they were recorded, and a branch config.json that does not parse
+each refuse, naming the keys that differ, until `aidrian pr review` runs again. `aidrian pr auto-merge` holds every
+merge to it, attended or not; the [merge guard](hooks.md#merge-guard) holds the merges of a session no Human attends.
 
 The record is this machine's word, and a project run's confined session can write it: the state work folders it may
 write hold the review records and the dispatch log, and it may post to the pull request as the user. So a merge in a

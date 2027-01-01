@@ -50,7 +50,9 @@ import { where } from './settled.mjs';
 import { countedFor, humanMerge, noteAnswers } from './settled-bot.mjs';
 import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
-import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
+import { reviewSettings } from './config.mjs';
+import { baseReviewAt } from './in-force.mjs';
+import { answerPending, CAPPED, emptyState, FINISHED, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
@@ -281,7 +283,7 @@ function quotaStop(s, pass, stage, reason, extra = {}) {
 // The one writer of every return after the record is read, but `held`, which must write nothing: the step's outcome
 // goes into this machine's record, for the merge guard (lib/rules/github/merge-review.mjs). Only `finish` also
 // publishes the record to the pull request.
-function settle({ project, root, repo, n, state, deletes }, result) {
+function settle({ project, root, repo, n, state, deletes, baseTip, info }, result) {
   // A gate review recorded while the step ran is on disk only: merge it in before a finished outcome answers it. So is
   // what another write on this machine closed or mapped in the finding index. The write takes in the rest another
   // command recorded meanwhile, such as a pass `aidrian pr attest` recorded (state.mjs writeState), never mapping again
@@ -295,10 +297,22 @@ function settle({ project, root, repo, n, state, deletes }, result) {
   // step asks to run again, which decides from the record with it.
   const decide = (taken) => {
     if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
-    noteOutcome(state, result, (a, b) => isAncestor(root, a, b), repo);
+    const settings = FINISHED.has(result.status) ? plannedSettings(project, baseTip, info?.baseRefName) : null;
+    noteOutcome(state, settings ? { ...result, settings } : result, (a, b) => isAncestor(root, a, b), repo);
   };
   writeLocalState(project, state, { repo, removed, decide, settleExtensions: true });
   return result;
+}
+
+// The review settings a finished step planned under, for its outcome (state.mjs noteOutcome `settings`): the base branch
+// `branch`, and the digest of its `review` group at `baseTip`, the commit step.mjs prepareStep read it at (baseReviewAt).
+// That is the base's group, never the merged one reviewInForce builds, since what the head adds is reviewed as the
+// head's; and it is the group a carried review's carry was checked under (baseReviewMoved, to `baseTip`). A base with no
+// config.json there, or one that does not parse, gives none, so the gate refuses the outcome.
+export function plannedSettings(project, baseTip, branch) {
+  if (typeof baseTip !== 'string' || typeof branch !== 'string' || branch === '') return null;
+  const review = baseReviewAt(project, baseTip);
+  return review ? { branch, ...reviewSettings(review) } : null;
 }
 
 // The statuses the step returns without deciding on the passes' results: nothing recorded meanwhile changes them.

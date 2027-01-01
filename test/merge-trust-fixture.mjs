@@ -9,7 +9,9 @@ import { after } from 'node:test';
 
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
-import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { configFromText } from '../plugins/aidrian/lib/config.mjs';
+import { reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
+import { emptyState, FINISHED, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 
 export const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 // The host and the session a gate case runs as, for every case that is about something other than identity: the suite
@@ -82,13 +84,19 @@ export function repo(t, config = configOf()) {
   const git = gitIn(dir);
   writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on' } }));
   const project = projectAt(dir);
+  // A finished outcome is planned under the review settings the fixture's main commits, as the review step records them
+  // (state.mjs noteOutcome `settings`), unless the edit set `settings` itself, as a case about that check does.
   const record = (edit, pr = 7) => {
     const state = emptyState(pr, 'acme/notes');
     edit(state);
+    if (FINISHED.has(state.outcome?.status) && !Object.hasOwn(state.outcome, 'settings')) state.outcome.settings = plannedOn(text);
     writeLocalState(project, state);
   };
   return { root, dir, git, project, record, text, commit };
 }
+
+// The settings a review step records on a finished outcome it planned under the config `text` of `branch`.
+export const plannedOn = (text, branch = 'main') => ({ branch, ...reviewSettings(configFromText(text, '.aidrian/config.json').review) });
 
 // A record a session wrote by hand: a finished `received` review of the head, and, with `flows`, the flows it names for
 // the Human's sign-off on that head, each signed off in the record itself.

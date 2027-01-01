@@ -89,9 +89,14 @@ export const sameCommit = (a, b) => typeof a === 'string' && typeof b === 'strin
 export const SHA_REF = /^[0-9a-f]{7,40}$/iu;
 export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 
-// `outcome` is the review step's last return, { status, head, at, reason?, reasons?, depth?, carried_from?, carried_base? }, which the
+// `outcome` is the review step's last return, { status, head, at, reason?, reasons?, depth?, carried_from?, carried_base?, settings? }, which the
 // merge guard reads (lib/rules/github/merge-review.mjs). `reasons` and `depth`, on a `none_needed` alone, are its plan's, which
-// `aidrian pr auto-merge` reads (lib/pr-auto-merge.mjs reviewProblem). `carried_from` is the head whose `received` review a clean
+// `aidrian pr auto-merge` reads (lib/pr-auto-merge.mjs reviewProblem). `settings`, on a `received` or `none_needed`, is
+// { branch, digest, keys }: the base branch whose `review` group the step planned under, as this checkout had it
+// (in-force.mjs baseReviewAt), and that group's digest, whole and per key (review/config.mjs reviewSettings); a carried
+// review's is the group its carry was checked under. The gate and the merge guard's unattended route refuse when it is
+// missing, or differs from the default branch's or the base's now (pr-auto-merge.mjs settingsProblem); the posted copy
+// drops it. `carried_from` is the head whose `received` review a clean
 // merge from the base branch carried to `head` (lib/review/run.mjs), and `carried_base` the base commit it merged in;
 // the summary comment shows both under **Carried review** (carriedLines). `remerge` is { head, from }: the merge head
 // whose review covers only what the merge itself changed, and the reviewed head it builds on. `pending` holds the
@@ -114,6 +119,11 @@ export const emptyState = (pr, repo) => ({ version: 1, revision: 0, pr, repo, ro
 
 // The review step's statuses after which nothing is left to review on that head.
 export const FINISHED = new Set(['received', 'none_needed']);
+// A finished outcome's `settings`: the branch its review settings were read from, and their digest (review/config.mjs
+// reviewSettings), whole and by key.
+const HEX64 = /^[0-9a-f]{64}$/u;
+export const isSettings = (settings) => isObject(settings) && typeof settings.branch === 'string' && settings.branch !== '' && typeof settings.digest === 'string' && HEX64.test(settings.digest)
+  && isObject(settings.keys) && Object.values(settings.keys).every((each) => typeof each === 'string' && HEX64.test(each));
 // The review step's statuses on a head where the review is stopped at its round limit and nothing runs: the cap's check
 // waits for its judge, or the cap stands. Not `extension_ask`: there the step waits for the Human's answer to the
 // extra-round question, which comes first.
@@ -150,13 +160,16 @@ export function answerPending(state, kind, { head, by, repo = null, isAncestor =
 // Notes the review step's return on `state`: its outcome, and, once finished by a review, every gate review owed on
 // that head or an earlier one it descends from answered.
 // `repo` is the step's repository: a gate review owed for another one stays owed.
-export function noteOutcome(state, { status, head, reason, carried_from, carried_base, plan, cap }, isAncestor = () => false, repo = null) {
+export function noteOutcome(state, { status, head, reason, carried_from, carried_base, plan, cap, settings }, isAncestor = () => false, repo = null) {
   const carried = typeof carried_from === 'string' ? { carried_from, ...(typeof carried_base === 'string' ? { carried_base } : {}) } : {};
   const reasons = status === 'none_needed' && Array.isArray(plan?.reasons) ? { reasons: plan.reasons.slice(0, MAX_REASONS).map(clip), depth: plan.depth } : {};
   // A round_limit, and a check at the cap waiting for its judge, keep what stopped it (review/run.mjs capCause), this
   // machine's alone: the posted copy drops it.
   const cause = CAPPED.has(status) && isObject(cap) ? { cap } : {};
-  state.outcome = { status, head, at: new Date().toISOString(), ...(reason ? { reason: clip(reason) } : {}), ...reasons, ...carried, ...cause };
+  // A finished review keeps the review settings it was planned under (review/run.mjs plannedSettings), this machine's
+  // alone as well: `aidrian pr auto-merge` compares them with the branches' now (pr-auto-merge.mjs settingsProblem).
+  const planned = FINISHED.has(status) && isSettings(settings) ? { settings: { branch: settings.branch, digest: settings.digest, keys: { ...settings.keys } } } : {};
+  state.outcome = { status, head, at: new Date().toISOString(), ...(reason ? { reason: clip(reason) } : {}), ...reasons, ...carried, ...cause, ...planned };
   // A carried outcome ran no review, so it answers none: a review owed on the merge head stays owed.
   if (FINISHED.has(status) && typeof carried_from !== 'string') answerPending(state, 'review', { head, by: status, isAncestor, repo });
   return state;

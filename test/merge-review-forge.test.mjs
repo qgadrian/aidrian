@@ -26,7 +26,7 @@ import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, r
 import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
-import { BOT, CHECKS, HEAD, OLD, PAYMENTS, SESSION, TEAM, card, cliForge, configOf, forged, repo, trailOf, treeOf } from './merge-trust-fixture.mjs';
+import { BOT, CHECKS, HEAD, OLD, PAYMENTS, SESSION, TEAM, card, cliForge, configOf, forged, plannedOn, repo, trailOf, treeOf } from './merge-trust-fixture.mjs';
 import { DRIVER, ISSUES, OTHER, recordIssue, runFixture, STARTED } from './project-start-fixture.mjs';
 
 import { hookCall } from './hook-call.mjs';
@@ -131,6 +131,30 @@ test('a forged review record with outcome received on the head, and no bot revie
   assert.equal(merge(r, MERGE), null);
 });
 
+test('the merge guard refuses an unattended merge whose finished review was planned under other review settings than both branches hold now, as auto-merge does (#257)', (t) => {
+  const r = repo(t);
+  const flowed = JSON.stringify(configOf({ review: { flows: { payments: { files: ['src/pay/**'] } } } }));
+  const onBranches = (main, base = main, name = 'main') => trailOf(r.text, { base: name, branches: { default: { name: 'main', pointer: null, config: main, knowledge: null }, base: { name, pointer: null, config: base } } });
+  const again = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
+  r.record(forged());
+  assert.equal(merge(r, MERGE), null, 'planned under the settings main holds');
+  const denied = merge(r, MERGE, { trail: onBranches(flowed) }) ?? '';
+  assert.ok(denied.startsWith('Blocked: no Human attends this session, and this merges pull request #7, but the review of head abcdef1 is `received`, and it was planned under other review settings than main holds now (review.flows): ' + again + '. '), denied);
+  assert.equal(autoMerge(t, { ...r, text: flowed }, { trail: onBranches(flowed) }).result.reason, 'review', 'auto-merge refuses the same record');
+  // A feature base whose settings are not the default branch's.
+  r.record((state) => (forged()(state), state.outcome.settings = plannedOn(flowed, 'feat/stack')));
+  assert.match(merge(r, MERGE, { trail: onBranches(r.text, flowed, 'feat/stack') }) ?? '', /planned under other review settings than main holds now \(review\.flows\)/u, 'a feature base');
+  assert.equal(merge(r, MERGE, { trail: onBranches(flowed, flowed, 'feat/stack') }), null, 'both branches hold what it was planned under');
+  assert.match(merge(r, MERGE) ?? '', /planned under the review settings of feat\/stack, and the pull request's base is main/u, 'a base it was not planned under');
+  // A none_needed, and a record written before the settings were recorded.
+  r.record((state) => (forged()(state), state.outcome.status = 'none_needed'));
+  assert.match(merge(r, MERGE, { trail: onBranches(flowed) }) ?? '', /is `none_needed`, and it was planned under other review settings than main holds now/u, 'none_needed');
+  r.record((state) => (forged()(state), state.outcome.settings = undefined));
+  assert.match(merge(r, MERGE) ?? '', /its record holds no review settings it was planned under/u, 'no settings');
+  // A config.json on the trail that does not parse.
+  assert.match(merge(r, MERGE, { trail: onBranches('{') }) ?? '', /^Blocked/u, 'an unreadable config');
+});
+
 test('a pull request opened ready whose product feedback is owed is refused by the merge guard as by auto-merge; with it off, both allow it', (t) => {
   // The default branch runs product feedback on src/, which the pull request changes, and no record says it ran.
   const r = repo(t, configOf({ review: { productFeedback: { auto: true, files: ['src/**'] } } }));
@@ -145,6 +169,8 @@ test('a pull request opened ready whose product feedback is owed is refused by t
   // With it off on the default branch, both allow the merge: the same repository, its branches' config as GitHub gives it.
   const offText = JSON.stringify(configOf());
   const offTrail = trailOf(offText);
+  // The review of the head, run again once the default branch turned it off, was planned under its settings then.
+  r.record((state) => (forged()(state), state.outcome.settings = plannedOn(offText)));
   assert.equal(merge(r, MERGE, { trail: offTrail, head: offText }), null);
   assert.equal(autoMerge(t, { ...r, text: offText }).code, 0);
   // Done feedback is found under GitHub's spelling of the repository, Acme/Notes, which the feedback commands keep the
@@ -152,6 +178,8 @@ test('a pull request opened ready whose product feedback is owed is refused by t
   const folder = path.join(r.root, 'state/product-feedback/Acme/Notes/pr-7');
   mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(folder, 'record.json'), JSON.stringify({ version: 1, pr: 7, repo: 'Acme/Notes', head: HEAD, report: null, read_by: 'product-manager', comment_id: null, recorded_at: '2026-11-18T09:00:00.000Z', items: [] }));
+  // Under feedback on again, with the head reviewed under it.
+  r.record(forged());
   const trail = trailOf(r.text, { url: 'https://github.com/Acme/Notes/pull/7' });
   // The view the check reads takes GitHub's spelling, on any disk.
   assert.equal(trailView(trail, { number: 7, repo: 'acme/notes', host: 'github.com' })?.url, 'https://github.com/Acme/Notes/pull/7');
@@ -773,10 +801,10 @@ test('for a session no Human attends, a committed github.autoMerge.default of "o
 test('a project run`s issue session merges only in the repository its run pinned, read from the run`s ledger', (t) => {
   const fx = runFixture(t, { local: { handoff: { background: 'on' }, github: { autoMerge: 'on' } } });
   t.after(() => rmSync(signoffFolder(), { recursive: true, force: true }));
-  const record = emptyState(7, 'acme/widgets');
-  record.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z' };
-  writeLocalState(fx.project, record);
   const text = JSON.stringify({ ...fx.committed, github: { ...CHECKS, autoMerge: TEAM } });
+  const record = emptyState(7, 'acme/widgets');
+  record.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z', settings: plannedOn(text) };
+  writeLocalState(fx.project, record);
   const calls = [];
   const run = (command, mark) => check(command, { cwd: fx.dir, env: {}, input: { session_id: 'issue-1' }, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(text, trailOf(text, WIDGETS), calls) });
   const mark = { root: fx.dir, project: 'launch', issue: 'ENG-1' };
@@ -1379,10 +1407,10 @@ function closingRun(t, { teams } = {}) {
     assert.equal(started.exitCode, 0, started.err.join('\n'));
   }
   t.after(() => rmSync(signoffFolder(), { recursive: true, force: true }));
-  const record = emptyState(7, 'acme/widgets');
-  record.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z' };
-  writeLocalState(fx.project, record);
   const text = JSON.stringify(fx.committed);
+  const record = emptyState(7, 'acme/widgets');
+  record.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z', settings: plannedOn(text) };
+  writeLocalState(fx.project, record);
   const run = (command, { mark = { root: fx.dir, project: 'launch', issue: 'ENG-1' }, over = {} } = {}) =>
     check(command, { cwd: fx.dir, env: {}, input: { session_id: 'issue-1' }, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(text, trailOf(text, { ...WIDGETS, ...over })) });
   const mcpRun = (toolInput, { mark = { root: fx.dir, project: 'launch', issue: 'ENG-1' }, over = {} } = {}) =>

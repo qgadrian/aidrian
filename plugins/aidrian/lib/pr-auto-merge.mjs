@@ -33,7 +33,11 @@
 //      issue, is not seen.
 //   7. review: nobody's latest review requests changes, and this machine's review record (lib/review/state.mjs), scoped
 //      to the pull request's repository, holds the outcome `received` on exactly the pull request's current head,
-//      and nothing is owed. A waiver above low through an accepted residual, on any pass record, keeps it off too, also
+//      and nothing is owed. A `received` or `none_needed` counts only under the review settings it was planned under
+//      (settingsProblem): the outcome's `settings`, which the review step records (review/run.mjs plannedSettings), name
+//      the pull request's base, and their digest is that of the `review` group both the default branch and the base
+//      commit now, as the policies above read them; a record with none, another base, a group that differs, or a config
+//      that does not parse is off, naming the keys. A waiver above low through an accepted residual, on any pass record, keeps it off too, also
 //      after the waiver ends, until a listing holds the finding as fixed, or until the body no longer lists it and a pass
 //      of exactly the head carries it as ended, having weighed it again (settled.mjs heldWaiver, bodyAccepts): the gate then
 //      reads the body through the forge, at the head, once. So does a fix_now finding above low that a residual line of the
@@ -163,7 +167,8 @@ import { provesSession, readUnattendedMark, UNPROVABLE_HOLD } from './unattended
 import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { countedFor, humanMerge } from './review/settled-bot.mjs';
-import { foreignRecordWhy, owed, sameCommit, withOwnRecords } from './review/state.mjs';
+import { foreignRecordWhy, isSettings, owed, sameCommit, withOwnRecords } from './review/state.mjs';
+import { reviewSettings } from './review/config.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { residualConsent, resolveFullAutonomy } from './full-autonomy.mjs';
@@ -856,7 +861,8 @@ function requestedChanges({ reviewDecision, latestReviews }) {
 
 // Why the review keeps auto-merge off, or null when the record holds a `received` review of exactly `head` and nothing is
 // owed, or a `none_needed` one that pr-auto-merge-docs.mjs noneNeededProblems lets stand, by `unreviewed`: { files, prefix,
-// review, errors, lists, listErrors }.
+// review, errors, lists, listErrors, settings }. With `settings`, { policies, base }, either is held to the review
+// settings it was planned under (settingsProblem).
 // A finding above low that an accepted residual waived is the author's word on a reviewer's finding, so the merge waits
 // for the Human, whatever the review's outcome, and after the waiver ends, until a listing holds the finding as fixed, or,
 // with `accepts` (settled.mjs bodyAccepts over the pull request's body at `head`), until the body no longer lists it and a
@@ -940,8 +946,41 @@ function* outcomeProblems(state, head, unreviewed) {
   if (problem) return yield problem;
   const { outcome } = state;
   const status = `the review of head ${head.slice(0, 7)} is \`${outcome.status}\``;
+  if (outcome.status !== 'received' && outcome.status !== 'none_needed') return yield status;
+  // A none_needed the Human must take is named first: no review run again lets it through.
   if (outcome.status === 'none_needed') for (const why of noneNeededProblems(outcome, unreviewed)) yield `${status}, and ${why}, so the merge waits for the Human`;
-  else if (outcome.status !== 'received') yield status;
+  // Given by every caller that judges a merge: the gate's and the merge guard's. Left out, only by a reader that judges
+  // the record alone, no settings are compared.
+  if (unreviewed.settings !== undefined) {
+    const planned = settingsProblem(outcome, unreviewed.settings);
+    if (planned) yield `${status}, and ${planned}`;
+  }
+}
+
+const REVIEW_AGAIN = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
+// Why a finished outcome was planned under other review settings than the pull request's branches hold now, or null.
+// `outcome.settings` is what the review step recorded (state.mjs noteOutcome): the base branch it planned under and the
+// digest of that branch's `review` group (review/config.mjs reviewSettings). `policies` is branchPolicies' answer (or
+// trailPolicies'), read from GitHub, never the working copy or the head, and `base` the pull request's base branch. It
+// refuses when the outcome records no settings, as one written before they were recorded; when they name another branch
+// than `base`; when either branch's config.json could not be read; and when the default branch's or the base's digest
+// differs, naming the keys that differ. Both branches are compared, so a feature base whose review settings are not the
+// default branch's refuses too.
+export function settingsProblem(outcome, { policies, base }) {
+  const settings = outcome?.settings;
+  if (!isSettings(settings)) return `its record holds no review settings it was planned under, as a review recorded before the gate compared them: ${REVIEW_AGAIN}`;
+  if (typeof base !== 'string' || base === '' || !policies?.policy || !policies?.basePolicy) return `the pull request's base branch and its review settings could not be read: ${REVIEW_AGAIN}`;
+  if (settings.branch !== base) return `it was planned under the review settings of ${settings.branch}, and the pull request's base is ${base}: ${REVIEW_AGAIN}`;
+  const branches = base === policies.main ? [[policies.main, policies.policy]] : [[policies.main, policies.policy], [base, policies.basePolicy]];
+  for (const [name, config] of branches) {
+    if (config === DEFAULTS || (policies.unreadOn ?? []).includes(name)) return `the review settings of ${name} could not be read from its config.json, so the ones it was planned under cannot be confirmed: ${REVIEW_AGAIN}`;
+    const now = reviewSettings(config.review);
+    if (now.digest === settings.digest) continue;
+    const keys = [...new Set([...Object.keys(now.keys), ...Object.keys(settings.keys)])].filter((key) => now.keys[key] !== settings.keys[key]).sort();
+    const named = keys.length ? keys.map((key) => `review.${key}`).join(', ') : 'the `review` group';
+    return `it was planned under other review settings than ${name} holds now (${named}): ${REVIEW_AGAIN}`;
+  }
+  return null;
 }
 // Why an acceptance on record keeps a review stopped at its round cap from merging on full autonomy's stand-in
 // (review/round-cap-filed.mjs filedStands), or null: a fix_now finding a residual line of the body accepted (bodyProblem),
@@ -1495,7 +1534,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     return state;
   };
   const foreignRecord = (state) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null);
-  const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository });
+  // `settings`: the branches' review settings a finished review must have been planned under (settingsProblem).
+  const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository, settings: { policies, base: pr.base } });
   // Why the review bot's answer on record for the head leaves the merge to the Human (review/settled-bot.mjs), or null;
   // `settled` is undefined until the record is read for it.
   const settledLine = (state) => (state ? humanMerge(countedFor(state, pr.head)) : null);

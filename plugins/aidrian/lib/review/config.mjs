@@ -4,6 +4,8 @@
 // rule or flow only makes the review ask for less than the project wrote, so the command that plans a review refuses
 // to run on a config with errors (config.mjs commandConfig).
 
+import { createHash } from 'node:crypto';
+
 import { namesNothing } from '../check-names.mjs';
 import { isObject, knownFields, quoteName } from '../fs.mjs';
 import { DEFAULT_IGNORE, DEFAULT_NON_BEHAVIOUR, DEPTHS, HARNESS_FLOW } from './plan.mjs';
@@ -76,6 +78,23 @@ function regexProblem(source) {
   } catch (error) {
     return error.message;
   }
+}
+
+// The digest of a `review` group as checkReview gives it, which both the review step (in-force.mjs baseReviewAt) and
+// `aidrian pr auto-merge` (config.mjs configFromText) read a branch's config.json into: { digest, keys }, `digest` the
+// SHA-256 of the whole group and `keys` each top-level key's own, so a reader can name the keys that differ. Every object
+// is hashed with its keys sorted, so only what the group holds counts, never the order a file wrote it in; an array keeps
+// its order. The review step records it on a finished outcome (review/run.mjs settle), and the gate compares it with
+// each branch's now (pr-auto-merge.mjs settingsProblem).
+export function reviewSettings(review) {
+  const keys = Object.fromEntries(Object.keys(review).sort().map((key) => [key, sha256(canonical(review[key]))]));
+  return { digest: sha256(canonical(keys)), keys };
+}
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (isObject(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  return JSON.stringify(value ?? null);
 }
 
 // `review` from config.json over the defaults. `errors` gets one line per problem.

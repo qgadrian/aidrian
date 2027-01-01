@@ -9,12 +9,13 @@ import test from 'node:test';
 
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { computeVerdict } from '../plugins/aidrian/lib/pr-checks.mjs';
-import { branchPolicies, closingProblems, headPolicyProblem, keepBranchWhy, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { branchPolicies, closingProblems, headPolicyProblem, keepBranchWhy, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand, settingsProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { mergeConsent } from '../plugins/aidrian/lib/merge-consent.mjs';
 import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
-import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { configFromText, DEFAULTS, loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/record.mjs';
@@ -66,7 +67,11 @@ function repo(t, { working = { ...TEAM, allow: true }, lists = CHECKS, local = '
   return { dir, git, project, record };
 }
 
-const finished = (state, head = HEAD, status = 'received') => (state.outcome = { status, head, at: '2026-11-03T14:00:00.000Z' });
+// The review settings a review step records on a finished outcome (state.mjs noteOutcome `settings`), as planned under
+// `review` on `branch`: by default the fake forge's main, which commits no `review` group.
+const plannedUnder = (review = {}, branch = 'main') => ({ branch, ...reviewSettings(checkReview(review, '.aidrian/config.json', [])) });
+const PLANNED = plannedUnder();
+const finished = (state, head = HEAD, status = 'received', settings = PLANNED) => (state.outcome = { status, head, at: '2026-11-03T14:00:00.000Z', settings });
 
 // What the gate asks of the pull request: the shared fields, and what its head branch is.
 const VIEW_FIELDS = 'number,headRefOid,baseRefName,baseRefOid,author,url,files,changedFiles,reviewDecision,latestReviews,headRefName,isCrossRepository';
@@ -177,9 +182,10 @@ function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configTex
 
 // Runs the command and returns { code, out, err, calls }. A Human attends it unless a case says otherwise: these are
 // the gate's own checks, and a case about a session no Human attends passes `unattended` itself.
-function run(t, r, argv, ghOptions) {
+function run(t, r, argv, ghOptions, { asIs = false } = {}) {
   const out = [];
   const err = [];
+  if (!asIs) asPlanned(r, ghOptions);
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', (line) => err.push(line));
   const { forge, calls } = fakeForge(ghOptions);
@@ -189,6 +195,21 @@ function run(t, r, argv, ghOptions) {
 }
 
 const json = (result) => JSON.parse(result.out.join('\n'));
+// The record's finished outcome as the review step would have left it for the forge `ghOptions` describes: planned under
+// the `review` group the base branch commits there (state.mjs noteOutcome `settings`). Every runner here takes it, since
+// a case changes the branches' configs between runs of one record; a case about the settings check passes `asIs`, and
+// the gate then judges the record as it stands.
+function asPlanned(r, ghOptions = {}) {
+  const state = readLocalState(r.project, 7, 'acme/notes');
+  if (!state?.outcome?.settings) return;
+  const base = ghOptions.view?.baseRefName ?? 'main';
+  const files = ghOptions.files ?? { 'acme/notes@main:.aidrian/config.json': configText(TEAM) };
+  // The default folder's config.json, or the one a pointer file points to.
+  const text = files[`acme/notes@${base}:.aidrian/config.json`] ?? Object.entries(files).find(([key]) => key.startsWith(`acme/notes@${base}:`) && key.endsWith('/config.json'))?.[1];
+  if (typeof text !== 'string') return;
+  state.outcome.settings = { branch: base, ...reviewSettings(configFromText(text, '.aidrian/config.json').review) };
+  writeLocalState(r.project, state);
+}
 const reasonOf = (t, r, ghOptions, argv = ['7', '--json']) => {
   const result = run(t, r, argv, ghOptions);
   return [result.code, json(result).reason];
@@ -330,6 +351,7 @@ test('product feedback owed, or unreadable, keeps it off for every merge; a defa
 function runCommand(t, r, argv, status, ghOptions = {}) {
   const out = [];
   const err = [];
+  asPlanned(r, ghOptions);
   const { forge, calls } = fakeForge(ghOptions);
   const mergeStatus = (repo, n, { host } = {}) => {
     calls.push(['mergeStatus', repo, n, host]);
@@ -668,8 +690,8 @@ test('review: no record, an outcome on an older head, an unfinished outcome, or 
 // A `none_needed` outcome as the review step writes it for a pull request of only non-behaviour files: noteOutcome is
 // the writer, so the gate reads what a real step leaves.
 const ONLY_PROSE = 'only files that cannot change behaviour';
-const noneNeeded = (state, head = HEAD, reasons = [ONLY_PROSE], depth = 'none') =>
-  noteOutcome(state, { status: 'none_needed', head, plan: { depth, reasons, flows: [], stages: [] } });
+const noneNeeded = (state, head = HEAD, reasons = [ONLY_PROSE], depth = 'none', settings = PLANNED) =>
+  noteOutcome(state, { status: 'none_needed', head, plan: { depth, reasons, flows: [], stages: [] }, settings });
 const changing = (...paths) => ({ files: paths.map((path) => ({ path, changeType: 'MODIFIED' })), changedFiles: paths.length });
 const reviewOf = (t, r, ghOptions) => {
   const result = run(t, r, ['7'], ghOptions);
@@ -844,6 +866,90 @@ test('review: a listed file that is a dot path, a host instruction file, a guard
   assert.deepEqual(renaming('guide/a.md', 'guide/b.md')[0], 0, 'a rename between two listed files');
   assert.match(renaming('src/app.js', 'guide/b.md')[1], /it changes "src\/app\.js", which the default branch's review\.nonBehaviour does not list/u, 'renamed out of code');
   assert.match(renaming('guide/a.md', 'notes/b.md')[1], /it changes "notes\/b\.md", which github\.autoMerge\.unreviewedPaths on acme\/notes main does not list/u, 'renamed to an unlisted path');
+});
+
+// A finished review stands only under the review settings it was planned under (#257): the review step records its
+// base branch and the digest of that branch's `review` group, and the gate reads both branches' groups from GitHub now.
+const PAY_FLOW = { pay: { files: ['src/pay/**'] } };
+const SPLIT_RULE = [{ when: { anyFiles: ['src/**'] }, depth: 'split' }];
+const AGAIN = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
+const settingsGate = (t, r, ghOptions) => {
+  const result = run(t, r, ['7', '--json'], ghOptions, { asIs: true });
+  return [result.code, json(result).reason, json(result).why];
+};
+const onFeature = (main, base) => ({ view: { baseRefName: 'feat/stack' }, files: { ...onMain(TEAM, main), 'acme/notes@feat/stack:.aidrian/config.json': policy(TEAM, base) } });
+
+test('review: a received review planned under other review settings than the default branch or the base holds now is off, naming the keys (#257)', (t) => {
+  for (const review of [{ flows: PAY_FLOW }, { rules: SPLIT_RULE }]) {
+    const errors = [];
+    checkReview(review, 'c', errors);
+    assert.deepEqual(errors, [], 'a setting the checker keeps');
+  }
+  const r = repo(t);
+  r.record((state) => finished(state));
+  assert.deepEqual(settingsGate(t, r), [0, null, null], 'planned under main as main holds it now');
+  assert.deepEqual(settingsGate(t, r, { files: onMain(TEAM, { flows: PAY_FLOW }) }),
+    [1, 'review', `the review of head abcdef1 is \`received\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`], 'the default branch added a flow');
+  assert.deepEqual(settingsGate(t, r, { files: onMain(TEAM, { rules: SPLIT_RULE, flows: PAY_FLOW }) })[2],
+    `the review of head abcdef1 is \`received\`, and it was planned under other review settings than main holds now (review.flows, review.rules): ${AGAIN}`, 'every key that moved');
+  // A feature base: planned under its settings, which are not the default branch's.
+  r.record((state) => finished(state, HEAD, 'received', plannedUnder({ flows: PAY_FLOW }, 'feat/stack')));
+  assert.deepEqual(settingsGate(t, r, onFeature(undefined, { flows: PAY_FLOW })),
+    [1, 'review', `the review of head abcdef1 is \`received\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`], 'a feature base whose settings the default branch does not hold');
+  assert.deepEqual(settingsGate(t, r, onFeature({ flows: PAY_FLOW }, { flows: PAY_FLOW })), [0, null, null], 'both branches hold the settings it was planned under');
+  assert.deepEqual(settingsGate(t, r, onFeature({ flows: PAY_FLOW }, undefined))[2],
+    `the review of head abcdef1 is \`received\`, and it was planned under other review settings than feat/stack holds now (review.flows): ${AGAIN}`, 'the base dropped the flow');
+  // Planned under main, and the pull request's base is now a feature branch with the same settings.
+  r.record((state) => finished(state));
+  assert.deepEqual(settingsGate(t, r, onFeature(undefined, undefined))[2],
+    `the review of head abcdef1 is \`received\`, and it was planned under the review settings of main, and the pull request's base is feat/stack: ${AGAIN}`, 'a base it was not planned under');
+});
+
+test('review: a none_needed review planned under other review settings is off too, a feature base included (#257)', (t) => {
+  const r = repo(t);
+  r.record((state) => noneNeeded(state));
+  const docs = (files, view = {}) => ({ files, view: { ...changing('README.md'), ...view } });
+  assert.deepEqual(settingsGate(t, r, docs(onMain())), [0, null, null], 'unchanged');
+  assert.deepEqual(settingsGate(t, r, docs(onMain(listing(), { rules: SPLIT_RULE }))),
+    [1, 'review', `the review of head abcdef1 is \`none_needed\`, and it was planned under other review settings than main holds now (review.rules): ${AGAIN}`], 'a rule added on the default branch');
+  const feature = { ...onMain(), 'acme/notes@feature:.aidrian/config.json': policy(listing(), { flows: PAY_FLOW }) };
+  r.record((state) => noneNeeded(state, HEAD, [ONLY_PROSE], 'none', plannedUnder({ flows: PAY_FLOW }, 'feature')));
+  assert.deepEqual(settingsGate(t, r, docs(feature, { baseRefName: 'feature' })),
+    [1, 'review', `the review of head abcdef1 is \`none_needed\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`], 'a feature base');
+});
+
+test('review: a record with no review settings is off, and a carried review planned under the settings both branches hold passes (#257)', (t) => {
+  const r = repo(t);
+  r.record((state) => {
+    finished(state);
+    delete state.outcome.settings;
+  });
+  assert.deepEqual(settingsGate(t, r), [1, 'review', `the review of head abcdef1 is \`received\`, and its record holds no review settings it was planned under, as a review recorded before the gate compared them: ${AGAIN}`]);
+  r.record((state) => {
+    noneNeeded(state);
+    delete state.outcome.settings;
+  });
+  assert.deepEqual(settingsGate(t, r, { files: onMain(), view: changing('README.md') })[1], 'review', 'a none_needed with none');
+  r.record((state) => {
+    finished(state);
+    Object.assign(state.outcome, { carried_from: OLD, carried_base: BASE_TIP });
+  });
+  assert.deepEqual(settingsGate(t, r), [0, null, null], 'a carried review under the settings main holds');
+  assert.deepEqual(settingsGate(t, r, { files: onMain(TEAM, { flows: PAY_FLOW }) })[1], 'review', 'and off once main moved');
+});
+
+test('settingsProblem refuses a branch whose config.json could not be read, and an outcome it cannot compare (#257)', () => {
+  const main = configFromText(policy(TEAM), '.aidrian/config.json');
+  const outcome = { status: 'received', head: HEAD, settings: PLANNED };
+  const policies = (over = {}) => ({ main: 'main', policy: main, basePolicy: main, unreadOn: [], ...over });
+  assert.equal(settingsProblem(outcome, { policies: policies(), base: 'main' }), null);
+  assert.match(settingsProblem(outcome, { policies: policies({ unreadOn: ['main'] }), base: 'main' }) ?? '', /the review settings of main could not be read from its config\.json/u, 'a branch whose config did not parse');
+  assert.match(settingsProblem(outcome, { policies: policies({ policy: DEFAULTS, basePolicy: DEFAULTS }), base: 'main' }) ?? '', /could not be read/u, 'the defaults a failed read gives');
+  const stacked = { ...outcome, settings: { ...PLANNED, branch: 'feature' } };
+  assert.match(settingsProblem(stacked, { policies: policies({ unreadOn: ['feature'] }), base: 'feature' }) ?? '', /the review settings of feature could not be read/u, 'the base too');
+  assert.match(settingsProblem(outcome, { policies: null, base: 'main' }) ?? '', /could not be read/u, 'no policies');
+  assert.match(settingsProblem(outcome, { policies: policies(), base: null }) ?? '', /could not be read/u, 'no base');
+  assert.match(settingsProblem({ ...outcome, settings: { ...PLANNED, digest: 'x' } }, { policies: policies(), base: 'main' }) ?? '', /holds no review settings/u, 'a digest of another shape');
 });
 
 test('review: files are sorted by the default branch\'s review lists, built-in or its own, never the head\'s or the base\'s', (t) => {
@@ -2229,6 +2335,7 @@ function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, u
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
+  asPlanned(r, { files: { 'acme/notes@main:.aidrian/config.json': config } });
   const { forge, calls } = fakeForge({ files: { 'acme/notes@main:.aidrian/config.json': config }, view: { headRefOid: head, ...view }, restFiles, ...(body === null ? {} : { pullHead: () => ({ head: { sha: head }, body }) }) });
   // The issues the forge links to close at the merge: `closing.linkDuringCommits` is linked while the commits are read.
   const live = { closingIssues: [] };

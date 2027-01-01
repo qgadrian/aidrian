@@ -21,6 +21,7 @@ import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state
 import { archiveFile } from '../plugins/aidrian/lib/stop-history.mjs';
 import { markFolder, markPending, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
+import { plannedOn } from './merge-trust-fixture.mjs';
 import { assertFullDrop, stopDrop } from './project-drop-fixture.mjs';
 import { decidedFixture, DRIVER, OTHER, runFixture, STARTED } from './project-start-fixture.mjs';
 
@@ -483,7 +484,7 @@ test('through the real auto-merge gate: a child whose body closes another run is
   const fx = runFixture(t, { local: { handoff: { background: 'on' }, github: { autoMerge: 'on' } }, config: { github: { requiredChecks: ['e2e'], autoMerge: { allow: true, strategy: 'squash' } } } });
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
   const record = emptyState(12, 'acme/widgets');
-  record.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z' };
+  record.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z', settings: plannedOn(JSON.stringify(fx.committed)) };
   writeLocalState(fx.project, record);
   const base = stopped(t, { fx });
   const gate = { body: 'Fixes ENG-1, ENG-2', viewer: () => 'adrian' };

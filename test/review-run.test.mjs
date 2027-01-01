@@ -578,11 +578,16 @@ test('the round cap with extraRounds off: the last round goes to the final stage
 
 test('a round limit after a clean last round records no review-rounds lesson; one with open findings or failing evidence does', async (t) => {
   const roundsLessons = (r) => lessons(inboxPath(r.project, loadConfig(r.project).config)).filter((each) => each.key === 'review-rounds');
-  const at = async (findings) => {
+  // `verdict`: the reviewer's answer on the flow's one invariant; `holds` signs it, `violated` leaves it open with no finding.
+  const at = async (findings, verdict = 'holds') => {
+    // process-proof: the cap stands on a fix pushed as a real commit that no round reviewed.
     const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 1, extraRounds: 'off' }, review: { flows: { booking: { files: ['src/booking/**'] } } } }, change: (write) => write('src/booking/a.js', '1\n') });
     const first = await r.step({ exec: clean });
     assert.equal(first.status, 'dispatch');
-    recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'code-reviewer', findings, fixed: 0 });
+    const verdictsText = JSON.stringify([{ flow: 'booking', invariant: 'unspecified', verdict, evidence: 'src/booking/a.js:1', ...(verdict === 'violated' ? { reason: 'it books twice' } : {}) }]);
+    recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'code-reviewer', findings, fixed: 0, verdictsText });
+    // The step on the reviewed head: a violated invariant or an open finding stops it at the cap, which keeps that round's cause.
+    assert.equal((await r.step({ exec: clean })).status, findings || verdict !== 'holds' ? 'round_limit' : 'received');
     // A fix pushed after the one round: no round is left to review it, so the cap stands on the last round's cause.
     r.write('src/booking/a.js', '2\n');
     r.commit();
@@ -595,15 +600,22 @@ test('a round limit after a clean last round records no review-rounds lesson; on
   const open = await at(1);
   assert.deepEqual([open.printed.code, open.printed.out.status, open.cap.counted], [4, 'round_limit', 1]);
   assert.equal(roundsLessons(open.r).length, 1, 'an open finding at the cap is one lesson');
+  const violated = await at(0, 'violated');
+  assert.deepEqual([violated.printed.code, violated.printed.out.status, violated.cap.counted, violated.cap.unsigned], [4, 'round_limit', 0, ['booking']]);
+  assert.equal(roundsLessons(violated.r).length, 1, 'a violated invariant alone, with no finding, is one lesson');
   // The other causes, from the cause alone: failing checks, removed tests, an unknown count, no cause, and the bot.
   const none = { counted: 0, checks_failing: 0, tests_removed: [], bot: false };
   assert.equal(capStillOpen({ cap: none }), false);
   assert.equal(capStillOpen({ cap: { ...none, checks_failing: 1 } }), true, 'failing checks');
   assert.equal(capStillOpen({ cap: { ...none, tests_removed: ['booking'] } }), true, 'removed tests');
   assert.equal(capStillOpen({ cap: { ...none, counted: null } }), true, 'an unknown count');
+  assert.equal(capStillOpen({ cap: { ...none, flows: ['booking'] } }), true, 'a violated invariant alone, with no finding counted');
+  assert.equal(capStillOpen({ cap: { ...none, flows: [], unsigned: ['booking'] } }), true, 'a flow the carried cause left unsigned');
+  assert.equal(capStillOpen({ cap: { ...none, flows: [], unsigned: ['booking'], reconstructed: true } }), false, 'a rebuilt cause, every flow unsigned by construction');
   assert.equal(capStillOpen({}), true, 'no cause');
   assert.equal(capStillOpen({ cap: { ...none, bot: true }, bot: { signal: { kind: 'review' } } }), true, 'the bot stopped on an answer that is not clean');
   assert.equal(capStillOpen({ cap: { ...none, bot: true }, bot: { signal: { kind: 'comment', clean: true } } }), false, 'the bot`s last answer was clean');
+  assert.equal(capStillOpen({ cap: { ...none, bot: true }, bot: { signal: { kind: 'review', state: 'APPROVED', line_comments: 0 } } }), false, 'an approval with no inline comment is clean');
 });
 
 // A pull request at its round cap on head `capped`, one open finding on its agent pass, its flow unsigned.

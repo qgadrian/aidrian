@@ -256,7 +256,8 @@ A signal with target `plugin` lands in the [plugin's inbox](#the-plugins-inbox).
   With `telemetry.enabled` or `telemetry.hookDenies` off, such a session leaves no row either, though the agent still sees each refusal.
 - **`aidrian pr await-review --request` or `aidrian pr review` stops at the round limit while the last round still had open work**,
   config.json `github.maxReviewRounds`. Key `review-rounds`; P2, `project`.
-  Open work is an open or uncounted finding, a failing check, a removed test, or a review bot answer that was not clean.
+  Open work is an open or uncounted finding, a failing check, a removed test, a flow whose invariants are not all held,
+  or a review bot answer that was not clean; an approving bot review with no inline comment is clean.
   A last round that came back clean records nothing, though the command still stops with `round_limit` and exit 4.
   It stays quiet: it fires once per pull request and round count, and a re-run at the same count adds nothing.
 - **A tool runs on a server the [tracker](config.md#tracker) lists name, and neither list names the tool.**

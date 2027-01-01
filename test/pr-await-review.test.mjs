@@ -1307,6 +1307,8 @@ test('runAwaitReview: a round limit after a clean last bot round records no less
   assert.deepEqual([printed.status, printed.signal?.clean], ['round_limit', true], 'the cap stands as before, on a clean last answer');
   assert.deepEqual(all(), [], 'the clean last round leaves the inbox empty');
   assert.deepEqual([lastBotRoundOpen(null), lastBotRoundOpen({ kind: 'review' }), lastBotRoundOpen({ kind: 'comment', clean: true })], [true, true, false]);
+  const approval = { kind: 'review', state: 'APPROVED', line_comments: 0 };
+  assert.deepEqual([lastBotRoundOpen(approval), lastBotRoundOpen({ ...approval, line_comments: 1 }), lastBotRoundOpen({ kind: 'thumbs_up' })], [false, true, false], 'an approval with no inline comment is clean, as the review stage reads it');
 });
 
 test('latestBotSignal: a draft`s clean receipt, or a card with nothing unresolved on its commit, is a clean comment; other comments are not', () => {

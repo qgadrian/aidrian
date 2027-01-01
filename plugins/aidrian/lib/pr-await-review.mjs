@@ -690,8 +690,13 @@ async function botRevalidate({ project, config, forge, base, record, reviewer, e
   return true;
 }
 
+// Whether a bot answer (latestBotSignal) leaves nothing open: a 👍, a clean comment, or an approving review with no
+// inline comment, as the bot history reads it (extension.mjs botRounds). The review stage records a pass by it (stages.mjs recordBot).
+export const cleanBotAnswer = (signal) => signal?.kind === 'thumbs_up' || (signal?.kind === 'comment' && signal.clean === true)
+  || (signal?.kind === 'review' && signal.state === 'APPROVED' && !(signal.line_comments >= 1));
+
 // Whether the bot's last answer may still hold work: anything but a clean one, no answer at all included.
-export const lastBotRoundOpen = (signal) => signal?.clean !== true;
+export const lastBotRoundOpen = (signal) => !cleanBotAnswer(signal);
 
 // The CLI body: prints the result JSON and returns its exit code; a usage or gh error prints one line and returns 1.
 // At round_limit after a last bot round that was not clean, `project` gets a lesson; `deps` replaces awaitReview's forge, clock, and sleep, and `env`, in tests.

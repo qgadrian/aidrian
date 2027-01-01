@@ -465,9 +465,12 @@ function finish(s, status, extra, flows = extra.flows) {
 }
 
 // Whether a round_limit's cap cause (capCause) still shows work, so the review-rounds lesson is worth recording: no cause
-// or an unknown count is open, and only a last round with nothing counted, failing, removed, or an unclean bot goes quiet.
+// or an unknown count is open, and only a last round with nothing counted, failing, removed, no flow left unheld or
+// carried unsigned, and no unclean bot goes quiet. A `reconstructed` cause lists every flow unsigned by construction,
+// with no flow evidence of its round, so its `unsigned` says nothing either way.
 export const capStillOpen = ({ cap, bot } = {}) => !isObject(cap) || cap.counted !== 0 || cap.checks_failing > 0
-  || (cap.tests_removed?.length ?? 0) > 0 || (cap.bot === true && lastBotRoundOpen(bot?.signal));
+  || (cap.tests_removed?.length ?? 0) > 0 || (cap.flows?.length ?? 0) > 0
+  || (cap.reconstructed !== true && (cap.unsigned?.length ?? 0) > 0) || (cap.bot === true && lastBotRoundOpen(bot?.signal));
 
 // The CLI body of `aidrian pr review [PR] [--with-bot] [--max-rounds N] [--timeout-sec S] [--quota-fallback agent:NAME|human] [--repo OWNER/NAME]`:
 // prints the step's JSON, returns its exit code. `--repo` names the repository of PR, which then must be given, in place

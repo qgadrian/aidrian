@@ -31,7 +31,7 @@ import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { FLOW_ID, NAME } from './config.mjs';
 import { fileAt } from './diff.mjs';
-import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
+import { blocks, BODY_ACCEPTED, FINDING_STATES, GROUPS, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
 import { DEPTHS, ONLY_NON_BEHAVIOUR } from './plan.mjs';
 
 // The words that report a withholding, whatever matched: never the matched text, its pattern, or the list it is on.
@@ -431,8 +431,15 @@ const FIXED_KEYS = new Set([
   'already_ruled', 'attested', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
   'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
-  'support', 'inputs', 'backers', 'pre_existing', 'exec', 'cites',
+  'support', 'inputs', 'backers', 'pre_existing', 'exec',
 ]);
+// A finding's own `cites`, the one key that is fixed only where a finding holds it (recordedFindings): a pass's `list`,
+// `ruled`, or `carried`, a round's `findings`, or the index. Anywhere else it is data, such as a flow named `cites`
+// under `signoffs`, and goes through the text checks as any other name. `at` is the object's path from the record.
+const CITES = 'cites';
+const isFindingAt = (at) => (at.length === 2 && at[0] === 'index')
+  || (at.length === 4 && at[0] === 'rounds' && at[2] === 'findings')
+  || (at.length === 4 && at[0] === 'passes' && GROUPS.includes(at[2]));
 // What a finding's `cites` becomes on a copy that cannot post the citation's text: a word that is still a citation to
 // every reader (findings.mjs droppedLow, finding-disposition.mjs), so a machine that builds on the copy never reads a
 // cited low as uncited and clears it by a body line. The text is what may be private, never that the finding cites a rule.
@@ -484,14 +491,14 @@ function withoutEvidence(state) {
   return view;
 }
 const EVIDENCE_KEYS = new Set(['verdict', 'verdict_sha256', 'judge', 'session']);
-const keyAllowed = (key, checker) => FIXED_KEYS.has(key) || checker.allows(key);
+const keyAllowed = (key, checker, at) => FIXED_KEYS.has(key) || (key === CITES && isFindingAt(at)) || checker.allows(key);
 
 // The whole record, less every string and every data-bearing key the full checks withhold (G2), each counted.
-function privateCopy(value, checker, counter) {
+function privateCopy(value, checker, counter, at = []) {
   if (typeof value === 'string') return checker.allows(value) ? value : undefined;
   if (Array.isArray(value)) {
-    return value.flatMap((each) => {
-      const kept = privateCopy(each, checker, counter);
+    return value.flatMap((each, i) => {
+      const kept = privateCopy(each, checker, counter, [...at, i]);
       if (kept === undefined) {
         counter.n += 1;
         return [];
@@ -505,7 +512,7 @@ function privateCopy(value, checker, counter) {
     // `released` (findings.mjs endReleased), `adopted`, `evidenceWithheld`, and `notesWithheld` (fillWithheld) are this
     // machine's own marks: no copy posts them.
     if (MARKS.has(key)) continue;
-    let kept = keyAllowed(key, checker) ? privateCopy(each, checker, counter) : undefined;
+    let kept = keyAllowed(key, checker, at) ? privateCopy(each, checker, counter, [...at, key]) : undefined;
     // A slice's report to the cross pass is posted whole or not at all: one with a string withheld is left out, so
     // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the
     // files a ruling covers: from part of the list, it would carry over a push to a file left out.
@@ -517,7 +524,7 @@ function privateCopy(value, checker, counter) {
     if (kept === undefined) counter.n += 1;
     else out[key] = kept;
   }
-  return judgeKept(value, out);
+  return judgeKept(value, out, at);
 }
 const MARKS = new Set(['released', 'adopted', 'evidenceWithheld', 'notesWithheld']);
 const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'covered']);
@@ -541,9 +548,9 @@ export const NO_JUDGE = 'no judge, recorded by the session itself';
 // reason or another free text beside it, and a machine that reads the copy still knows who recorded the verdict. It is no promise about the comment, whose own check reads every visible line
 // and drops the line whose wording a rule matches, as it drops any line it matches.
 export const SESSION_VERDICT = 'session:';
-function judgeKept(source, out) {
+function judgeKept(source, out, at) {
   // Past every text check, as the judge's markers are: a copy that lost the citation's text still says the finding cites one.
-  if (cited(source.cites) && !cited(out.cites)) out.cites = CITES_WITHHELD;
+  if (isFindingAt(at) && cited(source.cites) && !cited(out.cites)) out.cites = CITES_WITHHELD;
   if (typeof source.by === 'string' && source.by.startsWith(JUDGE_RULING) && typeof out.by !== 'string') out.by = JUDGE_RULING;
   // The same for a merge-guard verdict's judge, which is the one `judge` any copy sees as a string: a stand-in judge's
   // is gone by here (withoutEvidence) and an extension's is an object. A text check a project configured may match the
@@ -570,11 +577,11 @@ const judgeMarker = (value) => {
 
 // The allowlisted copy, every string and every data-bearing key of it through every text check, as a backstop (G1): a
 // path or a defined name can match a configured pattern or a private word too.
-function allChecked(value, checker, counter) {
+function allChecked(value, checker, counter, at = []) {
   if (typeof value === 'string') return checker.allows(value) ? value : undefined;
   if (Array.isArray(value)) {
-    return value.flatMap((each) => {
-      const kept = allChecked(each, checker, counter);
+    return value.flatMap((each, i) => {
+      const kept = allChecked(each, checker, counter, [...at, i]);
       if (kept === undefined) counter.n += 1;
       return kept === undefined ? [] : [kept];
     });
@@ -582,11 +589,11 @@ function allChecked(value, checker, counter) {
   if (!isObject(value)) return value;
   const out = {};
   for (const [key, each] of Object.entries(value)) {
-    const kept = keyAllowed(key, checker) ? allChecked(each, checker, counter) : undefined;
+    const kept = keyAllowed(key, checker, at) ? allChecked(each, checker, counter, [...at, key]) : undefined;
     if (kept === undefined) counter.n += 1;
     else out[key] = kept;
   }
-  return judgeKept(value, out);
+  return judgeKept(value, out, at);
 }
 
 // The allowlist (R1): one table, as code. Every key a function below does not name is left out and counted; a slice that

@@ -356,6 +356,27 @@ test('a shared copy keeps a cited exec low cited, with or without the citation\'
   }
 });
 
+test('only a finding\'s own cites passes the text checks as a fixed key: a flow named cites under signoffs is checked as a name', () => {
+  const cites = 'docs/rules.md#errors';
+  const signoff = { head: 'a'.repeat(40), at: '2026-01-01T00:00:00.000Z' };
+  const state = {
+    ...emptyState(7, 'o/r'), ...execResult([{ ...DROPPED, id: 'R1-1', cites }]), index: { 'R1-1': { ...DROPPED, id: 'R1-1', cites } },
+    signoffs: { cites: signoff }, invariants: { items: [{ flow: 'cites', invariant: 'paid' }] },
+  };
+  const withholding = { allows: (value) => !/cites|rules\.md/u.test(String(value)) };
+  const copies = [
+    ['a private copy', postedCopy(state, { reading: { visibility: 'PRIVATE', inside: true }, checker: withholding }).copy],
+    ['a public copy', postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: withholding, names: [] }).copy],
+  ];
+  for (const [how, copy] of copies) {
+    assert.equal(copy.signoffs?.cites, undefined, `${how}: the flow the text rule withholds is left out`);
+    assert.equal(copy.index['R1-1'].cites, 'withheld', `${how}: the finding still says it cites a rule`);
+    assert.equal(droppedLow(copy.index['R1-1']), false, `${how}: so it stays cited`);
+  }
+  const allowing = postedCopy(state, { reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: () => true } }).copy;
+  assert.deepEqual(allowing.signoffs.cites, signoff, 'a text check that allows the name keeps the sign-off');
+});
+
 test('the review step: an exec dropped low marked security stays fix_required with its line in the body', async (t) => {
   // process-proof: the step's own recordFindings must keep the security mark through a reused result on a real head.
   const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });

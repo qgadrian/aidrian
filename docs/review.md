@@ -1534,7 +1534,9 @@ in any round, with `cost` `bounded` when it is left out:
 - `fix_now`: the finding blocks, as one with no axes does, and needs a fix.
 - `drop_unless_cited`: the finding blocks until round N, unless a residual line of the body,
   `<title> (<file>): <why>` with the engine's title, names it ([Findings one by one](#findings-one-by-one)).
-  A security finding of any severity, low included, or a `fix_now` finding, still needs a fix, and no body line names it.
+  A security finding of any severity, low included, still needs a fix, and no body line names it. So does a `fix_now`
+  finding from an exec reviewer or with no reviewer's `accepted`; an itemized one its reviewer recorded `accepted`
+  clears by a body line.
 
 The table rules this way only on a finding of `medium` severity or lower that is no security finding: not `critical` or
 `high`, no `security` flag, and on no pass the head's plan holds to the security reviewer, the rule a residual line of
@@ -1604,7 +1606,9 @@ project rule or documented anti-pattern, which `aidrian pr disposition --cites <
 finding is a residual, cited or not. An exec reviewer's low finding the table gives `drop_unless_cited` on its own axes
 blocks until round N, or until a residual line of the body names it ([The reviewer's axes](#the-reviewers-axes),
 [Findings one by one](#findings-one-by-one)); one that cites a written rule is `fix_now`, and never clears that way.
-A security finding of any severity, low included, or a `fix_now` finding, still needs a fix, and no body line names it.
+A security finding of any severity, low included, still needs a fix, and no body line names it. So does a `fix_now`
+finding, a cited low included, from an exec reviewer or with no reviewer's `accepted`; an itemized one its reviewer
+recorded `accepted` clears by a body line ([Findings one by one](#findings-one-by-one)).
 
 Two routes still keep a small gap out of the pull request: the `pr-review` skill's `pre_existing`, for a failure that also
 happens at the base, and the `issue-implement` skill's new issue, for work found outside the issue's scope.
@@ -2804,7 +2808,9 @@ which the review step alone writes, are kept from the comment.
   filtering omits the entire receipt, even if the remaining object would look valid.
   A finding's `cites` whose text a check withholds posts as `"withheld"`, and the copy that is not private always posts
   that word: each copy says a finding cites a rule, never which, so a machine that builds on it never reads a cited low
-  as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)).
+  as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)). Only a finding's own `cites` key
+  skips the text checks that read a key as a name; the same word elsewhere, such as a flow named `cites` under
+  `signoffs`, is checked as any other name.
 - **Not private.** The copy holds only the engine's own keys, each value only when it has the shape of its key (a SHA,
   a date, a count, a word the engine defines, a defined name, a tracked path): no title, body, evidence, reason, note,
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra

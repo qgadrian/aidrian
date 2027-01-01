@@ -1376,7 +1376,7 @@ test('the posted copy: twins of a security finding post no place, in their own e
     const { copy } = postedCopy(state, { reading, checker: checker(), root, names: [] });
     const all = [...Object.values(copy.passes).flatMap((result) => result.list), ...copy.rounds.flatMap((round) => round.findings)];
     assert.ok(all.every((each) => each.file === undefined && each.line === undefined && each.security === true), `${label}: ${JSON.stringify(all)}`);
-    assert.deepEqual(copy.extensions[0].signals.evidence.looping.map((entry) => [entry.id, entry.file, entry.line]), [[undefined, undefined, undefined], ['R9-9', undefined, undefined]], `${label}: a looping entry of a security finding is left out, and one with no id, or whose id names no finding, posts no place`);
+    assert.deepEqual(copy.extensions[0].signals.evidence.looping.map((entry) => [entry.id, entry.file, entry.line]), [['R9-9', undefined, undefined]], `${label}: a looping entry of a security finding, or with no id, is left out, and one whose id names no finding posts no place`);
     assert.equal(copy.extensions[0].signals.evidence.drifting[0].file, undefined, `${label}: nor in a drifting one`);
     // The security findings' file, which no pass's file list names, is nowhere in what any write posts (J1).
     for (const [how, body] of writes(state, head, { reading, checker: checker(), root, names: [] })) assert.ok(!body.includes('src/b.js') && !JSON.stringify(stateFromComment(body, 7)).includes('src/b.js'), `${label}, ${how}`);

@@ -174,6 +174,22 @@ function createdRows(call, folder, folders, hosts, links) {
     .map(({ repo, number }) => ({ kind: 'created', repo, number, branch: null, cwd: folder }));
 }
 
+// A create's row when its output links none it may record: its head, the branch `--head` names, else the folder's
+// current branch, in the repository a touched call's would be (touchedRows), an `<owner>:` head in that owner's. The
+// snapshot resolves the branch to its pull request. Only for a create the host saw exit 0 as the line's last command,
+// so the exit is its own and no later command, such as a `git checkout`, moved the branch read after the line.
+function createdBranchRows(call, entry, folder, context) {
+  const { folders, forge, reader, entries, command, exitZero } = context;
+  const { head } = call;
+  if (exitZero !== true || head === false || entries.filter(({ line }) => line === command).at(-1) !== entry) return [];
+  const declared = declaredRepos(folders, folder, forge.hosts);
+  const base = call.repo ?? (declared.length === 1 ? declared[0] : null);
+  const branch = head?.branch ?? folders.branch(folder);
+  if (!base || !branch || (head?.owner && !reader.headRepository)) return [];
+  const repo = head?.owner ? reader.headRepository(base, head.owner) : base;
+  return [{ kind: 'created', repo, number: null, branch, cwd: folder }];
+}
+
 // The bounded tail of a call's output, its first line dropped when the cut fell inside it.
 export function outputTail(output) {
   if (output.length <= OUTPUT_TAIL) return output;
@@ -245,7 +261,10 @@ function entryRows(entry, index, folder, context) {
   if (isPush(entry)) return pushedRows(folder, folders, context.now);
   if (changers.some((other) => other !== entry)) return [];
   const call = reader.readCall(entry.invocation, env);
-  if (call?.kind === 'created') return printsAlone(context.entries, entry, context.command) ? createdRows(call, folder, folders, forge.hosts, links) : [];
+  if (call?.kind === 'created') {
+    const linked = printsAlone(context.entries, entry, context.command) ? createdRows(call, folder, folders, forge.hosts, links) : [];
+    return linked.length ? linked : createdBranchRows(call, entry, folder, context);
+  }
   if (call?.kind === 'touched') return call.target === null && index < context.lastHeadMove ? [] : touchedRows(call, folder, folders, forge.hosts, reader);
   return [];
 }
@@ -256,8 +275,9 @@ function entryRows(entry, index, folder, context) {
 // readers by id, each with `readCall(invocation, env)`, `createdChanges(output)`, and `variables`, the environment
 // names its command reads. A line that changes a variable git reads its repository or config from, or reads a shell
 // file into the shell (`source`, `.`), which may set any, records nothing.
+// `exitZero` is whether the host reported the line exited 0, which a create's branch row needs (createdBranchRows).
 // `read` runs git, which a test may replace, and `now` is the time a push's record is read against (PUSH_WINDOW_MS).
-export function ledgerRows({ command, cwd, output = null, env = {}, forge, readers, agentId = null, at = new Date().toISOString(), now = Date.now(), read = runGit }) {
+export function ledgerRows({ command, cwd, output = null, exitZero = false, env = {}, forge, readers, agentId = null, at = new Date().toISOString(), now = Date.now(), read = runGit }) {
   const reader = forge && Object.hasOwn(readers ?? {}, forge.id) ? readers[forge.id] : null;
   if (typeof command !== 'string' || typeof cwd !== 'string' || !reader || !Array.isArray(forge.hosts)) return [];
   const entries = walkCommands(command, cwd);
@@ -267,7 +287,7 @@ export function ledgerRows({ command, cwd, output = null, env = {}, forge, reade
   // The commands that may change a variable the reader's command reads: one pass, so a long line costs linear time.
   const variables = reader.variables ?? [];
   const changers = entries.filter(({ invocation }) => variables.some((name) => changesVariable(invocation, name)));
-  const context = { folders, forge, reader, env, changers, entries, command, now, lastHeadMove: entries.findLastIndex(movesHead), links: () => (links ??= typeof output === 'string' ? reader.createdChanges(outputTail(output)) : []) };
+  const context = { folders, forge, reader, env, changers, entries, command, now, exitZero, lastHeadMove: entries.findLastIndex(movesHead), links: () => (links ??= typeof output === 'string' ? reader.createdChanges(outputTail(output)) : []) };
   const known = knownFolders(command, cwd, entries);
   const found = entries.flatMap((entry, index) => (known[index] ? entryRows(entry, index, known[index], context) : []));
   const agent = typeof agentId === 'string' && SESSION_ID.test(agentId) ? agentId : null;

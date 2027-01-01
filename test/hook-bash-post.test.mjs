@@ -105,6 +105,8 @@ async function rows(command, options = {}, env = {}) {
 const row = (kind, repoPath, { number = null, branch = null, cwd = OWN, host = 'github.com' } = {}) =>
   ({ agentId: null, kind, forge: 'github', host, path: repoPath, number, branch, cwd });
 const created = (repoPath, number, cwd = OWN) => row('created', repoPath, { number, cwd });
+// A create whose output links none it may record: its head branch, which the snapshot resolves.
+const createdHead = (repoPath, branch = 'feat/ledger', cwd = OWN) => row('created', repoPath, { branch, cwd });
 const pushed = (repoPath, branch, cwd = OWN) => row('pushed', repoPath, { branch, cwd });
 const touched = (repoPath, fields, cwd = OWN) => row('touched', repoPath, { ...fields, cwd });
 const URL_OF = (repoPath, n) => `https://github.com/${repoPath}/pull/${n}`;
@@ -132,8 +134,8 @@ test('gh pr create records the pull request its stdout links, with the forge id,
 
 test('a created row comes only from a line that is exactly a pull request URL of a remote of the call`s folder', async () => {
   assert.deepEqual(await rows('gh pr create --fill', { stdout: `${URL_OF('acme/widgets', 12)}\n${URL_OF('other/repo', 9)}\n` }), [created('acme/widgets', 12)], 'other/repo is no remote of the folder');
-  assert.deepEqual(await rows('gh pr create --fill', { stdout: `see ${URL_OF('acme/widgets', 12)}\n${URL_OF('acme/widgets', 13)}/files\n` }), []);
-  assert.deepEqual(await rows('gh pr create --fill', { stdout: 'https://gitlab.com/acme/widgets/pull/4\nhttps://git.example.test/acme/widgets/pull/5\n' }), []);
+  assert.deepEqual(await rows('gh pr create --fill', { stdout: `see ${URL_OF('acme/widgets', 12)}\n${URL_OF('acme/widgets', 13)}/files\n` }), [createdHead('acme/widgets')], 'no link: the head branch');
+  assert.deepEqual(await rows('gh pr create --fill', { stdout: 'https://gitlab.com/acme/widgets/pull/4\nhttps://git.example.test/acme/widgets/pull/5\n' }), [createdHead('acme/widgets')]);
   assert.deepEqual(await rows('gh pr create --fill', { stdout: `${URL_OF('acme/widgets', 12)}\r\n` }), [created('acme/widgets', 12)]);
   assert.deepEqual(await rows(`echo ${URL_OF('acme/widgets', 12)}`, { stdout: `${URL_OF('acme/widgets', 12)}\n` }), [], 'output is read only for gh pr create');
 });
@@ -145,11 +147,12 @@ test('gh pr create --dry-run creates nothing, so a link in its preview body reco
 
 test('a created row comes only from a line whose one printing command is gh pr create, after a cd or variable assignments', async () => {
   const link = `${URL_OF('acme/widgets', 9)}\n`;
+  // The link is not the create's own: no number. A create that is the line's last command, whose exit is its own, records its head branch.
   assert.deepEqual(await rows(`gh pr create --fill && echo ${URL_OF('acme/widgets', 9)}`, { stdout: link }), [], 'an echoed link of an allowed repository');
-  assert.deepEqual(await rows(`echo ${URL_OF('acme/widgets', 9)}; gh pr create --fill`, { stdout: link }), [], 'a command before it');
-  assert.deepEqual(await rows(`git -C ${OWN} status; gh pr create --fill`, { stdout: link }), [], 'a command before it that may print a link');
+  assert.deepEqual(await rows(`echo ${URL_OF('acme/widgets', 9)}; gh pr create --fill`, { stdout: link }), [createdHead('acme/widgets')], 'a command before it');
+  assert.deepEqual(await rows(`git -C ${OWN} status; gh pr create --fill`, { stdout: link }), [createdHead('acme/widgets')], 'a command before it that may print a link');
   assert.deepEqual(await rows('gh pr create --fill | tee log', { stdout: link }), [], 'a pipe');
-  assert.deepEqual(await rows(`gh pr create --body "$(echo ${URL_OF('acme/widgets', 9)} >&2)" --fill`, { stdout: link }), [], 'a substitution that prints');
+  assert.deepEqual(await rows(`gh pr create --body "$(echo ${URL_OF('acme/widgets', 9)} >&2)" --fill`, { stdout: link }), [createdHead('acme/widgets')], 'a substitution that prints');
   assert.deepEqual(await rows('X=1; gh pr create --fill', { stdout: link }), [created('acme/widgets', 9)], 'a bare assignment');
   assert.deepEqual(await rows(`cd ${OWN} && GH_REPO=acme/widgets gh pr create --body "$(cat <<'EOF'\nWhy\nEOF\n)" --fill`, { stdout: link }), [created('acme/widgets', 9)], 'a cd and a heredoc body');
 });
@@ -171,7 +174,7 @@ test('a leading cd that ; or a newline ends counts as one && ends when it cannot
   } finally {
     chmodSync(shut, 0o700);
   }
-  assert.deepEqual(await rows(`cd ${OTHER}; echo ${URL_OF('acme/other', 9)}; gh pr create --fill`, { stdout: link }), [], 'a command after the cd that may print');
+  assert.deepEqual(await rows(`cd ${OTHER}; echo ${URL_OF('acme/other', 9)}; gh pr create --fill`, { stdout: link }), [createdHead('acme/other', 'main', OTHER)], 'a command after the cd that may print: no number');
   // A cd that can fail on a part of its segment other than its folder, or that runs outside this shell.
   for (const lead of [`cd ${OTHER} <${gone}; `, `cd ${gone}/../other; `, `f() { cd ${OTHER}; }; `, `coproc cd ${OTHER}; `,
     `cd ${OTHER} 999999999<<EOF; `, `cd ${OTHER}\r; `, `cd ${OTHER}\u00a0; `]) {
@@ -184,7 +187,7 @@ test('in a fork checkout, gh pr create printing the parent`s URL records the par
 });
 
 test('with -R or GH_REPO, the created URL`s repository must equal it', async () => {
-  assert.deepEqual(await rows('gh pr create -R acme/other --fill', { stdout: `${URL_OF('acme/widgets', 12)}\n` }), []);
+  assert.deepEqual(await rows('gh pr create -R acme/other --fill', { stdout: `${URL_OF('acme/widgets', 12)}\n` }), [createdHead('acme/other')], 'no number; the head branch in acme/other');
   assert.deepEqual(await rows('gh pr create -R acme/other --fill', { stdout: `${URL_OF('acme/other', 2)}\n` }), [created('acme/other', 2)]);
   assert.deepEqual(await rows('GH_REPO=acme/other gh pr create --fill', { stdout: `${URL_OF('acme/other', 3)}\n` }), [created('acme/other', 3)]);
   assert.deepEqual(await rows('gh pr create --fill', { stdout: `${URL_OF('acme/other', 4)}\n` }, { GH_REPO: 'acme/other' }), [created('acme/other', 4)]);
@@ -198,7 +201,7 @@ test('the call`s folder is the one a cd before it names, and a folder the shell 
 
 test('only the last 64 KB of the output is read', async () => {
   const filler = `${'x'.repeat(70 * 1024)}\n`;
-  assert.deepEqual(await rows('gh pr create --fill', { stdout: `${URL_OF('acme/widgets', 12)}\n${filler}` }), []);
+  assert.deepEqual(await rows('gh pr create --fill', { stdout: `${URL_OF('acme/widgets', 12)}\n${filler}` }), [createdHead('acme/widgets')], 'the link is cut: the head branch');
   assert.deepEqual(await rows('gh pr create --fill', { stdout: `${filler}${URL_OF('acme/widgets', 12)}\n` }), [created('acme/widgets', 12)]);
 });
 
@@ -542,8 +545,8 @@ function pushedCommon(refs) {
   }
   return common;
 }
-const unit = (command, cwd, read, output = null) =>
-  ledgerRows({ command, cwd, output, forge: forgeFor(cwd), readers: { [githubCalls.FORGE]: githubCalls }, read, at: 'T' }).map(({ at, ...each }) => each);
+const unit = (command, cwd, read, output = null, exitZero = false) =>
+  ledgerRows({ command, cwd, output, exitZero, forge: forgeFor(cwd), readers: { [githubCalls.FORGE]: githubCalls }, read, at: 'T' }).map(({ at, ...each }) => each);
 const ORIGIN = { origin: 'https://github.com/acme/widgets.git' };
 
 test('a row`s cwd is absolute within 1,024 bytes', () => {
@@ -609,6 +612,39 @@ test('a gh pr call with no target records nothing when a later command on the li
   for (const after of ['git switch main', 'git checkout main', 'git -C /w worktree add ../x main']) assert.deepEqual(unit(`gh pr view && ${after}`, '/w', read), [], after);
   assert.deepEqual(unit('git switch feat && gh pr view', '/w', read), [touched('acme/widgets', { branch: 'feat' }, '/w')], 'a move before it');
   assert.deepEqual(unit('gh pr view 3 && git switch main', '/w', read), [touched('acme/widgets', { number: 3 }, '/w')], 'a target');
+});
+
+test('a create that exited 0 with no link it may record writes a created row of its head branch', () => {
+  const { read } = fakeGit(ORIGIN);
+  const quiet = 'Creating draft pull request for feat into main in acme/widgets\n';
+  const create = (command, exitZero = true) => unit(command, '/w', read, quiet, exitZero);
+  assert.deepEqual(create('gh pr create --draft --fill'), [createdHead('acme/widgets', 'feat', '/w')], 'the folder`s current branch');
+  assert.deepEqual(create('gh pr create --draft --head fix/x --fill'), [createdHead('acme/widgets', 'fix/x', '/w')], '--head');
+  assert.deepEqual(create('gh pr create -H fix/y --head=fix/z --fill'), [createdHead('acme/widgets', 'fix/z', '/w')], 'the last of -H and --head=');
+  assert.deepEqual(create('gh pr create --head me:fix/x --fill'), [createdHead('me/widgets', 'fix/x', '/w')], 'an owner`s head is in that owner`s fork');
+  assert.deepEqual(create('git push -u origin HEAD && gh pr create --draft --fill'), [createdHead('acme/widgets', 'feat', '/w')], 'after a push on the line');
+  assert.deepEqual(unit('gh pr create --fill', '/w', read, `${URL_OF('acme/widgets', 12)}\n`, true), [created('acme/widgets', 12, '/w')], 'a link it may record: the number alone');
+  assert.deepEqual(create('gh pr create --fill', false), [], 'a create the host saw fail, or reports no exit for');
+  assert.deepEqual(create('gh pr create --fill && git checkout main'), [], 'a checkout after it moves the branch read after the line');
+  assert.deepEqual(create('gh pr create --fill; echo done'), [], 'a later command`s exit is the line`s');
+  assert.deepEqual(create('gh pr create --head 12 --fill'), [], 'a head the reader cannot read as a branch');
+  assert.deepEqual(unit('gh pr create --fill', '/w', fakeGit({ origin: ORIGIN.origin, upstream: 'https://github.com/acme/parent.git' }).read, quiet, true), [], 'two repositories and no -R: none to name');
+});
+
+test('an OpenCode create that printed no link records its head branch, and a failed one records none', async () => {
+  const fixture = JSON.parse(readFileSync(path.join(ROOT_DIR, 'test/fixtures/hosts/opencode/bash-post.json'), 'utf8'));
+  const env = { PATH: ENV.PATH, HOME: ROOT, XDG_STATE_HOME: STATE, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...fixture.env, CLAUDECODE: '' };
+  const call = async (exitCode) => {
+    const session = nextSession();
+    const response = { ...fixture.post.tool_response, output: { output: 'Creating draft pull request for feat/ledger into main in acme/widgets\n', exitCode } };
+    await runHook({ ...fixture.post, session_id: session, cwd: OWN, tool_response: response }, env);
+    return ledgerFiles(session).flatMap((file) => readFileSync(file, 'utf8').trim().split('\n')).map((line) => {
+      const { at, ...each } = JSON.parse(line);
+      return each;
+    });
+  };
+  assert.deepEqual(await call(0), [createdHead('acme/widgets')]);
+  assert.deepEqual(await call(1), [], 'exit 1');
 });
 
 test('a line that reads a shell file into the shell, or runs cd through builtin, records nothing', async () => {

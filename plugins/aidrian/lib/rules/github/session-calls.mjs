@@ -78,22 +78,43 @@ function targetOf(word) {
   return { branch: word.text };
 }
 
-// The head a `gh pr create` names with its last `-H` or `--head`: null for none, which is the current branch,
-// `{ branch }`, `{ branch, owner }` for `<owner>:<branch>`, or false for one the reader cannot read.
-function headOf(flags) {
-  const flag = flags.filter(({ name }) => name === '-H' || name === '--head').at(-1);
-  if (!flag) return null;
-  const target = flag.value === null ? UNREAD : targetOf(flag.value);
-  return target === UNREAD || target.branch === undefined ? false : target;
+// The options of `gh pr create` that may end it with exit 0 and no pull request, or that leave how it ends to a prompt,
+// an editor, or a browser: the browser preview, the editor, and a recovered run's answers.
+const UNSURE = new Set(['-w', '--web', '-e', '--editor', '--recover']);
+const FILLS = new Set(['-f', '--fill', '--fill-first', '--fill-verbose']);
+// Whether a `gh pr create` submits with no prompt and its options read as gh reads them: every option is a two-letter
+// `-x` or a `--name` with an optional `=value`, since an attached or grouped short option, such as `-f=T` or `-dw`, reads
+// otherwise here than in gh, and so may a value that starts with `-`; none is UNSURE, in any spelling or value; and it fills its text (FILLS) or gives both a title
+// and a body, which is when gh submits without asking (the create source's TitleProvided and BodyProvided).
+function submitsPlainly(args, flags) {
+  // A lone `-`, as `--body-file -` reads standard input, is a value.
+  const options = args.map(({ text }) => text).filter((text) => text.startsWith('-') && text !== '-');
+  if (options.some((text) => !/^-[A-Za-z]$/u.test(text) && !/^--[a-z][a-z-]*(=|$)/u.test(text))) return false;
+  const named = new Set(flags.map(({ name }) => name));
+  if ([...UNSURE].some((name) => named.has(name))) return false;
+  const titled = named.has('-t') || named.has('--title');
+  const bodied = ['-b', '--body', '-F', '--body-file'].some((name) => named.has(name));
+  return [...FILLS].some((name) => named.has(name)) || (titled && bodied);
 }
 
-// Whether a flag turns on `gh pr create`'s browser mode, `-w` or `--web`, whose `=false` alone turns it off: that mode
-// opens the compare page and exits 0 before anyone creates anything.
-const opensBrowser = ({ name, value }) => (name === '-w' || name === '--web') && value?.text !== 'false';
+// The head a branch row of a `gh pr create` may name (lib/session-prs.mjs createdBranchRows): false for a create that
+// does not submit plainly (submitsPlainly), or whose last `-H` or `--head` is no value the reader can read as a branch;
+// null for none, or an empty one, which gh reads as none; `{ branch, owner }` for `<owner>:<branch>`; else `{ branch }`,
+// its text as written, a number included, which the adapter's ref check judges.
+function headOf(args, flags) {
+  if (!submitsPlainly(args, flags)) return false;
+  const flag = flags.filter(({ name }) => name === '-H' || name === '--head').at(-1);
+  if (!flag) return null;
+  if (flag.value === null || unreadable(flag.value)) return false;
+  if (flag.value.text === '') return null;
+  const headed = OWNER_BRANCH.exec(flag.value.text);
+  if (headed) return isLogin(headed[1]) ? { branch: headed[2], owner: headed[1] } : false;
+  return flag.value.text.includes(':') ? false : { branch: flag.value.text };
+}
 
 // The ledger call of one invocation (shell-lex readInvocation), or null when it is none or the reader cannot read it:
 // `{ kind: 'created', repo, head }` for `gh pr create`, `head` as headOf reads it, none with `--dry-run`, which prints a
-// preview and creates nothing, or with `-w` or `--web` (opensBrowser), and
+// preview and creates nothing, and
 // `{ kind: 'touched', repo, target }` for `gh pr ready|edit|merge|checks|view|comment`, where `repo` is the repository `-R` or GH_REPO names as `{ host, path }`, or null when neither
 // does, and `target` the pull request named, as targetOf reads it, or null for the current branch's. `env` is the
 // hook's environment, which a session's commands inherit.
@@ -110,7 +131,7 @@ export function readCall({ program, args = [], environment = [] }, env = {}) {
   const flag = flags.filter(({ name }) => REPO.includes(name)).at(-1);
   const repo = flag ? repoValue(flag.value, environment, env) : ghRepo(environment, env);
   if (repo === UNREAD) return null;
-  if (verb === 'create') return flags.some(({ name }) => name === '--dry-run') || flags.some(opensBrowser) ? null : { kind: 'created', repo, head: headOf(flags) };
+  if (verb === 'create') return flags.some(({ name }) => name === '--dry-run') ? null : { kind: 'created', repo, head: headOf(args, flags) };
   const target = words[2] ? targetOf(words[2]) : null;
   if (target === UNREAD || target?.repo === UNREAD) return null;
   return { kind: 'touched', repo, target };

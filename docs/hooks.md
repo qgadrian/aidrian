@@ -253,9 +253,9 @@ it is the one host whose compact command takes them and whose `PreCompact` paylo
 OpenCode's native compaction callback supplies the same static text as summary context, whatever the session's start
 did, since the checklist needs no folder and no session read: a session the bridge cannot place, a child whose own
 folder is gone included, loses its start lines, never the summary's instructions. That is the callback the bridge
-registers for the checklist; a setup with no Node, or whose route list names no start or `PreCompact` route, such as
-one it cannot read, registers a notice-only callback for compaction instead when it has a notice or a `session.deleted`
-subscription, which carries the notices alone, and otherwise none.
+registers for the checklist; a setup that registers no checklist callback
+([when](providers/opencode.md#the-compaction-callback)) registers a notice-only callback instead, which carries the
+notices alone, or none.
 It receives no custom instructions and runs no blocking `PreCompact` script.
 
 ## Bash rules

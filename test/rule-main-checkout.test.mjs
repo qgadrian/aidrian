@@ -224,7 +224,8 @@ test('a quoted tilde names a folder called ~ in the shell folder', (t) => {
   const at = (command) => check(command, { cwd: repo, env: { HOME: base } });
   for (const command of ['rm -rf "~"', "rm -rf '~'", 'rm -rf \\~']) assert.doesNotMatch(at(command) ?? '', /holds the main checkout/u, command);
   assert.match(at('rm -rf ~') ?? '', /which holds the main checkout/u, 'an unquoted ~ is the home folder');
-  for (const command of ['echo x > "~/t.txt"', "cp src/app.js '~/t.txt'", 'tee \\~/t.txt', 'rm "~/t.txt"']) {
+  // A `.` folder or destination folds away under path.join, which would hand the quoted `~` the lead.
+  for (const command of ['echo x > "~/t.txt"', "cp src/app.js '~/t.txt'", 'tee \\~/t.txt', 'rm "~/t.txt"', 'ruby -C . -i -pe x "~/t.txt"', 'cp --parents "~/t.txt" .', 'rsync -aR "~/t.txt" .']) {
     assert.match(at(command) ?? '', /^Blocked: this command writes '~\/t\.txt', a tracked file/u, command);
   }
   assert.match(at('echo x > "~/$x"') ?? '', /a path built from a variable this rule cannot read/u, 'a quoted ~ before a variable');
@@ -254,6 +255,10 @@ test('a name joined to a quoted tilde destination or folder stays in the shell f
   }
   assert.match(at('ruby -C ~ -i -pe x app.js') ?? '', /writes 'src\/app\.js', a tracked file/u, 'an unquoted ~ folder is the home folder');
   assert.match(at('ruby -C ~ -C x -i -pe x ../app.js') ?? '', /writes 'src\/app\.js', a tracked file/u, 'an unquoted ~ before a chained -C');
+  // A `..` after `-C ~` climbs from the home folder, never folded into the shell's folder.
+  for (const command of ['ruby -C ~ -i -pe x ../src/app.js', 'ruby -C ~ -C .. -i -pe x src/app.js']) {
+    assert.match(at(command) ?? '', /writes 'src\/app\.js', a tracked file/u, command);
+  }
 });
 
 // ruby `-C ~` runs in the home folder and opens a quoted `"~/a"` as a file in a folder named `~` there: the joined name

@@ -99,10 +99,12 @@ const remotePart = (token) => ({ ...token, text: token.text.slice(SHELL_REMOTE.e
 const isHomeWord = ({ text, literal = false, quotedTilde = false }) => !literal && !quotedTilde && (text === '~' || text.startsWith('~/'));
 // The home folder and the rest as spelled, with no `..` folded away, for a guard that reads where the system lands.
 export const expandHome = (token) => (isHomeWord(token) ? `${homedir()}${token.text.slice(1)}` : token.text);
-// A path this rule joins, `token`, whose text starts with the text of `lead`: its leading `~`, if any, is `lead`'s, so it
-// takes `lead`'s `literal` and `quotedTilde` marks, set or cleared, never those of the part joined after it. So
-// `ruby -C ~ -i -pe x "~/a"` edits `a` in a folder named `~` in the home folder, and `cp x "~/"` makes `~/x` here.
-const ledBy = (lead, token) => ({ ...token, literal: lead.literal, quotedTilde: lead.quotedTilde === true });
+// `token` with its text `name` inside the folder token `lead`, joined as written and never normalized, so the path
+// starts with `lead`'s text and takes its `literal` and `quotedTilde` marks, set or cleared. path.join would fold
+// `./"~/a"` to a `~/a` and `~/../w` to `w`, moving the leading `~` to another token or dropping it. So
+// `ruby -C ~ -i -pe x "~/a"` edits `a` in a folder named `~` in the home folder, `cp x "~/"` makes `~/x` here, and
+// `ruby -C ~ -i -pe x ../w` edits `$HOME/../w`.
+const joinedTo = (lead, name, token) => ({ ...token, text: `${lead.text.replace(/\/+$/u, '')}/${name}`, literal: lead.literal, quotedTilde: lead.quotedTilde === true });
 
 // The flags and operands of a call of `program` with `args`, its options read as `written` reads them: none after `--`,
 // and a value option's value, the rest of its word or the next word, is neither, so `cp -S -local a b` has the flags
@@ -160,7 +162,7 @@ export function written(program, args, valueFlags = WRITERS.get(program), invoca
         const next = value.attached === null ? args[i + 1] ?? null : { text: value.attached, dynamic: args[i].dynamic, literal: true };
         const compose = program === 'ruby' && folder !== null && next && !path.isAbsolute(next.text) && !isHomeWord(next);
         // A bare perl -x keeps the folder an earlier -x chose.
-        if (next && next.text !== '') folder = compose ? ledBy(folder, { text: path.join(folder.text, next.text), dynamic: folder.dynamic || next.dynamic }) : next;
+        if (next && next.text !== '') folder = compose ? joinedTo(folder, next.text, { dynamic: folder.dynamic || next.dynamic }) : next;
       }
       if (value?.attached === null) i += 1;
     } else if (text !== '') {
@@ -197,7 +199,7 @@ export function written(program, args, valueFlags = WRITERS.get(program), invoca
     const files = [...edited, ...backups];
     // ruby -C and -x, and perl -x, run in the folder they name: a relative file is read from there.
     if (folder === null || folder.text === '') return files;
-    return files.map((token) => (path.isAbsolute(token.text) || isHomeWord(token) ? token : ledBy(folder, { ...token, text: path.join(folder.text, token.text), dynamic: token.dynamic || folder.dynamic })));
+    return files.map((token) => (path.isAbsolute(token.text) || isHomeWord(token) ? token : joinedTo(folder, token.text, { ...token, dynamic: token.dynamic || folder.dynamic })));
   }
   if (program !== 'sed') return operands;
   // GNU sed takes a prefix of a long option: `--i` is `--in-place`, `--e` is `--expression`, `--fi` is `--file`.
@@ -257,12 +259,8 @@ function joinedNames(sources, into, certain, name = path.basename) {
   return sources
     .map((source) => name(source.text))
     .filter((each) => each !== '' && !NO_NAME.test(each))
-    .map((each) => ledBy(into, { text: joinedText(into, each), dynamic: into.dynamic, joined: { into, certain } }));
+    .map((each) => joinedTo(into, each, { dynamic: into.dynamic, joined: { into, certain } }));
 }
-
-// The text of `name` inside the destination token `into`. A destination built from a variable or led by `~` is joined as
-// written, not normalized, so `$TMPDIR/../t/x` and `~/../t/x` keep the part the reader expands; path.join folds them to `t/x`.
-const joinedText = (into, name) => (into.dynamic || isHomeWord(into) ? `${into.text.replace(/\/+$/u, '')}/${name}` : path.join(into.text, name));
 
 // The backup an in-place edit with `suffix` writes for `file`, as each interpreter does it (checked by running both):
 // perl puts the file, as written, in place of each `*` (`-i'old/*'` on `src/f` writes `old/src/f`) and otherwise

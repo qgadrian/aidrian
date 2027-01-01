@@ -25,7 +25,7 @@ import { check as findingsFiled, RESIDUAL_REASON } from '../plugins/aidrian/lib/
 import { CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { runFixture } from './project-start-fixture.mjs';
 import { acceptAll, BASE_OID, ENV, fileResiduals, IDS, ISSUE, judged, JUDGE, received, RESIDUALS, SESSION, sha256, standIn, T0, tableAccepted } from './residual-filed-fixture.mjs';
-import { BOT, optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
+import { BOT, capped, finding, optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
 
 const stateOf = (edit) => {
   const state = emptyState(7, 'acme/notes');
@@ -294,25 +294,35 @@ test('a project run takes at most RESIDUAL_MERGES pull requests on the residual 
 // The ruling of the merge-gate quorum (lesson 036115f1): with full autonomy off, the team's github.autoMerge.allow on both
 // branches is the consent this route rests on, and nothing else of the stand-in changes.
 test('with full autonomy off, the team\'s auto-merge consent lets the residual stand-in issue its brief and record, and nothing else', async (t) => {
+  // process-proof: the writer reads the head's tree and the base's decision records from a real checkout's git
   const r = repo(t, team({ autonomy: { full: { allow: false } } }));
-  r.record(received());
   const off = optIn(r, false);
-  const { out } = await fileResiduals(t, off, ['--brief'], { trail: passedTrail(r) });
-  assert.equal(out.status, 'brief');
-  assert.match(out.next, /dispatch one fresh `product-manager`/u, 'the judge is still one fresh product-manager');
-  assert.ok(briefFor(readLocalState(r.project, 7), HEAD), 'the brief is reserved as under full autonomy');
-  // The same floors still hold with that consent: a high residual, and no bot pass of the head.
+  // The same floors still hold with that consent: a high residual, and no bot pass of the head. Each row records its
+  // review afresh, and a refusal records no brief, so one checkout serves every row and the brief after them.
   // High and critical stay the Human's under either kind of the stand-in: no setting moves that floor.
-  for (const [name, { findings = RESIDUALS, passed = true, args = ['--brief'] }, pattern] of [
+  for (const [name, { record = received(), findings = null, passed = true, args = ['--brief'] }, pattern] of [
     ['a high residual', { findings: [tableAccepted('R2-1', 'high')] }, /is a security finding|was high/u],
     ['a high residual, as a security finding', { findings: [tableAccepted('R2-1', 'high')], args: ['--security', '--brief'] }, /R2-1 was high at its peak/u],
     ['a critical residual', { findings: [tableAccepted('R2-1', 'critical')] }, /is a security finding|was critical/u],
     ['a critical residual, as a security finding', { findings: [tableAccepted('R2-1', 'critical')], args: ['--security', '--brief'] }, /R2-1 was critical at its peak/u],
     ['no pass of the review bot', { passed: false }, /never stands in for the review bot/u],
+    // At the round cap, a finding left open that nothing accepted is the round cap stand-in's, which only full autonomy
+    // backs: filing the residuals would leave the merge waiting, so no judge is spent (review round 1, the capped dead end).
+    ['an open finding at the round cap beside the residual', { record: cappedWith([tableAccepted('R2-1', 'medium')], [finding('R2-2', 'low', { body: 'What is left.' })]) }, /R2-2 is still open at the round cap, which only full autonomy's stand-in files, so filing these residuals would not let the merge through/u],
   ]) {
-    const s = repo(t, team({ autonomy: { full: { allow: false } } }));
-    s.record(received(findings));
-    await assert.rejects(fileResiduals(t, optIn(s, false), args, { trail: passed ? passedTrail(s) : trailOf(s.text, { comments: [] }) }), pattern, name);
-    assert.equal(readLocalState(s.project, 7).residualBriefs, undefined, `${name}: no brief recorded`);
+    r.record(findings ? received(findings) : record);
+    await assert.rejects(fileResiduals(t, off, args, { trail: passed ? passedTrail(r) : trailOf(r.text, { comments: [] }) }), pattern, name);
+    assert.equal(readLocalState(r.project, 7).residualBriefs, undefined, `${name}: no brief recorded`);
   }
+  r.record(received());
+  const { out } = await fileResiduals(t, off, ['--brief'], { trail: passedTrail(r) });
+  assert.equal(out.status, 'brief');
+  assert.match(out.next, /dispatch one fresh `product-manager`/u, 'the judge is still one fresh product-manager');
+  assert.ok(briefFor(readLocalState(r.project, 7), HEAD), 'the brief is reserved as under full autonomy');
 });
+
+// A review stopped at the round cap on `open`, with `accepted` accepted by the disposition table on the same head.
+const cappedWith = (accepted, open) => (state) => {
+  capped(open)(state);
+  state.passes = { 'agent:code-reviewer': { head: HEAD, list: accepted.map((each) => ({ ...each })) } };
+};

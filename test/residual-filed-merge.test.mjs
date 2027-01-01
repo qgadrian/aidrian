@@ -96,6 +96,12 @@ test('at the round cap, the cap`s stand-in files the rest once the residual stan
   withResidual()(unit);
   assert.match(fileableAtCap(unit, HEAD).why, /the review step accepted a finding that only the Human lets merge/u);
   assert.deepEqual(fileableAtCap(unit, HEAD, { covered: new Set(['R2-5']) }), { ok: true, ids: CAP_IDS });
+  // With full autonomy off, the team's auto-merge consent could file R2-5, but the cap's open findings would still wait
+  // for the Human, since only full autonomy files them: the gate names no route to a judge (review round 1).
+  const unautonomous = gate(t, optIn(r, false), r, { comments: [card()] });
+  assert.equal(unautonomous.code, 1);
+  assert.ok(!('route' in unautonomous.result), `no route: ${JSON.stringify(unautonomous.result.route)} ${unautonomous.result.why}`);
+  assert.doesNotMatch(unautonomous.result.why, /file-residuals/u);
   const on = optIn(r, true);
   const issue = { ...ISSUE, body: 'Filed from #7: R2-1, R2-2, R2-5.' };
   const { filed } = await standIn(t, r, on, passedTrail(r, [card()]), { commentId: 102, issue });

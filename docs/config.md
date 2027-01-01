@@ -1403,17 +1403,26 @@ a clean pull request does not wait on the Human for it. Either of two consents b
 
 - full autonomy, on as [above](#turn-on-full-autonomy); or
 - with full autonomy off, the team's `github.autoMerge.allow`, committed true on the default branch and on the pull
-  request's base, read on GitHub as the gate's own `allow` is, with each branch's pointer file reading strictly. It is
-  the switch a team already sets to let the gate merge at all, so no other opt-in is read, and no machine file.
+  request's base, read on GitHub as the gate's own `allow` is, with each branch's pointer file reading strictly and
+  each `config.json` parsing. It is the switch a team already sets to let the gate merge at all, so no other opt-in is
+  read, and no machine file. A read that fails, a `config.json` that does not parse included, says so: it is never
+  reported as the team's refusal.
 
 `residualConsent` in `lib/full-autonomy.mjs` is the one reader, `{ on, by, why }`, `by` `autonomy` or `auto-merge`.
+What the second consent lets through differs by who attends the session. With no Human attending, the merge still
+needs this machine's own `github.autoMerge` `"on"` in `.aidrian.local.json`. With a Human attending, a machine with no
+local setting follows the team's [`github.autoMerge.default`](#auto-merge): under `"on"` such a machine takes this
+route, though it never opted in to auto-merge or to full autonomy. A machine keeps these holds for the Human by setting
+its local `github.autoMerge` to `"off"`, since its `autonomy.full` `"off"` no longer does while the team allows auto-merge.
 Under either, every check of both floors holds as written: every `high` or `critical` finding stays the Human's, and no
-setting moves that line; no finding in a file of a security flow; one fresh judge, a `product-manager` or a
+setting moves that line; for the security floor, no finding in a file of a security flow; one fresh judge, a `product-manager` or a
 `security-engineer`, never an agent that reviewed or wrote the change; the review bot's pass of the exact head; the
 follow-up issue; and a security finding no security engineer ruled on still holds. Nothing else full autonomy backs
 reads this consent: [the round cap floor](#the-round-cap-floor), a security finding open at the round cap, the
 [unattended waiver](#unattended-waiver), the [closing round](#the-closing-round), and a decision domain's pause still
-ask for full autonomy. The comment the stand-in posts names no consent; one posted by an earlier release, which named
+ask for full autonomy. So under the team's auto-merge consent alone, a review stopped at the round cap with a finding
+still open that nothing accepted spends no judge and names no route: filing the accepted findings would leave the cap
+waiting for the Human anyway. The comment the stand-in posts names no consent; one posted by an earlier release, which named
 full autonomy, still stands for the entry recorded then.
 
 ### The security floor
@@ -1457,7 +1466,8 @@ same command with `--security` stands in for that answer: `aidrian pr file-resid
 Its entry in the review record's `substitutes` is `security-filed`, and its `residualBriefs` and `residualVerdicts`
 entries name that kind, so one head takes one judge of each kind. Each entry covers only the findings it names. A head
 that holds both kinds merges only once both stand: the gate's `route` names the security one first, then the residuals',
-and at the round cap `file-findings` last, which then takes every open finding. The merge reads all of it again, the citations, both labels,
+and at the round cap `file-findings` last, which then takes every open finding, under full autonomy alone: with only
+the team's auto-merge consent, a cap with a finding open offers neither route. The merge reads all of it again, the citations, both labels,
 and the flows included, and the merge guard holds a session no Human attends to it. A project run takes at most 3 merges
 on it, a budget of its own beside the residuals' 3.
 

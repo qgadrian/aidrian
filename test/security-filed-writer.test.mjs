@@ -145,28 +145,31 @@ test('two kinds reserved in the same second on one head are two entries when two
 // consent the security stand-in rests on, and every other floor of it holds as before.
 test('with full autonomy off, the team`s auto-merge consent backs the security stand-in, and no other floor moves', async (t) => {
   answerHead(t);
-  const unautonomous = () => team({ autonomy: { full: { allow: false } } });
+  // process-proof: the security writer reads the cited file from the head's tree in a real checkout's git
+  const r = repo(t, team());
+  const off = optIn(r, false);
+  const flows = { 'data-security': { files: ['src/a.js'], invariants: [{ id: 'd1', text: 'no row of another tenant' }] } };
+  const capFinding = () => capped([finding('R2-1', 'medium', { security: true, body: 'What it breaks.' })]);
+  // Each row records its review afresh, and a refusal records no brief, so one checkout serves every row.
+  for (const [name, { text = r.text, record }, pattern] of [
+    // A finding in a file a security flow selects stays with the Human, by the policies the trail gives.
+    ['a security flow`s file', { text: JSON.stringify(team({ review: { record: 'local', flows } })), record: received([lateLow()]) }, /finding R2-1 is in a file of security flow data-security/u],
+    // A security finding held only for being open at the round cap is the cap stand-in's, which full autonomy alone backs.
+    ['a security finding open at the round cap', { record: capFinding() }, /R2-1 was left open at the round cap, which only full autonomy's stand-in files, and full autonomy is off/u],
+  ]) {
+    r.record(record);
+    await assert.rejects(fileResiduals(t, off, BRIEF, { trail: trailOf(text) }), pattern, name);
+    assert.equal(recordOf(r).residualBriefs, undefined, `${name}: no brief recorded`);
+  }
   // A late low marked security: the brief is issued, to one fresh security-engineer.
-  const r = repo(t, unautonomous());
   r.record(received([lateLow()]));
-  const { out } = await fileResiduals(t, optIn(r, false), BRIEF, { trail: passedTrail(r) });
+  const { out } = await fileResiduals(t, off, BRIEF, { trail: passedTrail(r) });
   assert.equal(out.status, 'brief');
   assert.match(out.next, /dispatch one fresh `security-engineer`/u);
-  const flows = { 'data-security': { files: ['src/a.js'], invariants: [{ id: 'd1', text: 'no row of another tenant' }] } };
-  for (const [name, { config = unautonomous(), record }, pattern] of [
-    // A finding in a file a security flow selects stays with the Human.
-    ['a security flow`s file', { config: team({ autonomy: { full: { allow: false } }, review: { record: 'local', flows } }), record: received([lateLow()]) }, /finding R2-1 is in a file of security flow data-security/u],
-    // A security finding held only for being open at the round cap is the cap stand-in's, which full autonomy alone backs.
-    ['a security finding open at the round cap', { record: capped([finding('R2-1', 'medium', { security: true, body: 'What it breaks.' })]) }, /R2-1 was left open at the round cap, which only full autonomy's stand-in files, and full autonomy is off/u],
-  ]) {
-    const s = repo(t, config);
-    s.record(record);
-    await assert.rejects(fileResiduals(t, optIn(s, false), BRIEF, { trail: trailOf(s.text) }), pattern, name);
-    assert.equal(recordOf(s).residualBriefs, undefined, `${name}: no brief recorded`);
-  }
   // The same cap finding under full autonomy takes the route it always did.
-  const capOn = repo(t, team());
-  capOn.record(capped([finding('R2-1', 'medium', { security: true, body: 'What it breaks.' })]));
-  const { out: capped_ } = await fileResiduals(t, optIn(capOn, true), BRIEF, { trail: passedTrail(capOn) });
-  assert.equal(capped_.status, 'brief');
+  // process-proof: the judged store outlives a record and holds the head's one brief, so a second brief needs its own checkout
+  const s = repo(t, team());
+  s.record(capFinding());
+  const { out: capOn } = await fileResiduals(t, optIn(s, true), BRIEF, { trail: passedTrail(s) });
+  assert.equal(capOn.status, 'brief');
 });

@@ -62,7 +62,8 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
 // The consent the residual and security stand-ins (review/residual-filed.mjs) rest on, docs/config.md#the-residual-floor:
 // { on, by, why }. Full autonomy on (`autonomy`, resolveFullAutonomy's answer) is one, `by` "autonomy". With it off, the
 // team's `github.autoMerge.allow`, committed true on the default branch and on `base` as `policies` (branchPolicies' or
-// the trail's) read them, with both branches' pointer files reading strictly (pointerProblem), is the other, `by`
+// the trail's) read them, with both branches' pointer files reading strictly (pointerProblem) and both config.json files
+// parsing (`policies.unread`, named as a failed read, never as the team's refusal), is the other, `by`
 // "auto-merge": the same switch the gate's own `allow` reads, so no new opt-in and no machine file. Only these two stand-ins
 // read it; the round cap's stand-in, the unattended waiver, and a decision domain's pause still ask for full autonomy.
 // `why` says which consent holds, or why neither does.
@@ -73,6 +74,8 @@ export function residualConsent({ autonomy, policies, base = null }) {
   const branch = base ?? policies.main;
   const pointer = pointerProblem(policies, branch);
   if (pointer) return { on: false, by: null, why: `${off}, and the team's github.autoMerge.allow could not be read (${pointer})` };
+  // A config.json that does not parse reads as the defaults (branchPolicies' `unread`): the read failed, the team opted out of nothing.
+  if (policies.unread) return { on: false, by: null, why: `${off}, and the team's github.autoMerge.allow could not be read (${policies.unread})` };
   const refusing = refusingBranches(policies, branch, 'autoMerge');
   if (refusing.length) return { on: false, by: null, why: `${off}, and the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')})` };
   const where = branch === policies.main ? policies.main : `${policies.main} and ${branch}`;

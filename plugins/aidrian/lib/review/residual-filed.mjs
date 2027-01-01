@@ -154,8 +154,17 @@ const openAt = (state, head) => (cappedOn(state, head) && state.outcome.status =
 // (standProblem), never `github.autoMerge.allow`'s.
 export function capOnlyAt(state, head) {
   const secured = securedIn(state);
-  const accepted = new Set([...stepAcceptedHeld(state), ...bodyAccepted(state).filter(heldForHuman)].map(idOfFinding).filter(Boolean));
+  const accepted = acceptedIds(state);
   return new Set(openAt(state, head).filter(secured).map(idOfFinding).filter((id) => id !== undefined && !accepted.has(id)));
+}
+const acceptedIds = (state) => new Set([...stepAcceptedHeld(state), ...bodyAccepted(state).filter(heldForHuman)].map(idOfFinding).filter(Boolean));
+
+// The findings open at the round cap on `head` that no acceptance holds, security or not, by id, a finding with no id as
+// "a finding with no id", in record order, each once: what is left for the round cap's own stand-in, which only full
+// autonomy backs, once the residual and security stand-ins filed what the review accepted (standProblem).
+export function openCapAfter(state, head) {
+  const accepted = acceptedIds(state);
+  return [...new Set(openAt(state, head).map((finding) => idOfFinding(finding) ?? 'a finding with no id').filter((id) => !accepted.has(id)))];
 }
 
 // The findings of `head` the stand-in of `kind` may stand for: { ok: true, residuals } or { ok: false, why }, each residual
@@ -498,6 +507,12 @@ export function standProblem({ config, state, head, base, autonomy, policies, tr
     const capOnly = capOnlyAt(state, head);
     const at = scope.ok ? scope.residuals.map((each) => each.id).filter((id) => capOnly.has(id)) : [];
     if (at.length) return { problem: `${at.join(', ')} ${at.length === 1 ? 'was' : 'were'} left open at the round cap, which only full autonomy's stand-in files, and ${autonomy?.why ? `full autonomy is off (${autonomy.why})` : 'full autonomy is off'}` };
+  }
+  // Under the team's auto-merge consent, the cap's own open findings still need the Human after filing, since only full
+  // autonomy's round cap stand-in files them: no judge is spent on a head whose merge would still wait.
+  if (consent.by !== 'autonomy') {
+    const open = openCapAfter(state, head);
+    if (open.length) return { problem: `${open.join(', ')} ${open.length === 1 ? 'is' : 'are'} still open at the round cap, which only full autonomy's stand-in files, so filing these ${kind.noun} would not let the merge through, and ${autonomy?.why ? `full autonomy is off (${autonomy.why})` : 'full autonomy is off'}` };
   }
   const unconfirmed = runHost === null ? null : judgeHostProblem({ host: runHost, config });
   let held = unconfirmed ?? acceptanceProblem(state, head, trailAccepts(trail, policies), claimsAt(state, head));

@@ -2279,16 +2279,20 @@ gets a reading. These are the variables [Claude Code reads](https://code.claude.
 ([precedence](https://code.claude.com/docs/en/env-vars#precedence)): a proxy set there moves the read to the
 reply, a `NO_PROXY` there lifts one the shell set, and an empty value there cancels it. A `settings.json` that
 is there and cannot be read may set one, so it sends nothing at all.
-On a machine where Claude Code runs under managed settings there is no direct read at all: no login is read
-and nothing is sent, and the fallback reply reads the account. Managed means any of these is there:
+On a machine where Claude Code runs under managed settings nothing runs: no login is read, nothing is sent,
+and no reply is spent, since managed settings can set a proxy or a login this does not read. The refresh
+answers `unavailable`, and `claudeLimits: false` hides the row. Managed means any of these is there, or
+cannot be looked for:
 `managed-settings.json` or the `managed-settings.d/` folder in `/Library/Application Support/ClaudeCode/` on
 macOS, `/etc/claude-code/` on Linux and WSL, or `C:\Program Files\ClaudeCode\` on Windows, or on macOS the
 managed preferences of the `com.anthropic.claudecode` domain, `/Library/Managed Preferences/com.anthropic.claudecode.plist`
 for the device or `/Library/Managed Preferences/<user>/com.anthropic.claudecode.plist` for the user
 ([where each mechanism stores the policy](https://code.claude.com/docs/en/managed-settings#where-each-mechanism-stores-the-policy)).
-The plist is only looked for, never read. Server-managed settings, fetched from claude.ai and cached in the
-profile's `remote-settings.json`, and the Windows registry policies are not looked for: a machine managed only
-through them still gets the direct read, and a proxy they set is not seen.
+None of them is read, only looked for; the per-user folder is the OS user's, not `$USER`'s. Three setups are
+not detected, a named gap: server-managed settings, fetched from claude.ai and cached in the profile's
+`remote-settings.json`; the Windows registry policies; and, under WSL, Windows managed settings that Claude
+Code inherits. A machine managed only through them still gets the direct read and the fallback reply, and a
+proxy or login they set is not seen; `claudeLimits: false` avoids the gap.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
 another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
@@ -2328,22 +2332,21 @@ keeps no schedule of its own.
 Under the lock the refresh takes the first of these that applies, in this order:
 
 1. The reading of this account is younger than `--max-age`: `fresh`.
-2. A variable puts another login in place of the saved one: `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`
-   or `ANTHROPIC_AUTH_TOKEN` set to a non-empty string in the environment or in the `env` of the profile's
-   `settings.json`, or a non-empty `apiKeyHelper` there. Nothing is read or run: `unavailable`, with the
-   variable and where it was found in `reason`, never its value.
-   On a managed machine (above), `managed-settings.json` and each `*.json` in `managed-settings.d/` that is
-   not hidden are read for the same keys before the fallback reply (6 below): one that sets a login, or that
-   is there and cannot be read, listed or parsed as a JSON object, answers `unavailable`, and nothing runs.
-   The macOS plist is not read, nor are server-managed settings, so a login set only there is the remaining
-   gap: the fallback reply may bill it, and `claudeLimits: false` avoids it.
+2. Claude Code's managed settings are in use (above): nothing is read, sent or run, `unavailable`.
+   Otherwise a variable puts another login in place of the saved one: `CLAUDE_CODE_OAUTH_TOKEN`,
+   `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, or a cloud-provider switch, whose run bills that provider
+   and never uses the saved login: `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`,
+   `CLAUDE_CODE_USE_MANTLE`, `CLAUDE_CODE_USE_ANTHROPIC_AWS` or `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`
+   ([the variables](https://code.claude.com/docs/en/env-vars)), set to a non-empty string in the environment or
+   in the `env` of the profile's `settings.json`, or a non-empty `apiKeyHelper` there. Nothing is read, sent
+   or run: `unavailable`, with the variable and where it was found in `reason`, never its value.
    The login's store is then checked, whichever path reads the account: a store that is not the account file's
    profile, or a relative profile folder (above), answers `unavailable` with no request and no reply.
 3. A backoff holds (below): `backoff`.
 4. The direct read was sent less than ten minutes ago, by any caller: `floor`. That is the stale line the row
    is dated by, shared by the cockpit, manual runs and schedules, so aidrian sends at most six direct reads an
    hour for one account from every source together.
-5. The direct read is sent, unless a proxy variable is set or Claude Code's managed settings are in use (above),
+5. The direct read is sent, unless a proxy variable is set (above),
    or a wait on it or on the keychain holds, and its answer decides: a `200` with
    a window publishes the reading (`refreshed`, `source: "usage"`, free), and a `200` with none answers `none`.
    The windows are judged again under the reading's lock and last just before its rename, and `refreshed` shows
@@ -2365,7 +2368,7 @@ Under the lock the refresh takes the first of these that applies, in this order:
    as a switcher that writes the keychain first makes it, is never sent for, and one that changed while the
    request was in flight drops the answer: either writes nothing and answers `unavailable` with
    `reason: "account changed"`.
-6. Otherwise — a proxy variable set, managed settings in use,
+6. Otherwise — a proxy variable set,
    no saved login, an expired login or a setup-token, a keychain failure, another `401` or `403`,
    a redirect, a `5xx`, or a changed shape (a body that is not a JSON object or names neither window, a window that is no object, or a
    `utilization` that is missing, not a number, or outside 0-100, or a `resets_at` that does not parse) — the
@@ -2375,9 +2378,7 @@ Under the lock the refresh takes the first of these that applies, in this order:
    `failed` after it started, or `unreadable` after it — makes every caller on the machine signed in to that
    account answer `quiet` for the next half hour. A `settings.json` that is there and cannot be read stops the
    fallback, since the run loads it, with `reason: "settings.json cannot be read"`, and the direct read too,
-   since its `env` may set a proxy: nothing is read, sent or run. On a managed machine, a managed settings file
-   that sets a login stops the fallback the same way, with that login and the file in `reason`, and one that
-   cannot be read with `reason: "a managed settings file cannot be read, so a login it may set is not ruled out"`.
+   since its `env` may set a proxy: nothing is read, sent or run.
    A run that never started, such as `claude` refusing to spawn with
    `ENOENT` or `EACCES`, answers `failed` with `spent: false` and buys no quiet. A run whose output passed its
    buffer started and spent its reply, so it answers `failed` with `spent: true` and buys the quiet.

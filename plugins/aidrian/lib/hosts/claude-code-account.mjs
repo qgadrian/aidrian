@@ -13,7 +13,7 @@
 // login in its place.
 
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { inspect } from 'node:util';
@@ -94,8 +94,13 @@ export const profileEnv = (folder) => (folder === null ? {} : { CLAUDE_CONFIG_DI
 
 // The variables that put another login in place of the saved one: a run under one bills that key and answers no
 // subscription window, and the saved login's token answers for an account the run would not use. One meaning for all
-// of them, in the environment and in settings.json alike: a non-empty string.
-const OVERRIDES = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+// of them, in the environment and in settings.json alike: a non-empty string. The cloud-provider switches are among
+// them (code.claude.com/docs/en/env-vars): a run under one bills that provider, and Claude Code, which treats an empty
+// one as unset, does not use the saved login.
+const OVERRIDES = [
+  'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+];
 const SETTINGS_CAP = 1024 * 1024;
 const given = (value) => typeof value === 'string' && value !== '';
 
@@ -103,12 +108,10 @@ const given = (value) => typeof value === 'string' && value !== '';
 // { settings }, { settings: null } when there is none, or { unreadable: true } for one there that cannot be used. It is
 // opened once, without waiting, so a FIFO cannot hang the refresh, and what is judged is what is read: the open file's
 // own stat, and at most one byte past the cap of it.
-export const readSettings = (env) => readSettingsFile(join(configDir(env), 'settings.json'));
-
-function readSettingsFile(file) {
+export function readSettings(env) {
   let fd;
   try {
-    fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    fd = openSync(join(configDir(env), 'settings.json'), constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
     return error?.code === 'ENOENT' ? { settings: null } : { unreadable: true };
   }
@@ -137,15 +140,9 @@ export function loginOverride(env = process.env, read = readSettings(env)) {
   if (named) return { override: `${named} is set in the environment` };
   const { settings, unreadable } = read;
   if (unreadable) return { settingsUnreadable: true };
-  const inSettings = settingsLogin(settings, 'settings.json');
-  return inSettings ? { override: inSettings } : {};
-}
-
-// The login a settings document puts in place of the saved one, named with `where` it was found, or undefined.
-function settingsLogin(settings, where) {
-  if (given(settings?.apiKeyHelper)) return `apiKeyHelper is set in ${where}`;
-  const named = OVERRIDES.find((name) => given(settings?.env?.[name]));
-  return named ? `${named} is set in ${where}'s env` : undefined;
+  if (given(settings?.apiKeyHelper)) return { override: 'apiKeyHelper is set in settings.json' };
+  const inSettings = OVERRIDES.find((name) => given(settings?.env?.[name]));
+  return inSettings ? { override: `${inSettings} is set in settings.json's env` } : {};
 }
 
 // Where Claude Code's managed settings are kept on this machine (code.claude.com/docs/en/managed-settings, where each
@@ -153,43 +150,24 @@ function settingsLogin(settings, where) {
 // the device's and the user's managed preferences of the `com.anthropic.claudecode` domain.
 const MANAGED_DIRS = Object.freeze({ darwin: '/Library/Application Support/ClaudeCode', linux: '/etc/claude-code', win32: 'C:\\Program Files\\ClaudeCode' });
 const PLIST = 'com.anthropic.claudecode.plist';
-export const managedSources = (platform = process.platform, user = process.env.USER || userInfo().username) => ({
+// The macOS per-user folder is the OS user's, not $USER's, which a shell can set to anyone.
+export const managedSources = (platform = process.platform, user = userInfo().username) => ({
   dir: MANAGED_DIRS[platform],
   plists: platform === 'darwin' ? [`/Library/Managed Preferences/${PLIST}`, `/Library/Managed Preferences/${user}/${PLIST}`] : [],
 });
 
-// Whether Claude Code's managed settings are in use: { managed: false } when none of their sources is there, else
-// { managed: true }, with `override` naming a login `managed-settings.json` or a drop-in of `managed-settings.d/` sets,
-// or `unreadable` when one of them, or the folder, is there and cannot be used. Each file is read as settings.json is,
-// and hidden and non-JSON drop-ins are skipped, as Claude Code skips them. A plist is only looked for, never read.
-export function managedLogin({ dir, plists } = managedSources()) {
-  const there = (file) => {
+// Whether Claude Code's managed settings may be in use: one of their sources is there, or a look at one fails other
+// than for its absence, so this cannot tell. Nothing is read: only looked for.
+export function managedSettings({ dir, plists } = managedSources()) {
+  const paths = dir ? [join(dir, 'managed-settings.json'), join(dir, 'managed-settings.d'), ...plists] : plists;
+  return paths.some((path) => {
     try {
-      lstatSync(file);
+      lstatSync(path);
       return true;
     } catch (error) {
       return !['ENOENT', 'ENOTDIR'].includes(error?.code);
     }
-  };
-  let managed = plists.some(there);
-  if (!dir) return { managed };
-  const files = [join(dir, 'managed-settings.json')];
-  const drops = join(dir, 'managed-settings.d');
-  try {
-    files.push(...readdirSync(drops).filter((name) => !name.startsWith('.') && name.endsWith('.json')).sort().map((name) => join(drops, name)));
-    managed = true;
-  } catch (error) {
-    if (error?.code !== 'ENOENT') return { managed: true, unreadable: true };
-  }
-  for (const file of files) {
-    const { settings, unreadable } = readSettingsFile(file);
-    if (unreadable) return { managed: true, unreadable: true };
-    if (settings === null) continue;
-    managed = true;
-    const override = settingsLogin(settings, file.slice(dir.length + 1));
-    if (override) return { managed, override };
-  }
-  return { managed };
+  });
 }
 
 // The environment Claude Code runs with: the process's, with each string of settings.json's `env` written over it, as

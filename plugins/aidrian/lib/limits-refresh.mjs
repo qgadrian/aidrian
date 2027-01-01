@@ -33,7 +33,7 @@ import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
 import { ownOnlyFolder, readOwnSmall, releaseLock, takeLock } from './fs.mjs';
-import { claudeEnv, credentialStore, loginOverride, managedLogin, readCredential, readSettings } from './hosts/claude-code-account.mjs';
+import { claudeEnv, credentialStore, loginOverride, managedSettings, readCredential, readSettings } from './hosts/claude-code-account.mjs';
 import { proxyNamed, usageRequest } from './hosts/claude-code-usage.mjs';
 import { accountKey, file, publish, usageFile, usageState, windows } from './subscription-cache.mjs';
 import { usageLines } from './usage.mjs';
@@ -314,8 +314,12 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   const { reading: before, readable, reason, now } = await readingOf(home, key, clock);
   if (!readable) return print({ status: 'unreadable', spent: false, reason, ...shown(null, now) });
   if (decide({ reading: before, now, maxAgeMs }).action === 'skip') return print({ status: 'fresh', spent: false, ...shown(before, now) });
-  // After `fresh`, so it guards only a request or a spend: another login in the environment or the settings answers for
-  // an account the saved one may not be, and bills a run.
+  // After `fresh`, so these guard only a request or a spend. Managed settings can set a proxy or a login this does not
+  // read, so on a machine that has them, or may, nothing runs. Another login in the environment or the settings answers
+  // for an account the saved one may not be, and bills a run.
+  if (managedSettings(managedSources)) {
+    return print({ status: 'unavailable', spent: false, reason: 'Claude Code\'s managed settings are in use, so aidrian neither sends the saved login nor spends a reply; set claudeLimits: false to hide the row', ...shown(before, now) });
+  }
   const settings = readSettings(process.env);
   const login = loginOverride(process.env, settings);
   if (login.override) return print({ status: 'unavailable', spent: false, reason: `${login.override}: that login answers no subscription window`, ...shown(before, now) });
@@ -331,16 +335,14 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   }
 
   let why;
-  const managed = managedLogin(managedSources);
   const proxy = proxyNamed(claudeEnv(process.env, settings.settings));
   // The direct read goes to the endpoint itself, never through a proxy, which would see the token; the reply goes the
   // way Claude Code sends it, so on a network that is reached only through one the reply is what reads the account.
   // The variables are the ones Claude Code itself reads, HTTP_PROXY included and ALL_PROXY not, in the environment or
   // in settings.json's `env` over it, so the read is skipped where Claude Code would use a proxy; one NO_PROXY lifts
   // for this host keeps the free read. A settings.json that cannot be read may set one, so the login is neither read
-  // nor sent. Neither is it on a machine whose Claude Code runs under managed settings, which can set one too.
+  // nor sent.
   if (login.settingsUnreadable) why = 'settings.json cannot be read, so a proxy it may set is not ruled out, and the saved login is never sent through a proxy';
-  else if (managed.managed) why = 'Claude Code\'s managed settings are in use, so the saved login is never sent directly';
   else if (proxy) why = `${proxy} is set for api.anthropic.com, and the saved login is never sent through a proxy`;
   else if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;
   else if (state.directUntil > now) why = `the usage endpoint gave no usable answer in the last half hour; it is asked again from ${until(state.directUntil)}`;
@@ -349,7 +351,7 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
     if (direct.answer) return print(direct.answer);
     why = direct.fallback;
   }
-  return fallbackRun({ home, key, before, now, values, exec, clock, login, managed, why });
+  return fallbackRun({ home, key, before, now, values, exec, clock, login, why });
 }
 
 // macOS's keychain tool, by the one path it has, or null where there is none and the login is kept in a file. The
@@ -426,7 +428,7 @@ async function directRead({ home, key, before, now, clock, send, keychain = syst
 
 // Rows F: the reply, which costs tokens, taken when the direct read could not answer. `why` says what the direct read
 // met, and every answer of this path carries it as `fallback`.
-async function fallbackRun({ home, key, before, now, values, exec, clock, login, managed, why }) {
+async function fallbackRun({ home, key, before, now, values, exec, clock, login, why }) {
   const { fallbackUntil } = usageState(key, now, home);
   const answer = (printed) => print({ ...printed, fallback: why });
   if (fallbackUntil > now) {
@@ -434,9 +436,6 @@ async function fallbackRun({ home, key, before, now, values, exec, clock, login,
   }
   // The run loads settings.json, so one it cannot read is one whose login this cannot vouch for.
   if (login.settingsUnreadable) return answer({ status: 'unavailable', spent: false, reason: 'settings.json cannot be read', ...shown(before, now) });
-  // The run loads the managed settings too, and one that sets a login, or may, would bill it.
-  if (managed.override) return answer({ status: 'unavailable', spent: false, reason: `${managed.override}: that login answers no subscription window`, ...shown(before, now) });
-  if (managed.unreadable) return answer({ status: 'unavailable', spent: false, reason: 'a managed settings file cannot be read, so a login it may set is not ruled out', ...shown(before, now) });
 
   const binary = await findChecked('claude');
   if (!binary) return answer({ status: 'unavailable', spent: false, reason: 'no claude on PATH outside this checkout', ...shown(before, now) });

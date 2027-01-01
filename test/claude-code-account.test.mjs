@@ -7,12 +7,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { link, mkdir, mkdtemp, realpath, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join, relative } from 'node:path';
 import test from 'node:test';
 import { inspect } from 'node:util';
 
-import { accountKey, credentialStore, DEFAULT_SERVICE, loginOverride, readCredential } from '../plugins/aidrian/lib/hosts/claude-code-account.mjs';
+import { accountKey, credentialStore, DEFAULT_SERVICE, loginOverride, managedSources, readCredential } from '../plugins/aidrian/lib/hosts/claude-code-account.mjs';
 import { keychainPassword } from '../plugins/aidrian/lib/project-token.mjs';
 import { ACCOUNT } from './claude-account-fixture.mjs';
 
@@ -266,7 +266,8 @@ test('with no keychain, the login is read from the store folder`s .credentials.j
 // One meaning for every variable that puts another login in place of the saved one: a non-empty string.
 test('loginOverride names each login variable and where it was found, never its value, and treats an empty one as unset', async (t) => {
   const value = 'fake-override-not-real-0004';
-  for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
+  const cloud = ['BEDROCK', 'VERTEX', 'FOUNDRY', 'MANTLE', 'ANTHROPIC_AWS', 'ANTHROPIC_GOOGLE_CLOUD'].map((name) => `CLAUDE_CODE_USE_${name}`);
+  for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', ...cloud]) {
     const dir = await folder(t, 'profile');
     assert.deepEqual(loginOverride({ CLAUDE_CONFIG_DIR: dir, [name]: value }), { override: `${name} is set in the environment` });
     assert.deepEqual(loginOverride({ CLAUDE_CONFIG_DIR: dir, [name]: '' }), {}, `${name} empty in the environment`);
@@ -280,6 +281,14 @@ test('loginOverride names each login variable and where it was found, never its 
   assert.deepEqual(loginOverride({ CLAUDE_CONFIG_DIR: dir }), { override: 'apiKeyHelper is set in settings.json' });
   await writeFile(join(dir, 'settings.json'), JSON.stringify({ apiKeyHelper: '' }));
   assert.deepEqual(loginOverride({ CLAUDE_CONFIG_DIR: dir }), {});
+});
+
+test('the macOS per-user managed preferences are the OS user\'s, not $USER\'s', (t) => {
+  const user = process.env.USER;
+  t.after(() => { if (user === undefined) delete process.env.USER; else process.env.USER = user; });
+  process.env.USER = 'someone-else';
+  assert.equal(managedSources('darwin').plists[1], `/Library/Managed Preferences/${userInfo().username}/com.anthropic.claudecode.plist`);
+  assert.deepEqual(managedSources('linux'), { dir: '/etc/claude-code', plists: [] });
 });
 
 test('settings.json is followed through a link, and one there that cannot be read says so', async (t) => {

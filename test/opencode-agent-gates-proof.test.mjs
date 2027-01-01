@@ -41,7 +41,7 @@ test('root, dispatch and child identities must agree with the hook payloads', ()
     { sessionID: child, session: child, parent: root, tool: 'write', agent: 'general', id: 'call_child_0' },
   ];
   const rows = [{ ...fixture('control'), session_id: root },
-    { tool_name: 'subagent', session_id: root, opencode: { version: '2.6.4' } },
+    { tool_name: 'subagent', session_id: root, opencode: { version: fixture('control').opencode.version } },
     { ...fixture('refusal'), session_id: root, agent_id: child }];
   verifyIdentity(events, rows, '<cwd>');
   const current = rows.map(row => ({ ...row, opencode: { ...row.opencode, version: '2.6.6' } }));

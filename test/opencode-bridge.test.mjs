@@ -1875,10 +1875,12 @@ function replayPreTool(fixture, verdict, standard) {
   test(`recorded ${fixture} ${verdict} routes native input to every matching session guard`, async () => {
     const file = path.join(REPO, `test/fixtures/hosts/opencode/${fixture}-${verdict}.json`);
     const { pre, script } = JSON.parse(readFileSync(file, 'utf8'));
-    const { version, info: { name, namespace }, model, provider } = pre.opencode;
+    const { version, info: { name, namespace }, model, provider, started_at: started } = pre.opencode;
     const sessionID = pre.agent_id ?? pre.session_id;
     const sessions = {};
     if (pre.agent_id) sessions[sessionID] = { parentID: pre.session_id, location: { directory: SESSION_DIR } };
+    // A recorded shell call carries its root session's creation time, which the bridge takes from the walk to the root.
+    if (started !== undefined) sessions[pre.session_id] = { location: { directory: SESSION_DIR }, time: { created: started } };
     const messages = {};
     if (model) messages[sessionID] = [{ type: 'assistant', id: 'm1', model: { id: model, providerID: provider } }];
     const context = fakeContext({ app: { ...APP, version }, sessions, messages });
@@ -2054,7 +2056,7 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
     SESSION_GUARDS.filter(row => !GUARDS.includes(row)).map(row => row.script).sort());
   // Each enabled script has a live observation for the scope described in its row.
   assert.deepEqual(rows.filter(row => row.verified === 'fixture only'), []);
-  assert.match(rows.find(row => row.script === 'hook-session-end.mjs').verified, /^live on OpenCode 2\.6\.7/u);
+  assert.match(rows.find(row => row.script === 'hook-session-end.mjs').verified, /^live on OpenCode 2\.7\.0/u);
   assert.match(rows.find(row => row.script === 'hook-markdown-wrap.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find(row => row.script === 'hook-tracker-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find(row => row.script === 'hook-agent-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
@@ -2136,14 +2138,16 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
 });
 
 test('the reason check is red for a claim scoped to a release, and for a reading taken on a version the table was not verified on', () => {
-  // The two cells as 596c5332e wrote them, each re-derived from the release it was re-read on. `unread` is blind to
-  // them, because 2.6.7 is a version the table was verified on, which is the whole reason this half exists.
-  const dated = PAGE.replace('OpenCode moves a session into a registered worktree', 'OpenCode 2.6.7 moves a session into a registered worktree')
-    .replace('OpenCode has Plan as a primary agent', 'OpenCode 2.6.7 has Plan as a primary agent');
+  // The two cells as 596c5332e wrote them, each re-derived from the release it was re-read on, here the release the
+  // session-end row was verified on. `unread` is blind to them, because that is a version the table was verified on,
+  // which is the whole reason this half exists.
+  const held = tableVersions(hookRows(PAGE).find((row) => row.script === 'hook-session-end.mjs').verified)[0];
+  const dated = PAGE.replace('OpenCode moves a session into a registered worktree', `OpenCode ${held} moves a session into a registered worktree`)
+    .replace('OpenCode has Plan as a primary agent', `OpenCode ${held} has Plan as a primary agent`);
   assert.deepEqual(staleReasons(dated), { unread: [], dated: ['hook-enter-worktree.mjs', 'hook-plan-exit.mjs'] },
     'a claim about the host dated to a release');
   // The same claim restated in the no-equivalent list, which no other check reads: the entry is named by its tool.
-  const entry = PAGE.replace('`opencode_session_move` does its job,', '`opencode_session_move` does its job on 2.6.7,');
+  const entry = PAGE.replace('`opencode_session_move` does its job,', `\`opencode_session_move\` does its job on ${held},`);
   assert.deepEqual(staleReasons(entry), { unread: [], dated: ['EnterWorktree'] }, 'a list entry dated to a release');
   // `unread` still governs a reason cell that records a reading: one that says which version delivered it keeps its
   // version, so a reading moved off the table's own is still caught, and one on a version the table holds passes.

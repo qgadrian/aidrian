@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { dropIssueReads, READS_FOLDER } from '../plugins/aidrian/lib/project-issue-text.mjs';
 import { markFolder } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { archiveKept, deleteCascade, seedReads } from '../scripts/opencode-root-delete-proof.mjs';
+import { archiveKept, deleteCascade, seedReads, STREAM_NOTICE, streamLostNoticed } from '../scripts/opencode-root-delete-proof.mjs';
 
 const root = 'ses_disposable';
 const control = 'ses_control';
@@ -96,4 +96,21 @@ test('the control and target must be distinct session IDs', () => {
   const { env } = fixture();
   assert.throws(() => seedReads(env, root, root));
   assert.throws(() => seedReads(env, '../other', control));
+});
+
+// The notice a setup whose deletion stream failed must give, read off the trace and the scripted model's requests: the
+// session's requests carry it once in system text, the title request the host adds need not, and the Human's text never.
+test('a lost deletion stream is traced and reaches each model request of the session once, as system text', () => {
+  const trace = [{ step: 'unregistered', status: 'session.deleted' }, { step: 'receipt', status: 'unregistered' }];
+  const title = { system: ['Title rules'], user: ['Here is the first message:\n<message>\nReply done.\n</message>'] };
+  const step = { system: [`Start lines.\n${STREAM_NOTICE}`], user: ['Reply done.'] };
+  streamLostNoticed(trace, [title, step]);
+  assert.throws(() => streamLostNoticed(trace.slice(1), [title, step]), /trace its lost deletion stream/u);
+  assert.throws(() => streamLostNoticed(trace, [title]), /no model request of the session/u);
+  // Missing, in two system messages, or twice in one.
+  for (const lost of [{ ...step, system: ['Start lines.'] }, { ...step, system: [STREAM_NOTICE, STREAM_NOTICE] },
+    { ...step, system: [`Start lines.\n${STREAM_NOTICE}\n${STREAM_NOTICE}`] }]) {
+    assert.throws(() => streamLostNoticed(trace, [title, lost]), /carry the notice once/u);
+  }
+  assert.throws(() => streamLostNoticed(trace, [title, step, { ...step, user: ['Reply done.', STREAM_NOTICE] }]), /Human`s text/u);
 });

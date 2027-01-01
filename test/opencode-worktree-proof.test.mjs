@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { cleanupCall, nextCall } from '../scripts/opencode-worktree-proof.mjs';
+import { cleanupCall, ledgerCall, ledgerWritten, nextCall } from '../scripts/opencode-worktree-proof.mjs';
 
 const source = readFileSync(new URL('../plugins/aidrian/skills/worktree-new/SKILL.md', import.meta.url), 'utf8');
 const [, header, skill] = source.split('---');
@@ -48,4 +48,30 @@ test('the worktree proof ends with the exact local plan delivered to the model',
   }
   assert.throws(() => nextCall(body(skill), 2, expected));
   assert.throws(() => nextCall(body(skill, '{}', 'extra'), 3, expected));
+});
+
+// The `--ledger` run: the calls it makes in order, each only once the one before answered as it must, and the two rows
+// the Bash post-tool hook must have written for them, no more and no fewer.
+test('the ledger proof creates the worktree, opens the draft from it, and needs one ledger row and one link', () => {
+  const at = '/probe/.worktrees/ledger-probe';
+  const created = JSON.stringify({ status: 'created', worktree_path: at, branch: 'test/ledger-probe', branch_mode: 'new',
+    base: 'origin/main', base_sha: 'a'.repeat(40), bootstrap: null });
+  assert.deepEqual(ledgerCall({ messages: [{ role: 'system', content: header }] }, 0, at), ['skill', { id: 'worktree-new' }]);
+  assert.deepEqual(ledgerCall(body(skill), 1, at), ['shell', { command: 'aidrian worktree new test/ledger-probe' }]);
+  assert.deepEqual(ledgerCall(body(skill, created), 2, at),
+    ['shell', { command: 'gh pr create --draft --title Probe --body Probe', workdir: at }]);
+  for (const refused of [JSON.stringify({ status: 'blocked' }), created.replace(at, '/elsewhere')]) {
+    assert.throws(() => ledgerCall(body(skill, refused), 2, at), assert.AssertionError);
+  }
+  assert.equal(ledgerCall(body(skill, created, 'https://github.com/acme/notes/pull/7\n'), 3, at), null);
+  assert.throws(() => ledgerCall(body(skill, created, 'Exit code: 1'), 3, at), /printed the pull request/u);
+  const prs = [{ at: 'now', agentId: null, kind: 'created', forge: 'github', host: 'github.com', path: 'acme/notes',
+    number: 7, branch: null, cwd: at }];
+  const links = [{ at: 'now', kind: 'worktree', host: 'github.com', path: 'acme/notes', branch: 'test/ledger-probe', cwd: at }];
+  ledgerWritten({ prs, links }, at);
+  for (const rows of [{ prs: [], links }, { prs, links: [] }, { prs: [...prs, ...prs], links },
+    { prs: [{ ...prs[0], number: 8 }], links }, { prs, links: [{ ...links[0], cwd: '/probe' }] },
+    { prs, links: [{ ...links[0], host: null, path: null }] }]) {
+    assert.throws(() => ledgerWritten(rows, at), assert.AssertionError);
+  }
 });

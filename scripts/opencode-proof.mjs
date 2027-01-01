@@ -14,13 +14,14 @@ const knowledge = process.argv.includes('--knowledge');
 const startContext = process.argv.includes('--start-context');
 import { mergeGuards } from './opencode-merge-probes.mjs';
 const guards = process.argv.includes('--guards');
-// `--ask` runs the question guard on two `question` calls; with `--capture` it writes them as the `ask` pair. Both are
-// read only when this file is the command that ran: the probes that import it take `--capture` as their own flag.
+// `--ask` runs the question guard on two `question` calls; with `--capture` it writes them as the `ask` pair, and
+// `--guards --capture` writes its two Git calls as the `bash` pair. `--ask` and `--capture` are read only when this file
+// is the command that ran: the probes that import it take `--capture` as their own flag.
 const entry = process.argv[1] === fileURLToPath(import.meta.url);
 const ask = entry && process.argv.includes('--ask');
 const capturing = entry && process.argv.includes('--capture');
 if ([knowledge, startContext, guards, ask].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
-if (capturing && !ask) throw new Error('--capture writes the pair of --ask alone');
+if (capturing && !ask && !guards) throw new Error('--capture writes the pair of --ask or --guards alone');
 import { capturePair } from './opencode-proof-stage.mjs';
 import { proofVersion } from './opencode-proof-version.mjs';
 import { helperStep, setupSteps } from './opencode-setup-trace.mjs';
@@ -256,6 +257,21 @@ export function checkParents(base, inspect = lstatSync, hasAcl = macAcl) {
   }
 }
 
+// The root session's creation time, from OpenCode's own record of the session rather than from a call the probe checks,
+// so a guarded shell call's `started_at` is held to it. The record must be a root's: a child's id fails. It starts
+// OpenCode, and the bridge, again, so a probe reads it once every file it checks has been read.
+export async function rootCreated(session, dir, env) {
+  assert.match(session ?? '', /^ses_[a-zA-Z0-9]+$/u);
+  const { stdout } = await promisify(execFile)('opencode', ['session', 'export', session, '--standalone'],
+    { cwd: dir, env, timeout: 30000 });
+  const { info } = JSON.parse(stdout);
+  assert.equal(info?.id, session, 'the export names the root session');
+  assert.equal(info.parentID ?? null, null, 'the exported session is a root');
+  const created = info.time?.created;
+  assert.ok(Number.isSafeInteger(created) && created > 0, 'OpenCode records when the root session started');
+  return created;
+}
+
 function probeEnv(dir) {
   return { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath, GIT_CONFIG_NOSYSTEM: '1',
     AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
@@ -330,9 +346,8 @@ export async function run(stop) {
       if (capturing) {
         const outcomes = { refusal: 'Exit 2; the model received the question guard\'s refusal and OpenCode asked nothing.',
           control: 'Exit 0; OpenCode cancelled the question, as a run nobody attends does, and the model read the bridge\'s unanswered-question text.' };
-        capturePair(ASK_GUARD.fixture, ASK_GUARD.script, pair, (verdict, pre) =>
-          `OpenCode ${pre.opencode.version}, ${new Date().toISOString().slice(0, 10)}, standalone root question with a scripted ` +
-          `loopback model. Captured on hook stdin, cwd and session id replaced. ${outcomes[verdict]}`);
+        capturePair(ASK_GUARD.fixture, ASK_GUARD.script, pair, 'scripts/opencode-proof.mjs --ask --capture', (verdict) =>
+          `Standalone root question with a scripted loopback model. Captured on hook stdin, cwd and session id replaced. ${outcomes[verdict]}`);
       }
       console.log('OpenCode question refusal and control verified.');
       return;
@@ -350,11 +365,21 @@ export async function run(stop) {
       assert.equal(results[5].trim(), 'main');
       assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: dir, env, encoding: 'utf8' }).trim(), 'main');
       assert.deepEqual(sent.splice(2).map((call) => call.tool_input.command), calls.slice(2).map(([, input]) => input.command));
-      assert.deepEqual(trace.splice(4).map(({ step, status }) => [step, status]),
+      assert.deepEqual(trace.splice(BASH_STEPS).map(({ step, status }) => [step, status]),
         [['run', 2], ['refuse', 'hook'], ['run', 0], ['run', 2], ['refuse', 'hook'], ['run', 0]]);
       console.log('OpenCode merge and main checkout refusals and controls verified.');
     }
-    verify(trace, sent, observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);
+    const config = readFileSync(path.join(dir, 'probe.config'), 'utf8');
+    const created = await rootCreated(sent[0]?.session_id, dir, env);
+    const pair = capturing ? bashPair(sent, dir, created) : undefined;
+    verify(trace, sent, observations, config, dir, created, pair);
+    if (pair) {
+      const outcomes = { refusal: 'Exit 2; the model received the hook refusal and the setting was absent.',
+        control: 'Exit 0; the model received success and the setting was present.' };
+      capturePair('bash', 'hook-bash.mjs', pair, 'scripts/opencode-proof.mjs --guards --capture', (verdict) =>
+        'Standalone root session with a scripted loopback model, the bridge routing the PreToolUse guards. Captured on ' +
+        `hook-bash.mjs stdin, cwd and session id replaced. ${outcomes[verdict]}`);
+    }
     console.log('OpenCode Bash refusal and control verified.');
   } finally {
     server.close();
@@ -363,15 +388,44 @@ export async function run(stop) {
   }
 }
 
-export function verify(trace, calls, observations, config, dir) {
+// The setup of this probe routes the PreToolUse guards and no session start, so it publishes no guard receipt and says
+// why: `start` (opencode-setup-trace.mjs). BASH_STEPS counts those rows and the Git pair's three after them.
+export const BASH_SETUP = setupSteps(2, 'start');
+const BASH_STEPS = BASH_SETUP.length + 3;
+
+// The Git pair as the fixtures hold it, from the hook stdin of the two calls: each is the call this probe sent, in the
+// shape the bridge sends a shell call, with its folder and session replaced. A call of any other shape throws.
+export function bashPair(calls, dir, created) {
+  const session = calls[0]?.session_id;
+  assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
+  const version = proofVersion(calls[0].opencode?.version);
+  return commands.map((command, i) => {
+    const { cwd, session_id: id, ...payload } = calls[i];
+    assert.ok(cwd === dir && id === session);
+    // A guarded shell call carries the root session's creation time, which the stale body rule reads.
+    assert.ok(Number.isSafeInteger(created) && created > 0);
+    assert.equal(payload.opencode?.started_at, created, 'a guarded shell call names when its root session started');
+    assert.deepEqual(payload, { hook_event_name: 'PreToolUse',
+      opencode: { version, info: {}, provider: 'localprobe', model: 'probe', started_at: created },
+      tool_name: 'shell', tool_input: { command }, tool_use_id: `call_${i}` });
+    return { ...payload, session_id: 'ses_0a1b2c3d4e5fAbCdEfGhIjKlMn', cwd: '<cwd>' };
+  });
+}
+
+// `created` is the root session's creation time as rootCreated reads it, and `pair` the committed bash pair unless a
+// capture run passes the one it is about to write.
+export function verify(trace, calls, observations, config, dir, created, pair = ['refusal', 'control'].map((name) =>
+  json(new URL(`../test/fixtures/hosts/opencode/bash-${name}.json`, import.meta.url)).pre)) {
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 2], ['run', 'hook-bash.mjs', 2], ['refuse', undefined, 'hook'], ['run', 'hook-bash.mjs', 0],
+    ...BASH_SETUP, ['run', 'hook-bash.mjs', 2], ['refuse', undefined, 'hook'], ['run', 'hook-bash.mjs', 0],
   ], 'expected bridge registration, refusal and control');
   assert.equal(calls.length, 2);
   assert.match(calls[0].session_id, /^ses_[a-zA-Z0-9]+$/u);
-  for (const [i, name] of ['refusal', 'control'].entries()) {
-    const { pre } = json(new URL(`../test/fixtures/hosts/opencode/bash-${name}.json`, import.meta.url));
-    assert.deepEqual(calls[i], { ...pre, cwd: dir, session_id: calls[0].session_id });
+  // The root session's creation time differs on every run, so each call is held to this run's, read apart from the calls.
+  assert.ok(Number.isSafeInteger(created) && created > 0);
+  for (const [i, pre] of pair.entries()) {
+    assert.equal(calls[i].opencode?.started_at, created, 'a guarded shell call names when its root session started');
+    assert.deepEqual(calls[i], { ...pre, opencode: { ...pre.opencode, started_at: created }, cwd: dir, session_id: calls[0].session_id });
   }
   assert.equal(observations.length, 1);
   assert.match(JSON.parse(observations[0][0]).error.message, /^Blocked: this skips a git hook\./u);

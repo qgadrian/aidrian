@@ -1,4 +1,5 @@
-// The default observer registers no route. --write-guard uses the bridge in a disposable project.
+// The default observer registers no route. --write-guard uses the bridge in a disposable project, and with --capture
+// writes its root calls as the `write`, `edit` and `patch` pairs.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -9,11 +10,16 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { completed, planChild, verifyDispatch } from './opencode-child-plan.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { capturePair } from './opencode-proof-stage.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
+import { setupSteps } from './opencode-setup-trace.mjs';
 
 const modes = ['--child', '--nested', '--resumed'].filter(flag => process.argv.includes(flag));
 const [mode] = modes;
 const childMode = Boolean(mode);
 const guard = childMode || process.argv.includes('--write-guard');
+const capturing = process.argv.includes('--capture');
+if (capturing && (childMode || !guard)) throw new Error('--capture writes the pairs of --write-guard alone');
 function patch(prefix, term) {
   return ['patch', { patchText: `*** Begin Patch
 *** Add File: ${prefix}-first.md
@@ -193,10 +199,12 @@ async function run() {
     if (childMode) verifyChildren(read('events').trim().split('\n').map(JSON.parse), rows, mode);
     const recorded = calls.filter(([name]) => !guard || name !== 'read');
     assert.equal(rows.length, recorded.length);
+    const captured = capturing ? filePairs(rows, dir) : null;
     for (const [i, [name]] of recorded.entries()) {
       const verdict = i % 2 ? 'control' : 'refusal';
       const fixture = guard ? `${name}-${verdict}` : `file-${name}`;
-      const { pre } = JSON.parse(readFileSync(new URL(`../test/fixtures/hosts/opencode/${fixture}.json`, import.meta.url)));
+      const pre = captured ? captured[i] :
+        JSON.parse(readFileSync(new URL(`../test/fixtures/hosts/opencode/${fixture}.json`, import.meta.url))).pre;
       const session = rows[i].session_id;
       assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
       if (name === 'patch') assert.notEqual(session, rows[0].session_id);
@@ -206,6 +214,7 @@ async function run() {
     if (guard) {
       const trace = read('trace').trim().split('\n').map(JSON.parse);
       verifyWrite(trace, observations, dir);
+      if (captured) capture(captured);
       console.log(`OpenCode ${mode?.slice(2) ?? 'root'} write, edit and two-file patch refusals and controls verified.`);
       return;
     }
@@ -221,11 +230,44 @@ async function run() {
   }
 }
 
+// The root calls of a --write-guard run as the fixtures hold them, refusal then control for each tool, in the order the
+// calls ran: each is the call this probe sent, in the shape the bridge sends a built-in file tool's call, with its
+// folder and session replaced. A call of any other shape throws.
+export function filePairs(rows, dir) {
+  const version = proofVersion(rows[0]?.opencode?.version);
+  const sent = guarded.map((call, index) => [index, ...call]).filter(([, name]) => name !== 'read');
+  assert.equal(rows.length, sent.length);
+  return sent.map(([index, name, input], i) => {
+    const { cwd, session_id: session, ...payload } = rows[i];
+    assert.ok(cwd === dir && /^ses_[a-zA-Z0-9]+$/u.test(session));
+    assert.deepEqual(payload, { hook_event_name: 'PreToolUse', opencode: { version, info: {} }, tool_name: name,
+      tool_input: input, tool_use_id: `call_${index}` });
+    return { ...payload, session_id: '<session>', cwd: '<cwd>' };
+  });
+}
+
+function capture(pairs) {
+  const outcomes = {
+    write: { refusal: 'Exit 2; the model received the terms refusal and refused.md remained absent.',
+      control: 'Exit 0; the model received success and allowed.md held the replacement.' },
+    edit: { refusal: 'Exit 2, original unchanged.', control: 'Exit 0, replacement written.' },
+    patch: { refusal: 'Exit 2, neither file created.', control: 'Exit 0, both files created.' },
+  };
+  for (const [i, name] of ['write', 'edit', 'patch'].entries()) {
+    capturePair(name, 'hook-write.mjs', pairs.slice(2 * i, 2 * i + 2), 'scripts/opencode-file-proof.mjs --write-guard --capture',
+      (verdict) => `Standalone root session with a scripted loopback model${name === 'patch' ? ', whose gpt-5 id offers patch' : ''}. ` +
+        `Captured on hook-write.mjs stdin through the bridge test entry, cwd and session id replaced. ${outcomes[name][verdict]}`);
+  }
+}
+
+// Each of the two runs sets the bridge up once. It routes the write guard and no session start, so it publishes no
+// receipt, and says why: `start`.
+export const WRITE_SETUP = setupSteps(2, 'start');
+
 export function verifyWrite(trace, results, dir) {
-  const setup = ['setup', undefined, 2];
   const pair = [['run', 'hook-write.mjs', 2], ['refuse', undefined, 'hook'], ['run', 'hook-write.mjs', 0]];
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    setup, ...pair, ...pair, setup, ...pair,
+    ...WRITE_SETUP, ...pair, ...pair, ...WRITE_SETUP, ...pair,
   ]);
   verifyFileEffects(results, dir);
 }

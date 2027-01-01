@@ -1,6 +1,10 @@
+// Opt-in: on the installed OpenCode, archive a root and then delete it, delete a root a live child hangs under, and run
+// one root whose setup finds the deletion stream unavailable, which must tell the model so.
 import assert from 'node:assert/strict';
 import { cliVersion } from './opencode-proof-version.mjs';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -193,6 +197,74 @@ function watch(url, headers) {
   };
 }
 
+// The notice the bridge gives every later model request of a setup whose `session.deleted` stream failed (bridge.mjs listen).
+const PROMPT = 'Reply done.';
+export const STREAM_NOTICE = 'OpenCode’s session.deleted stream is unavailable. SessionEnd cleanup will not run for the rest of this setup.';
+
+// What a setup whose deletion stream is unavailable leaves: its trace names the lost event as `unregistered`, and the
+// session's model requests after it carry the notice in a system message, once, never in the Human's own text. `requests` are the
+// chat requests the scripted model received, as { system, user } text lists.
+export function streamLostNoticed(trace, requests) {
+  assert.ok(Array.isArray(trace) && trace.some(row => row.step === 'unregistered' && row.status === 'session.deleted'),
+    'the setup must trace its lost deletion stream');
+  // The session's own requests, whose user text is the prompt itself; the title request the host adds quotes the prompt
+  // inside its own words and is no step of the session.
+  const steps = requests.filter(({ user }) => user.includes(PROMPT));
+  assert.ok(steps.length > 0, 'no model request of the session came after the setup');
+  // Counted across the request's whole system text, so one message that holds the notice twice fails as two would.
+  const times = system => system.reduce((sum, text) => sum + text.split(STREAM_NOTICE).length - 1, 0);
+  assert.ok(steps.every(({ system }) => times(system) === 1),
+    'every model request of the session must carry the notice once, in a system message');
+  assert.ok(requests.every(({ user }) => !user.some(text => text.includes(STREAM_NOTICE))), 'the notice went into the Human`s text');
+}
+
+// One standalone root on the real bridge, whose plugin context answers `event.subscribe` with a failure, as a host whose
+// event stream is down would: the only part of the setup replaced, everything else the installed host's own.
+async function streamLost(base) {
+  const dir = mkdtempSync(path.join(base, 'aidrian-stream-lost-'));
+  const requests = [];
+  const model = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const { messages = [] } = JSON.parse(text || '{}');
+    const of = role => messages.filter(m => m.role === role).map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
+    if (req.url === '/v1/chat/completions') requests.push({ system: of('system'), user: of('user') });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    for (const [delta, finish] of [[{ role: 'assistant', content: 'done' }, null], [{}, 'stop']]) {
+      res.write(`data: ${JSON.stringify({ id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
+        choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  try {
+    model.listen(0, '127.0.0.1');
+    await once(model, 'listening');
+    const bridge = fileURLToPath(new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url));
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'stream-lost', type: 'module', exports: { '.': './server.mjs' } }));
+    writeFileSync(path.join(dir, 'server.mjs'), `
+      import { setup } from ${JSON.stringify(bridge)};
+      const event = { subscribe: async () => { throw new Error('probe: no event stream'); } };
+      export default { id: 'stream-lost', setup: (ctx) => setup(Object.create(ctx, { event: { value: event } })) };
+    `);
+    writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ plugins: [dir], model: 'localprobe/probe',
+      provider: { localprobe: { npm: '@ai-sdk/openai-compatible', models: { probe: { name: 'probe' } },
+        options: { baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'dummy' } } } }));
+    const env = { ...isolateProject(dir), HOME: dir, TMPDIR: dir, PATH: process.env.PATH,
+      XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config'),
+      AIDRIAN_NODE: process.execPath, AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'),
+      GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+      HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost' };
+    await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', PROMPT], { cwd: dir, env, timeout: 45000 });
+    const trace = readFileSync(env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+    streamLostNoticed(trace, requests);
+  } finally {
+    model.close();
+    model.closeAllConnections();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function run() {
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -221,6 +293,10 @@ async function run() {
     assert.ok(prompted, 'Expected a scripted model request');
     console.log('Archiving a root ran no SessionEnd and kept its issue reads; its delete removed only its own.');
     console.log('A deleted root published its own end before its child’s, and left neither the child nor a listing of one.');
+    await stopHost(host);
+    host = undefined;
+    await streamLost(base);
+    console.log('A setup whose deletion stream was unavailable traced it and told every later model request, once.');
   } finally {
     try {
       await stopHost(host);

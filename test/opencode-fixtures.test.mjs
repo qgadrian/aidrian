@@ -6,7 +6,7 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +15,15 @@ import test from 'node:test';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
-import { ASK_CALLS, checkParents, macAcl, startDelivered, verify, verifyAsk } from '../scripts/opencode-proof.mjs';
+import { ASK_CALLS, BASH_SETUP, bashPair, checkParents, macAcl, rootCreated, startDelivered, verify, verifyAsk } from '../scripts/opencode-proof.mjs';
+import { gatesPair } from '../scripts/opencode-agent-gates-proof.mjs';
+import { trackerPair } from '../scripts/opencode-direct-proof.mjs';
+import { filePairs } from '../scripts/opencode-file-proof.mjs';
+import { stopPair } from '../scripts/opencode-stop-proof.mjs';
+import { provenanceCommand, provenanceProbe } from '../scripts/opencode-proof-stage.mjs';
+import { compareVersions, readings } from '../scripts/opencode-proof-readings.mjs';
+import { observedSetupRows } from './opencode-setup-rows.mjs';
+import { GUARDS as ROUTED, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { setupSteps } from '../scripts/opencode-setup-trace.mjs';
 import { UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
 
@@ -148,18 +156,191 @@ test('the two live root shell calls normalize to Bash and reproduce the Git rule
   assert.deepEqual(calls.map((command) => check(command)), [REASON, null]);
 });
 
+// The setup rows a real bridge setup writes for the bash probe's routes, which hold no session start: the probe's own
+// expectation must agree with them (test/opencode-setup-rows.mjs).
+const bashSetup = await observedSetupRows(2, 'start');
+
+test('the bash probe expects the setup rows the bridge writes for its routes', () => {
+  assert.deepEqual(BASH_SETUP, bashSetup.map(({ step, script, status }) => [step, script, status]));
+});
+
+// Every live guard pair against the § Live probe readings row of the probe that captured it. Each pair names in its
+// provenance, as scripts/opencode-proof-stage.mjs capturePair writes it, the command that wrote it, and that command
+// must be the one capture of that pair in CAPTURES: a pair is never taken as evidence of another probe's run. The
+// command's probe must have a row, and a `passed` row must be on the release the pair's calls carry, so a host bump
+// shows here as stale evidence the moment the row is re-read on the new release and the pair is not recaptured. A
+// `failed` row on that release or a newer one is the probe's answer there, with no pair to write since a capture writes
+// only what it verified, so the pair stays as the last passing run's. Problems as text, [] when none.
+const PAIRS = [...new Set(readdirSync(DIR).map((file) => /^(.+)-(?:refusal|control)\.json$/u.exec(file)?.[1]).filter(Boolean))];
+const loadPair = (name) => ['refusal', 'control'].map((verdict) => JSON.parse(readFileSync(path.join(DIR, `${name}-${verdict}.json`), 'utf8')));
+// The one probe command that writes each pair, as its capturePair call passes it.
+const CAPTURES = {
+  bash: 'scripts/opencode-proof.mjs --guards --capture',
+  ask: 'scripts/opencode-proof.mjs --ask --capture',
+  github: 'scripts/opencode-github-proof.mjs --capture',
+  'plugin-github': 'scripts/opencode-github-proof.mjs --capture',
+  'child-bash': 'scripts/opencode-github-proof.mjs --child --capture',
+  'child-github': 'scripts/opencode-github-proof.mjs --child --capture',
+  'child-plugin-github': 'scripts/opencode-github-proof.mjs --child --capture',
+  tracker: 'scripts/opencode-direct-proof.mjs --capture',
+  write: 'scripts/opencode-file-proof.mjs --write-guard --capture',
+  edit: 'scripts/opencode-file-proof.mjs --write-guard --capture',
+  patch: 'scripts/opencode-file-proof.mjs --write-guard --capture',
+  'agent-gates': 'scripts/opencode-agent-gates-proof.mjs --capture',
+  stop: 'scripts/opencode-stop-proof.mjs --capture',
+  'subagent-stop': 'scripts/opencode-child-idle-proof.mjs --bridge --capture',
+};
+
+function pairReadingProblems(names, rows, load = loadPair) {
+  const problems = [];
+  for (const name of names) {
+    for (const { verdict, provenance, pre } of load(name)) {
+      const command = provenanceCommand(provenance);
+      const probe = provenanceProbe(provenance);
+      const version = pre?.opencode?.version;
+      const row = rows.find((reading) => reading.probe === probe);
+      const fresh = row && typeof version === 'string' && (row.verdict === 'passed' ? row.version === version : compareVersions(row.version, version) >= 0);
+      if (command === null) problems.push(`${name}-${verdict} names no probe in its provenance`);
+      else if (!CAPTURES[name]) problems.push(`${name}-${verdict} is a pair no probe command is known to capture`);
+      else if (command !== CAPTURES[name]) problems.push(`${name}-${verdict} names ${command}, and ${CAPTURES[name]} captures it`);
+      else if (!row) problems.push(`${name}-${verdict} was captured by ${probe}, which has no reading`);
+      else if (!fresh) problems.push(`${name}-${verdict} is ${version}, and ${probe} ${row.verdict} on ${row.version}`);
+      if (typeof version !== 'string' || !provenance.startsWith(`OpenCode ${version}, `)) problems.push(`${name}-${verdict}'s provenance names another release`);
+    }
+  }
+  return problems;
+}
+
+test('every live guard pair was captured by its own probe on the release that probe last passed on', () => {
+  const routed = SESSION_GUARDS.flatMap((row) => [row.fixture, ...(row.additionalFixtures ?? [])]);
+  assert.ok(ROUTED.length > 0 && routed.length > ROUTED.length);
+  for (const name of routed) assert.ok(PAIRS.includes(name), `the routed ${name} pair is read`);
+  assert.deepEqual(Object.keys(CAPTURES).toSorted(), PAIRS.toSorted());
+  assert.deepEqual(pairReadingProblems(PAIRS, readings()), []);
+  // A readings row moved to a newer release as `passed`, with the pairs it captured left as they were, is stale
+  // evidence; the same row as `failed` is the newer release's answer, and the last passing run's pair stands.
+  const release = loadPair('bash')[0].pre.opencode.version;
+  const newer = release.replace(/\d+$/u, (n) => String(Number(n) + 1));
+  const older = '2.0.0';
+  const moved = (change) => readings().map((row) => row.probe === 'scripts/opencode-proof.mjs' ? { ...row, ...change } : row);
+  // The row failing on the Bash pair's release or a newer one leaves that pair standing, whatever release Ask is on, so
+  // this reads the committed pairs and, below, a partial recapture with Ask on a later release.
+  const bashStandsAfterFailure = (load) => {
+    for (const version of [newer, release]) {
+      assert.deepEqual(pairReadingProblems(['bash'], moved({ version, verdict: 'failed' }), load), [], `failed on ${version}`);
+    }
+  };
+  bashStandsAfterFailure(loadPair);
+  // Bash and Ask share that row, so a partial recapture, Ask captured on a later release and Bash kept after the same
+  // release failed, stands; the row passing there leaves Bash alone stale, and failing below Ask's release is stale Ask.
+  const later = newer.replace(/\d+$/u, (n) => String(Number(n) + 1));
+  const recaptured = (name) => loadPair(name).map((data) => name !== 'ask' ? data : {
+    ...data,
+    provenance: data.provenance.replace(/^OpenCode \d+\.\d+\.\d+/u, `OpenCode ${later}`),
+    pre: { ...data.pre, opencode: { ...data.pre.opencode, version: later } },
+  });
+  bashStandsAfterFailure(recaptured);
+  assert.deepEqual(pairReadingProblems(['bash', 'ask'], moved({ version: later, verdict: 'failed' }), recaptured), []);
+  assert.deepEqual(pairReadingProblems(['bash', 'ask'], moved({ version: later, verdict: 'passed' }), recaptured),
+    ['refusal', 'control'].map((verdict) => `bash-${verdict} is ${release}, and scripts/opencode-proof.mjs passed on ${later}`));
+  assert.deepEqual(pairReadingProblems(['bash', 'ask'], moved({ version: newer, verdict: 'failed' }), recaptured),
+    ['refusal', 'control'].map((verdict) => `ask-${verdict} is ${later}, and scripts/opencode-proof.mjs failed on ${newer}`));
+  assert.deepEqual(pairReadingProblems(['bash'], moved({ version: newer, verdict: 'passed' })),
+    ['refusal', 'control'].map((verdict) => `bash-${verdict} is ${release}, and scripts/opencode-proof.mjs passed on ${newer}`));
+  // A failed row older than the pair says nothing of the release the pair was captured on.
+  assert.equal(compareVersions(older, release), -1);
+  assert.equal(pairReadingProblems(['bash'], moved({ version: older, verdict: 'failed' })).length, 2);
+  // A pair whose probe has no row, a provenance that names none, one that names another release, and one that names
+  // a probe command other than the one that writes it, such as a Bash pair naming the GitHub probe, are each refused.
+  assert.match(pairReadingProblems(['bash'], [])[0], /has no reading$/u);
+  const edited = (change) => (name) => loadPair(name).map((data) => ({ ...data, ...change(data) }));
+  assert.match(pairReadingProblems(['bash'], readings(), edited(() => ({ provenance: 'Recorded by hand.' })))[0], /names no probe/u);
+  assert.ok(pairReadingProblems(['bash'], readings(), edited((data) => ({ provenance: data.provenance.replace(/^OpenCode \d+\.\d+\.\d+/u, 'OpenCode 2.0.0') })))
+    .some((problem) => problem.endsWith('names another release')));
+  const named = (command) => edited((data) => ({ provenance: data.provenance.replace(/`node [^`]+`/u, `\`node ${command}\``) }));
+  for (const command of ['scripts/opencode-github-proof.mjs --capture', 'scripts/opencode-proof.mjs --ask --capture']) {
+    assert.deepEqual(pairReadingProblems(['bash'], readings(), named(command)),
+      ['refusal', 'control'].map((verdict) => `bash-${verdict} names ${command}, and ${CAPTURES.bash} captures it`));
+  }
+  assert.match(pairReadingProblems(['other'], readings(), () => loadPair('bash'))[0], /no probe command is known to capture$/u);
+});
+
+// Each --capture writer, given the committed pair back as the hook stdin it came from, in the order its probe's calls
+// ran, rebuilds that pair exactly, and refuses the same calls with one field changed: so what a capture writes is what
+// the probe sent, in the shape the pairs hold, and a call of another shape throws rather than becoming a fixture.
+test('each capture rebuilds its committed pair from the calls, and refuses a call of another shape', () => {
+  const [dir, root, child] = ['/probe', 'ses_probeRoot', 'ses_probeChild'];
+  const live = (pre) => ({ ...pre, cwd: dir, session_id: root, ...(pre.agent_id ? { agent_id: child } : {}) });
+  const pres = (name) => loadPair(name).map(({ pre }) => pre);
+  const cases = [
+    ['bash', () => pres('bash').map(live), (calls) => bashPair(calls, dir, pres('bash')[0].opencode.started_at)],
+    ['tracker', () => pres('tracker').map(live), (calls) => trackerPair(calls, dir)],
+    ['write, edit and patch', () => ['write', 'edit', 'patch'].flatMap(pres).map(live), (calls) => filePairs(calls, dir)],
+    // The agent gates ran the root's write, then its dispatch, then the child's write.
+    ['agent-gates', () => { const [refused, allowed] = pres('agent-gates').map(live);
+      return [allowed, { tool_name: 'subagent', session_id: root }, refused]; },
+    (calls) => gatesPair(calls, dir, root, child)],
+    // The reminder run's first stop, below the ceiling, is the control, and its second the refusal.
+    ['stop', () => pres('stop').map((pre) => ({ ...live(pre), last_assistant_message: 'done' })).toReversed(), (calls) => stopPair(calls)],
+  ];
+  for (const [name, calls, capture] of cases) {
+    const expected = name === 'write, edit and patch' ? ['write', 'edit', 'patch'].flatMap(pres) : pres(name.split(',')[0]);
+    assert.deepEqual(capture(calls()), expected, name);
+    const changed = calls();
+    const at = changed.findIndex((call) => call.tool_input);
+    changed[at === -1 ? 0 : at] = { ...changed[at === -1 ? 0 : at], tool_use_id: 'call_other', opencode: { ...changed[0].opencode, version: '2.0.0' } };
+    assert.throws(() => capture(changed), assert.AssertionError, name);
+  }
+  // The bash pair holds the root's creation time as OpenCode recorded it, so calls naming another time are not written.
+  const created = pres('bash')[0].opencode.started_at;
+  assert.throws(() => bashPair(pres('bash').map(live), dir, created + 1), /root session started/u);
+  assert.throws(() => bashPair(pres('bash').map(live), dir), assert.AssertionError);
+});
+
 test('the live proof rejects an unloaded bridge, a missing refusal, a lost error or a forbidden write', () => {
   const calls = ['refusal', 'control'].map((name) => JSON.parse(readFileSync(path.join(DIR, `bash-${name}.json`), 'utf8')).pre);
   const run = (status) => ({ step: 'run', script: 'hook-bash.mjs', status });
-  const trace = [{ step: 'setup', status: 2 }, run(2), { step: 'refuse', status: 'hook' }, run(0)];
+  const trace = [...bashSetup, run(2), { step: 'refuse', status: 'hook' }, run(0)];
   const results = [[JSON.stringify({ error: { message: REASON } }), '(no output, exit code 0)']];
   const config = '[probe]\n\tcontrol = test';
-  const proof = (steps, seen = results, file = config) => verify(steps, calls, seen, file, '<cwd>');
+  const created = calls[0].opencode.started_at;
+  const proof = (steps, seen = results, file = config) => verify(steps, calls, seen, file, '<cwd>', created);
   proof(trace);
+  // A later run's calls carry their own root session's start time, which the probe reads from OpenCode's record of the
+  // root apart from the calls: a call with none, or with another session's, such as a child's, fails.
+  const later = (change) => calls.map((pre) => ({ ...pre, opencode: { ...pre.opencode, ...change(pre.opencode) } }));
+  const moved = later(({ started_at: at }) => ({ started_at: at + 60_000 }));
+  verify(trace, moved, results, config, '<cwd>', created + 60_000);
+  assert.throws(() => verify(trace, moved, results, config, '<cwd>', created), /root session started/u);
+  assert.throws(() => verify(trace, calls, results, config, '<cwd>', created + 60_000), /root session started/u);
+  assert.throws(() => verify(trace, later(() => ({ started_at: undefined })), results, config, '<cwd>', created), /root session started/u);
+  assert.throws(() => verify(trace, calls, results, config, '<cwd>'), assert.AssertionError);
   assert.throws(() => proof([]), /registration/u);
   assert.throws(() => proof(trace.filter(({ step }) => step !== 'refuse')), /registration/u);
   assert.throws(() => proof(trace, []), assert.AssertionError);
   assert.throws(() => proof(trace, results, `[core]\n\thooksPath = test\n${config}`), assert.AssertionError);
+});
+
+// OpenCode's record of a session, as `opencode session export <id> --standalone` prints it, from a stand-in on PATH:
+// the probe takes a root's creation time from it, and refuses a child's record, another session's, or one with no time.
+test('the root start time comes from OpenCode\'s record of a root session, never a child\'s', async () => {
+  const bin = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'aidrian-export-'));
+  try {
+    writeFileSync(path.join(bin, 'opencode'), '#!/bin/sh\ncat "$(dirname "$0")/export.json"\n');
+    chmodSync(path.join(bin, 'opencode'), 0o755);
+    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const exported = (info) => writeFileSync(path.join(bin, 'export.json'), JSON.stringify({ info, messages: [] }));
+    exported({ id: 'ses_root1', time: { created: 1798800405117, updated: 1798800409000 } });
+    assert.equal(await rootCreated('ses_root1', bin, env), 1798800405117);
+    await assert.rejects(rootCreated('ses_other', bin, env), /names the root session/u);
+    await assert.rejects(rootCreated(undefined, bin, env), assert.AssertionError);
+    exported({ id: 'ses_root1', parentID: 'ses_parent', time: { created: 1798800405117 } });
+    await assert.rejects(rootCreated('ses_root1', bin, env), /is a root/u);
+    exported({ id: 'ses_root1', time: {} });
+    await assert.rejects(rootCreated('ses_root1', bin, env), /started/u);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
 
 test('the question probe rebuilds the committed ask pair and rejects a lost refusal, an answered control, or another call', () => {
@@ -195,12 +376,15 @@ const FIXTURE = new Set(['live', 'provenance', 'env', 'number', 'output_path', '
 // and SessionEnd's), each read by the adapter or a hook script (docs/providers/opencode.md#payload-fields).
 const PAYLOAD = new Set(['hook_event_name', 'opencode', 'session_id', 'agent_id', 'cwd', 'tool_name', 'tool_input',
   'tool_response', 'tool_use_id', 'stop_hook_active', 'last_assistant_message', 'prompt', 'context_sample']);
-const CHILD_STOP = new Set([...PAYLOAD, 'agent_type', 'evidence_turn_id']);
+// A child stop adds the child's role, its turn, and its cumulative tokens from the verified child session read
+// (opencode/bridge.mjs stopPayload).
+const CHILD_STOP = new Set([...PAYLOAD, 'agent_type', 'evidence_turn_id', 'child_token_total']);
 // Payload fields of message text: a placeholder alone.
 const TEXT = new Set(['prompt', 'last_assistant_message']);
-// The `opencode` mark (opencode/call.mjs markOf), its `info` as the name table reads it, and a completed call's result,
-// OpenCode's `Tool.Result`, which the bridge sends as it came.
-const MARK = new Set(['version', 'info', 'background', 'provider', 'model']);
+// The `opencode` mark (opencode/call.mjs markOf), with a guarded shell call's `started_at`, the root session's creation
+// time the stale body rule reads; its `info` as the name table reads it; and a completed call's result, OpenCode's
+// `Tool.Result`, which the bridge sends as it came.
+const MARK = new Set(['version', 'info', 'background', 'provider', 'model', 'started_at']);
 const INFO = new Set(['name', 'namespace']);
 const RESULT = new Set(['output', 'content', 'metadata']);
 // Keys of a session's messages or system text, which no field the bridge sends holds at any depth.
@@ -262,10 +446,14 @@ function fixtureProblems(fixture, { vars, homes }) {
       problems.push(`.${key} must name the general child and replace its turn ID`);
     }
     if ('context_sample' in payload) {
+      // The sample as lib/hosts/opencode-transcript.mjs contextSample gives it: tokens, the compaction boundary, which
+      // a fixture replaces with null, and the reply's `providerID/id` model, which a scripted run names as its own.
       const sample = payload.context_sample;
-      if (payload.hook_event_name !== 'Stop' || !isObject(sample) || Object.keys(sample).length !== 2 ||
-          !Number.isSafeInteger(sample.tokens) || sample.tokens <= 0 || sample.boundary !== null) {
-        problems.push(`.${key}.context_sample must hold only a positive token count and null boundary on Stop`);
+      const keys = isObject(sample) ? Object.keys(sample).sort().join() : '';
+      if (payload.hook_event_name !== 'Stop' || !['boundary,tokens', 'boundary,model,tokens'].includes(keys) ||
+          !Number.isSafeInteger(sample.tokens) || sample.tokens <= 0 || sample.boundary !== null ||
+          !(sample.model === undefined || (typeof sample.model === 'string' && /^[\w.-]+\/[\w.-]+$/u.test(sample.model)))) {
+        problems.push(`.${key}.context_sample must hold only a positive token count, a null boundary and a model on Stop`);
       }
     }
     for (const field of TEXT) if (field in payload && !(typeof payload[field] === 'string' && PLACEHOLDER.test(payload[field]))) problems.push(`.${key}.${field} is message text`);
@@ -303,7 +491,7 @@ test('child stop evidence excludes raw turn IDs and private agent names', () => 
 
 test('Stop evidence excludes real compaction IDs, extra sample fields and nonnumeric usage', () => {
   const fixture = JSON.parse(readFileSync(path.join(DIR, 'stop-control.json'), 'utf8'));
-  for (const change of [{ boundary: 'private' }, { extra: 'text' }, { tokens: 'private' }]) {
+  for (const change of [{ boundary: 'private' }, { extra: 'text' }, { tokens: 'private' }, { model: 'a private reply' }]) {
     const pre = { ...fixture.pre, context_sample: { ...fixture.pre.context_sample, ...change } };
     assert.ok(fixtureProblems({ ...fixture, pre }, settings).some(problem => problem.includes('context_sample')));
   }

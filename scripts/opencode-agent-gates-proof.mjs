@@ -1,10 +1,18 @@
-// Opt-in only. Reuse the standalone identity probe's loopback provider and private home.
+// Opt-in only. Reuse the standalone identity probe's loopback provider and private home. `--capture` writes the root
+// write and the child write of the default run as the `agent-gates` pair; `--patch` runs the mixed patch and writes none.
 import assert from 'node:assert/strict';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { dispatch, run } from './opencode-identity-proof.mjs';
 
 import { proofVersion } from './opencode-proof-version.mjs';
+import { capturePair } from './opencode-proof-stage.mjs';
+import { setupSteps } from './opencode-setup-trace.mjs';
+
+const capturing = process.argv[1] === import.meta.filename && process.argv.includes('--capture');
+if (capturing && process.argv.includes('--patch')) throw new Error('--capture writes the pair of the default run alone');
+// The setup routes the agent gates and no session start, so it publishes no receipt, and says why: `start`.
+export const GATES_SETUP = setupSteps(2, 'start');
 
 const lib = new URL('../plugins/aidrian/', import.meta.url);
 export const guard = { event: 'PreToolUse', script: 'hook-agent-gates.mjs', fixture: 'agent-gates' };
@@ -42,7 +50,20 @@ function configure(dir, write) {
   `);
 }
 
-export function verifyIdentity(events, rows, cwd) {
+// The pair as the fixtures hold it: the child's write, which the gates refuse, then the root's, which they allow. Each
+// is the call the probe sent, in the shape the bridge sends a write, with its folder and both sessions replaced.
+export function gatesPair(rows, cwd, root, child) {
+  const version = proofVersion(rows[0].opencode.version);
+  return [[2, 'refused.md', 'call_child_0'], [0, 'allowed.md', 'call_root_0']].map(([index, file, id]) => {
+    const { cwd: at, session_id: session, agent_id: agent, ...payload } = rows[index];
+    assert.ok(at === cwd && session === root && agent === (index ? child : undefined));
+    assert.deepEqual(payload, { hook_event_name: 'PreToolUse', opencode: { version, info: {} }, tool_name: 'write',
+      tool_input: { path: file, content: 'probe\n' }, tool_use_id: id });
+    return { ...payload, session_id: '<session>', cwd: '<cwd>', ...(index ? { agent_id: '<agent>' } : {}) };
+  });
+}
+
+export function verifyIdentity(events, rows, cwd, pair) {
   const root = events[0].sessionID;
   const child = events[2].sessionID;
   for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
@@ -59,7 +80,7 @@ export function verifyIdentity(events, rows, cwd) {
   assert.equal(rows[1].session_id, root);
   for (const [index, verdict] of [[0, 'control'], [2, 'refusal']]) {
     const file = new URL(`../test/fixtures/hosts/opencode/agent-gates-${verdict}.json`, import.meta.url);
-    const { pre } = JSON.parse(readFileSync(file));
+    const { pre } = pair ? { pre: pair[verdict === 'refusal' ? 0 : 1] } : JSON.parse(readFileSync(file));
     assert.deepEqual(rows[index], { ...pre, opencode: { ...pre.opencode, version }, cwd, session_id: root, ...(index ? { agent_id: child } : {}) });
   }
 }
@@ -73,14 +94,21 @@ function calls(child, tools) {
 
 function verify(dir, events, read) {
   const lines = name => read(name).trim().split('\n').map(JSON.parse);
-  verifyIdentity(events, lines('calls'), dir);
+  const pair = capturing ? gatesPair(lines('calls'), dir, events[0].sessionID, events[2].sessionID) : undefined;
+  verifyIdentity(events, lines('calls'), dir, pair);
   assert.deepEqual(lines('trace').map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 2], ['run', guard.script, 0], ['run', guard.script, 0], ['run', guard.script, 2], ['refuse', undefined, 'hook'],
+    ...GATES_SETUP, ['run', guard.script, 0], ['run', guard.script, 0], ['run', guard.script, 2], ['refuse', undefined, 'hook'],
   ]);
   assert.equal(results.root, 'Created file successfully: allowed.md');
   assert.match(JSON.parse(results.child).error.message, denial);
   assert.equal(read('allowed.md'), 'probe\n');
   assert.equal(lstatSync(path.join(dir, 'refused.md'), { throwIfNoEntry: false }), undefined);
+  if (pair) {
+    const outcomes = { refusal: 'Standalone child write. Exit 2, the strictest agent rule delivered and refused.md absent.',
+      control: 'Standalone root write. Exit 0, allowed.md created.' };
+    capturePair(guard.fixture, guard.script, pair, 'scripts/opencode-agent-gates-proof.mjs --capture', (verdict) =>
+      `${outcomes[verdict]} Scripted loopback model; bridge hook stdin with cwd and session ids replaced.`);
+  }
   console.log('OpenCode agent gates: root write permitted, child write refused.');
 }
 
@@ -107,7 +135,7 @@ function patchProbe() {
       assert.equal(rows[1].opencode.version, proofVersion(rows[0].opencode.version));
       assert.deepEqual(events.map(event => event.tool), ['patch', 'patch']);
       assert.deepEqual(read('trace').trim().split('\n').map(JSON.parse).map(({ step, script, status }) => [step, script, status]), [
-        ['setup', undefined, 2], ['run', guard.script, 2], ['refuse', undefined, 'hook'], ['run', guard.script, 0],
+        ...GATES_SETUP, ['run', guard.script, 2], ['refuse', undefined, 'hook'], ['run', guard.script, 0],
       ]);
       assert.equal(replies.length, 2);
       assert.match(JSON.parse(replies[0]).error.message, /agents\.main\.deny has "Write".*adds a file/su);

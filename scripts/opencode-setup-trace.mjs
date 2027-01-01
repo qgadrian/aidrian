@@ -5,7 +5,9 @@
 // against (lib/guard-receipt.mjs): `registered` when the blocking tool hook and the shell callback both took its
 // callback, which only the optional session guards ask for; `unregistered` when it routed no tool guard at all, as
 // every default install does, or found no Node; `shell` when the blocking hook registered and the shell callback did
-// not. `setup` then counts the OpenCode hooks it registered. The bridge writes the receipt on every setup, whatever
+// not; `start` when both took it and the setup routed no session start, or its context hook was refused, so the start
+// line the receipt's claim rests on reaches no model (bridge.mjs setup). A probe that routes only the tool guard it
+// proves, and no SessionStart, reads `start`. `setup` then counts the OpenCode hooks it registered. The bridge writes the receipt on every setup, whatever
 // the host and whatever the install asked for, so that its absence never has to be interpreted; a probe that names
 // only `setup` therefore reads the receipt as the setup it expected, and fails on the row after it.
 //
@@ -18,7 +20,7 @@
 // adds, drops or reorders at setup reaches the probe's own expectation through its fixture.
 
 // The receipt statuses the bridge writes. Anything else is a probe naming a state that setup cannot reach.
-export const RECEIPTS = Object.freeze(['registered', 'unregistered', 'shell']);
+export const RECEIPTS = Object.freeze(['registered', 'unregistered', 'shell', 'start']);
 
 // The setup's rows as a probe reads its trace lines back: { step, status }, in the bridge's order.
 export function setupRows(registered, receipt) {

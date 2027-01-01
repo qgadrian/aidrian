@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkParents, checkout, stream } from './opencode-proof.mjs';
+import { checkParents, checkout, rootCreated, stream } from './opencode-proof.mjs';
 import { capturePair } from './opencode-proof-stage.mjs';
 import { helperStep, setupSteps } from './opencode-setup-trace.mjs';
 
@@ -26,7 +26,11 @@ const toolsOffered = [
 ];
 const calls = namespaces.flatMap((namespace) => toolsOffered.map((tool) => ({ namespace, ...tool })));
 
-const mode = process.argv[2];
+// `--capture` writes the pairs a run verified: the root run's `github` and `plugin-github`, and with `--child` the
+// child's `child-bash`, `child-github` and `child-plugin-github`. The mode is the other argument.
+const capturing = process.argv.includes('--capture');
+const mode = process.argv.slice(2).find((arg) => arg !== '--capture');
+if (capturing && ![undefined, '--child'].includes(mode)) throw new Error('--capture writes the root run\'s pairs or the --child run\'s');
 const childMode = ['--child', '--nested', '--resumed'].includes(mode);
 import { completed, planChild, verifyDispatch } from './opencode-child-plan.mjs';
 const childCalls = [
@@ -164,8 +168,8 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
   const payloads = sanitize(sent, dir);
   verifyResults(observations, received);
   const steps = trace.map(({ step, script, status }) => [step, script, status]);
-  // Both routes of this setup are the GitHub guard's, on the blocking tool hook, so the receipt says registered.
-  assert.deepEqual(steps.splice(0, 2), setupSteps(2, 'registered'));
+  // This setup routes the PreToolUse guards and no session start, so it publishes no receipt, and says why: `start`.
+  assert.deepEqual(steps.splice(0, 2), setupSteps(2, 'start'));
   for (let i = 0; i < namespaces.length; i++) {
     assert.deepEqual(steps.splice(0, 3), [['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0]]);
   }
@@ -176,11 +180,12 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
   return payloads;
 }
 
-export function verifyChild(events, trace, sent, observations, received, shell, dir, kind = '--child') {
+// `created` is the root session's creation time, as rootCreated reads OpenCode's record of the dispatch root.
+export function verifyChild(events, trace, sent, observations, received, shell, dir, created, kind = '--child') {
   const { root, child } = verifyDispatch(events, kind, childCalls.map(toolName));
   const [bash, github] = mergeGuards;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ...setupSteps(2, 'registered'), ...[bash, ...namespaces.map(() => github)].flatMap(({ script }) => [
+    ...setupSteps(2, 'start'), ...[bash, ...namespaces.map(() => github)].flatMap(({ script }) => [
       ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],
     ]),
   ]);
@@ -194,10 +199,13 @@ export function verifyChild(events, trace, sent, observations, received, shell, 
   for (const [i, namespace] of namespaces.entries()) assert.equal(results[3 + i * 2], `recorded locally: ${namespace}`);
   assert.equal(sent.length, childCalls.length);
   const version = proofVersion(sent[0].opencode.version);
+  // A guarded shell call carries the root session's creation time, which the stale body rule reads, even from a child.
+  assert.ok(Number.isSafeInteger(created) && created > 0);
   return childCalls.map((call, i) => {
     const { namespace, name } = call;
+    if (!namespace) assert.equal(sent[i].opencode?.started_at, created, 'a guarded shell call names when its root session started');
     const opencode = namespace ? { version, info: { namespace, name } } :
-      { version, info: {}, provider: 'localprobe', model: 'probe' };
+      { version, info: {}, provider: 'localprobe', model: 'probe', started_at: created };
     assert.deepEqual(sent[i], { hook_event_name: 'PreToolUse', opencode, session_id: root, agent_id: child,
       cwd: dir, tool_name: toolName(call), tool_input: call.arguments, tool_use_id: `call_${i}` });
     return { ...sent[i], cwd: '<cwd>', session_id: 'ses_root', agent_id: 'ses_child' };
@@ -207,9 +215,21 @@ export function verifyChild(events, trace, sent, observations, received, shell, 
 function capture(namespace, pair) {
   const outcomes = { refusal: 'Exit 2; the model received the pending review refusal and the recorder saw no merge.',
     control: 'Exit 0; the local recorder received the comment and the model saw its result.' };
-  capturePair(namespace.replace('_', '-'), script, pair, (verdict, pre) =>
-    `OpenCode ${pre.opencode.version}, ${new Date().toISOString().slice(0, 10)}, standalone root session ` +
-    `with a scripted loopback model and direct local stdio MCP. Captured on hook stdin, cwd and session id replaced. ${outcomes[verdict]}`);
+  capturePair(namespace.replace('_', '-'), script, pair, 'scripts/opencode-github-proof.mjs --capture', (verdict) =>
+    'Standalone root session with a scripted loopback model and direct local stdio MCP. Captured on hook stdin, cwd and ' +
+    `session id replaced. ${outcomes[verdict]}`);
+}
+
+// The `--child` run's three pairs, in the order its calls ran: the shell merge and view, then each namespace's merge
+// and comment, all from one direct general child.
+function captureChild(payloads) {
+  const outcomes = { refusal: 'Exit 2; the pending review refusal reached the child and no merge reached a recorder.',
+    control: 'Exit 0; the recorder and the child confirmed the control.' };
+  for (const [i, [fixture, hook]] of [['child-bash', 'hook-bash.mjs'], ['child-github', script], ['child-plugin-github', script]].entries()) {
+    capturePair(fixture, hook, payloads.slice(2 * i, 2 * i + 2), 'scripts/opencode-github-proof.mjs --child --capture', (verdict) =>
+      'Direct general child with a scripted loopback model and local recorders. Captured on hook stdin, cwd and both ' +
+      `session ids replaced. ${outcomes[verdict]}`);
+  }
 }
 
 async function run() {
@@ -243,8 +263,11 @@ async function run() {
     if (childMode) {
       const events = lines('events');
       assert.equal(readFileSync(path.join(dir, 'shell.id'), 'utf8'), events.at(-1).sessionID);
-      const verified = verifyChild(events, lines('trace'), lines('calls'), observations, lines('received'),
-        readFileSync(path.join(dir, 'gh.calls'), 'utf8'), dir, mode);
+      const [trace, sent, received, shell] = [lines('trace'), lines('calls'), lines('received'), readFileSync(path.join(dir, 'gh.calls'), 'utf8')];
+      // The dispatch root is the first event's session, which verifyChild checks; rootCreated refuses any child's.
+      const created = await rootCreated(events[0]?.sessionID, dir, env);
+      const verified = verifyChild(events, trace, sent, observations, received, shell, dir, created, mode);
+      if (capturing) captureChild(verified);
       console.log(JSON.stringify(verified, null, 2));
       return;
     }
@@ -254,7 +277,7 @@ async function run() {
       console.log('Session guards refused both GitHub merges and allowed both local comments.');
       return;
     }
-    const emit = process.argv[2] === '--capture' ? capture : undefined;
+    const emit = capturing ? capture : undefined;
     const payloads = verifyGithub(lines('trace'), lines('calls'), observations, lines('received'), dir, emit);
     console.log(JSON.stringify(payloads, null, 2));
   } finally {
@@ -265,7 +288,7 @@ async function run() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === '--fake') await fakeGithub();
+  if (mode === '--fake') await fakeGithub();
   else if (childMode) await run().catch(() => {
     console.error('Child guard proof failed. Check the OpenCode version and the private temporary directory.');
     process.exitCode = 1;

@@ -589,7 +589,8 @@ test('installed names reminder appears once on the resumed prompt only after a p
 });
 
 test('installed summary context reaches each summary attempt once and neither primary request', t => {
-  const scripts = ['hook-session-start.mjs', 'names-reminder.mjs', 'hook-stop.mjs'];
+  // Both prompts: the first, and the resumed one after the compaction.
+  const scripts = ['hook-session-start.mjs', 'names-reminder.mjs', 'hook-stop.mjs', 'hook-session-start.mjs', 'names-reminder.mjs', 'hook-stop.mjs'];
   const extra = ['opencode/session-hooks.mjs', 'lib/summary-context.mjs'];
   const { dir, paths, installed } = packagePair(t, scripts, extra);
   const trace = scripts.map(script => ({ step: 'run', script, status: 0 }));
@@ -611,7 +612,8 @@ test('installed summary context reaches each summary attempt once and neither pr
   assert.throws(() => check([first, compact, first]));
   assert.throws(() => check(turns, [...trace, { step: 'run', script: 'hook-compact.mjs', status: 0 }]));
   assert.throws(() => check(turns, trace, [...paths, 'hook-compact.mjs']));
-  assert.throws(() => check(turns, trace.toSpliced(1, 1), paths.toSpliced(1, 1)), /unexpected summary hook/u, 'the prompt ran no helper');
+  for (const at of [1, 4]) assert.throws(() => check(turns, trace.toSpliced(at, 1), paths.toSpliced(at, 1)), /unexpected summary hook/u, 'a prompt ran no helper');
+  assert.throws(() => check(turns, trace.toSpliced(3, 0, trace[1]), paths.toSpliced(3, 0, paths[1])), /unexpected summary hook/u, 'an extra helper run');
   writeFileSync(path.join(installed, extra[1]), 'changed');
   assert.throws(() => check(), /differs from Git/u);
 });

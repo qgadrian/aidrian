@@ -324,10 +324,12 @@ export function verifySummary(dir, paths, trace, requests) {
     assert.equal(copies, kind === 'compaction' ? 1 : 0, new ProbeFailure('unexpected summary context count'));
   }
   const runs = trace.filter(row => row.step === 'run');
-  // The prompt runs the advisory prompt helper after the start; a compaction and its continuation run none.
-  assert.ok(runs.some(row => row.script === hooks[0]) && runs.some(row => row.script === PROMPT_HELPER) &&
+  const scripts = runs.map(row => row.script);
+  // Each of the two prompts runs the start, then the advisory prompt helper once; a compaction runs neither.
+  assert.ok(scripts.filter(script => script === hooks[0]).length === 2 &&
+    scripts.every((script, i) => (script === PROMPT_HELPER) === (scripts[i - 1] === hooks[0])) &&
     runs.every(row => [hooks[0], PROMPT_HELPER, hooks[2]].includes(row.script) && row.status === 0), new ProbeFailure('unexpected summary hook'));
-  verifyPackage(dir, paths, runs.map(row => row.script), ['opencode/session-hooks.mjs', 'lib/summary-context.mjs']);
+  verifyPackage(dir, paths, scripts, ['opencode/session-hooks.mjs', 'lib/summary-context.mjs']);
 }
 
 const prompts = ['Start the probe', 'Continue the probe', 'Finish the probe'];

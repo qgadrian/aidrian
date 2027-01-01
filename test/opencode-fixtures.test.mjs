@@ -183,7 +183,9 @@ test('the question probe rebuilds the committed ask pair and rejects a lost refu
   // The trace and the calls as they read before the helper ran on a prompt with no reply before it.
   assert.throws(() => verifyAsk(trace.filter(({ script }) => script !== 'names-reminder.mjs'), sent(), seen, '/probe'), /question guard registered/u);
   assert.throws(() => verifyAsk(trace, sent().toSpliced(1, 1), seen, '/probe'), assert.AssertionError);
-  assert.throws(() => verifyAsk(trace, sent().with(1, { ...helper, last_assistant_message: 'Done.' }), seen, '/probe'), assert.AssertionError);
+  for (const change of [{ last_assistant_message: 'Done.' }, { opencode: null }, { opencode: { version: '0.0.1' } }]) {
+    assert.throws(() => verifyAsk(trace, sent().with(1, { ...helper, ...change }), seen, '/probe'), assert.AssertionError);
+  }
 });
 
 // A fixture's own keys, as test/adapters.test.mjs reads recorded calls: its provenance, the hook's environment, the

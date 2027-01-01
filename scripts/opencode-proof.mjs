@@ -214,14 +214,13 @@ export function verifyAsk(trace, sent, observations, dir) {
   assert.match(JSON.parse(refused).error?.message ?? '', /^Blocked: the question says "you"\./u);
   assert.equal(JSON.parse(unanswered).error?.message, UNANSWERED_QUESTION, 'the control reached OpenCode, which asked nobody');
   assert.equal(sent.shift()?.hook_event_name, 'SessionStart');
-  // The prompt helper's payload: the session, with no event name, and no reply, since none came before the prompt.
   const helper = sent.shift();
-  assert.deepEqual(Object.keys(helper ?? {}).sort(), ['cwd', 'opencode', 'session_id']);
   assert.equal(sent.length, ASK_CALLS.length);
   const session = sent[0].session_id;
-  assert.ok(helper.cwd === dir && helper.session_id === session, 'the prompt helper ran for the root session');
   assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
   const version = proofVersion(sent[0].opencode?.version);
+  // The prompt helper's payload: the root session and its mark, with no event name and no reply, since none came first.
+  assert.deepEqual(helper, { cwd: dir, session_id: session, opencode: { version } }, 'the prompt helper ran for the root session');
   return ASK_CALLS.map(([tool, input], i) => {
     const { cwd, session_id: id, ...payload } = sent[i];
     assert.ok(cwd === dir && id === session);

@@ -1,0 +1,103 @@
+// The cockpit's prompt cache lifetime for a Claude reply, read from the local Claude transcript
+// (plugins/aidrian-opencode-mod/claude-transcript.mjs): where the transcript is found, how much of it is read, and
+// the failures it names.
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { open, readdir, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { claudeConfigDirs, claudeTranscripts, NOT_FOUND, NOT_IN_TRANSCRIPT, NOT_RECORDED } from '../plugins/aidrian-opencode-mod/claude-transcript.mjs';
+import { transcriptKey } from '../plugins/aidrian-opencode-mod/meter.mjs';
+
+const row = (uuid, ttl) => JSON.stringify({
+  type: 'assistant', uuid, requestId: `req-${uuid}`, isSidechain: false, promptCacheRequested: ttl,
+  message: { id: `msg-${uuid}`, usage: { cache_creation: { ephemeral_1h_input_tokens: ttl === '1h' ? 10 : 0, ephemeral_5m_input_tokens: ttl === '5m' ? 10 : 0 } } },
+});
+
+function configDir(files) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'claude-config-'));
+  for (const [name, lines] of Object.entries(files)) {
+    const folder = path.join(dir, 'projects', `-work-${name.split('.')[0]}`);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, name), `${lines.join('\n')}\n`);
+  }
+  return dir;
+}
+
+// Counts what each lookup and read touched, so the test can prove a memo and a bounded read.
+function countingFs() {
+  const counts = { readdir: 0, reads: [] };
+  return {
+    counts,
+    fs: {
+      readdir: (...args) => { counts.readdir++; return readdir(...args); },
+      stat,
+      open: async (...args) => {
+        const handle = await open(...args);
+        const read = handle.read.bind(handle);
+        handle.read = (buffer, offset, length, position) => { counts.reads.push(length); return read(buffer, offset, length, position); };
+        return handle;
+      },
+    },
+  };
+}
+
+test('a reply names its transcript row, and only a plain session ID is looked up', () => {
+  assert.equal(transcriptKey({ content: [{ native: { sessionID: 's1', messageID: 'r1' } }, { native: { sessionID: 's1', messageID: 'r2' } }] }), 's1 r2');
+  assert.equal(transcriptKey({ content: [{ type: 'text' }], native: { sessionID: 's1', messageID: 'r0' } }), 's1 r0');
+  for (const native of [{}, { sessionID: 's1' }, { sessionID: '../x', messageID: 'r' }, { sessionID: 's/1', messageID: 'r' }, { sessionID: 's1', messageID: 'a b' }]) {
+    assert.equal(transcriptKey({ content: [{ native }] }), null, JSON.stringify(native));
+  }
+  assert.equal(transcriptKey(undefined), null);
+});
+
+test('the config folders are CLAUDE_CONFIG_DIR, ~/.claude, then the option, each once', () => {
+  assert.deepEqual(claudeConfigDirs(['~/.claude-b', '/c', 7, '/c'], { CLAUDE_CONFIG_DIR: '/a' }, '/users/home'), ['/a', '/users/home/.claude', '/users/home/.claude-b', '/c']);
+  assert.deepEqual(claudeConfigDirs(undefined, {}, '/users/home'), ['/users/home/.claude']);
+});
+
+test('the lifetime is read from the session`s own transcript, in any config folder, and the path is remembered', async () => {
+  const first = configDir({ 'root-session.jsonl': [row('r1', '1h')] });
+  const rotated = configDir({ 'child-session.jsonl': [row('c1', '5m')] });
+  const { counts, fs } = countingFs();
+  const reader = claudeTranscripts({ dirs: () => [first, rotated], fs });
+
+  assert.deepEqual(await reader.lifetime('root-session r1'), { key: 'root-session r1', ttl: 3_600_000 });
+  assert.deepEqual(await reader.lifetime('child-session c1'), { key: 'child-session c1', ttl: 300_000 }, 'a child session uses its own transcript, under the rotated folder');
+
+  const scanned = counts.readdir;
+  assert.deepEqual(await reader.lifetime('root-session r1'), { key: 'root-session r1', ttl: 3_600_000 });
+  assert.equal(counts.readdir, scanned, 'a reply already measured is not read again');
+  const reads = counts.reads.length;
+  writeFileSync(path.join(first, 'projects', '-work-root-session', 'root-session.jsonl'), `${[row('r1', '1h'), row('r2', '5m')].join('\n')}\n`);
+  assert.deepEqual(await reader.lifetime('root-session r2'), { key: 'root-session r2', ttl: 300_000 });
+  assert.equal(counts.readdir, scanned, 'the next reply reads the remembered path without looking for it again');
+  assert.equal(counts.reads.length, reads + 1, 'and reads it once');
+});
+
+test('a failed read names what failed, and is tried again at the next ask', async () => {
+  const dir = configDir({ 'sess.jsonl': [row('r1', '1h'), JSON.stringify({ type: 'assistant', uuid: 'bare', message: { id: 'm' } })] });
+  const reader = claudeTranscripts({ dirs: () => [dir] });
+  assert.deepEqual(await reader.lifetime('gone r1'), { key: 'gone r1', failure: NOT_FOUND }, 'a missing file names the failed read');
+  assert.deepEqual(await reader.lifetime('sess missing'), { key: 'sess missing', failure: NOT_IN_TRANSCRIPT });
+  assert.deepEqual(await reader.lifetime('sess bare'), { key: 'sess bare', failure: NOT_RECORDED });
+  assert.deepEqual(await claudeTranscripts({ dirs: () => ['/nonexistent/claude'] }).lifetime('sess r1'), { key: 'sess r1', failure: NOT_FOUND });
+  assert.deepEqual(await reader.lifetime('../sess r1'), { key: '../sess r1', failure: NOT_FOUND }, 'a key no reply could give reads nothing');
+
+  writeFileSync(path.join(dir, 'projects', '-work-sess', 'sess.jsonl'), `${[row('r1', '1h'), row('late', '5m')].join('\n')}\n`);
+  assert.deepEqual(await reader.lifetime('sess late'), { key: 'sess late', ttl: 300_000 }, 'a reply not yet written is found once it is');
+});
+
+test('only the end of the transcript is read, and a wider end once when the reply is not in it', async () => {
+  const filler = JSON.stringify({ type: 'user', uuid: 'u', message: { content: 'x'.repeat(4000) } });
+  const dir = configDir({ 'big.jsonl': [row('early', '1h'), ...Array(40).fill(filler), row('late', '5m')] });
+  const { counts, fs } = countingFs();
+  const reader = claudeTranscripts({ dirs: () => [dir], fs, tailBytes: 8192, wideTailBytes: 262_144 });
+  assert.deepEqual(await reader.lifetime('big late'), { key: 'big late', ttl: 300_000 });
+  assert.deepEqual(counts.reads, [8192], 'the newest reply is in the tail');
+  assert.deepEqual(await reader.lifetime('big early'), { key: 'big early', ttl: 3_600_000 });
+  assert.deepEqual(counts.reads, [8192, 8192, (await stat(path.join(dir, 'projects', '-work-big', 'big.jsonl'))).size], 'an older reply takes one wider read');
+});

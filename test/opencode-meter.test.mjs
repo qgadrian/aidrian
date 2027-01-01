@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { knowledgeDocs, knowledgePaths } from '../plugins/aidrian-opencode-mod/knowledge.mjs';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeIndex, knowledgeReader, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, cacheClockLabel, cacheReadKey, knowledgeIndex, knowledgeReader, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -527,12 +527,45 @@ test('prompt cache countdown needs a measured reply and an explicit lifetime for
   const lifetimes = { root: { provider: 3600 }, child: { provider: 300 } };
   const child = { parentID: 'root' };
   const now = 241000;
-  assert.deepEqual(promptCache([measured], {}, lifetimes, now), { ttl: 3600000, left: 3360000 });
+  assert.deepEqual(promptCache([measured], {}, lifetimes, now), { ttl: 3600000, left: 3360000, measured: false });
   assert.equal(promptCache([measured], child, { root: lifetimes.root }, now), undefined);
-  assert.deepEqual(promptCache([measured, { type: 'assistant', model }], child, lifetimes, now), { ttl: 300000, left: 60000 });
+  assert.deepEqual(promptCache([measured, { type: 'assistant', model }], child, lifetimes, now), { ttl: 300000, left: 60000, measured: false });
   assert.equal(promptCache([measured, { type: 'assistant', model: { ...model, id: 'other' } }], child, lifetimes, now), undefined);
   assert.equal(promptCache([measured, { type: 'compaction', status: 'completed' }], child, lifetimes, now), undefined);
   const { left, ttl } = promptCache([measured], child, lifetimes, now);
   assert.equal(cacheWords(left, 'unknown', ' left'), '1m left');
   assert.deepEqual([ttl, ttl / 4, ttl / 10, 0].map(value => cacheTone(value, ttl)), ['warm', 'warning', 'error', 'cold']);
+});
+
+test('a lifetime measured for this very reply wins over the estimate, and a failed read is named, never a value', () => {
+  const native = { sessionID: 'claude-session', messageID: 'row-2' };
+  const claude = { ...reply, time: { created: 1000 }, content: [{ type: 'text', text: 'a', native: { ...native, messageID: 'row-1' } }, { type: 'tool', native }] };
+  const lifetimes = { root: { provider: 300 } };
+  const now = 241000;
+  const key = cacheReadKey([claude], {});
+  assert.equal(key, 'claude-session row-2', 'the key is the last part that names a transcript row');
+
+  const measured = promptCache([claude], {}, lifetimes, now, { key, ttl: 3_600_000 });
+  assert.deepEqual(measured, { ttl: 3_600_000, left: 3_360_000, measured: true });
+  assert.equal(cacheClockLabel(measured), '56m left', 'a measured lifetime carries no estimate mark');
+
+  const estimate = promptCache([claude], {}, lifetimes, now, { key, failure: 'transcript not found' });
+  assert.deepEqual(estimate, { ttl: 300_000, left: 60_000, measured: false }, 'a failed read falls back to the configured estimate');
+  assert.equal(cacheClockLabel(estimate), 'est. 1m left');
+
+  for (const [failure, label] of [['transcript not found', 'TTL unknown · transcript not found'], ['reply not in transcript', 'TTL unknown · reply not in transcript']]) {
+    const unknown = promptCache([claude], {}, undefined, now, { key, failure });
+    assert.deepEqual(unknown, { failure });
+    assert.equal(cacheClockLabel(unknown), label);
+  }
+
+  // An answer owed to the reply before this one is never shown for it: the clock waits for its own read.
+  const newer = { ...claude, id: 'newer', content: [{ type: 'text', native: { ...native, messageID: 'row-3' } }] };
+  assert.equal(promptCache([claude, newer], {}, undefined, now, { key, ttl: 3_600_000 }), undefined);
+  assert.equal(cacheClockLabel(promptCache([claude, newer], {}, undefined, now, { key, ttl: 3_600_000 })), 'TTL unknown');
+  assert.deepEqual(promptCache([claude, newer], {}, lifetimes, now, { key, ttl: 3_600_000 }), { ttl: 300_000, left: 60_000, measured: false });
+
+  // A reply with no transcript row, as from another provider, reads nothing and keeps the estimate alone.
+  assert.equal(cacheReadKey([reply], {}), null);
+  assert.equal(cacheReadKey([{ ...claude, content: [{ type: 'text', native: { sessionID: '../etc', messageID: 'x' } }] }], {}), null, 'a session ID that could leave projects/ is refused');
 });

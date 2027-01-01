@@ -1,5 +1,6 @@
-// What the band and the pane read from the engine, git, the transcript, and the Linear answer, as plain values: the
-// hooks gather the raw text and hand it here, so the logic is tested by `node --test` (test/claude-mod-pane.test.mjs).
+// What the band and the pane read from the engine, git, and the Linear answer, as plain values; the transcript's cache
+// lifetime is read in cache-clock.mjs. The hooks gather the raw text and hand it here, so the logic is tested by
+// `node --test` (test/claude-mod-pane.test.mjs).
 // A mod module has no Node: this file imports only the mod's own format.mjs.
 import { COLORS, displayText } from './format.mjs';
 
@@ -25,24 +26,6 @@ export function issueOf(key, content) {
   if (raw === null) return null;
   const status = isObject(raw.status) ? raw.status.name : raw.status;
   return { key, title: stringOf(raw.title), status: stringOf(status), url: stringOf(raw.url) };
-}
-
-const ONE_HOUR_MS = 3_600_000;
-const FIVE_MINUTES_MS = 300_000;
-
-// The prompt cache lifetime of the last main-chain reply in `tail`, the end of the transcript: one hour or five minutes,
-// by the bucket it wrote to, or null when the last 20 lines that name a cache write hold no main-chain reply that wrote
-// one (both buckets 0), so the lifetime read before stands.
-export function cacheTtlOf(tail) {
-  const lines = String(tail).split('\n').filter((line) => line.includes('"cache_creation"')).slice(-20);
-  const written = lines.reverse().map(parseObject).find((entry) => {
-    const isMain = entry?.type === 'assistant' && entry.isSidechain !== true;
-    return isMain && isObject(entry.message?.usage?.cache_creation);
-  });
-  const buckets = written?.message?.usage?.cache_creation;
-  if (Number(buckets?.ephemeral_1h_input_tokens ?? 0) > 0) return ONE_HOUR_MS;
-  if (Number(buckets?.ephemeral_5m_input_tokens ?? 0) > 0) return FIVE_MINUTES_MS;
-  return null;
 }
 
 // A model request's response stream (a turn.step `next(e)`), passed on unchanged, with `onResponse` called once when

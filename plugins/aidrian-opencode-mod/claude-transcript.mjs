@@ -1,0 +1,125 @@
+// The prompt cache lifetime of a Claude reply, read from the local Claude transcript with no model call.
+// OpenCode's `claude-agent` provider keeps only `tokens.cache: {read, write}` and drops the one-hour and five-minute
+// split, but it stores each reply's Claude session and transcript row on the reply's content as `native`. The row is in
+// `<config dir>/projects/<folder>/<session>.jsonl`, and the lifetime is read from it by the Claude mod's one reader.
+// The cockpit loads this module through load.mjs at the first Claude reply it measures, so its start graph stays small,
+// and asks for meter.mjs's `transcriptKey` of the reply, `<session> <row>`.
+// docs/providers/opencode.md#context-meter-and-provider-usage.
+import { open, readdir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { replyCacheTtl } from '../aidrian-claude-mod/lib/cache-clock.mjs';
+import { transcriptKey } from './meter.mjs';
+
+// The end of the transcript read first, and the wider end read once when the reply is not in it, as when large tool
+// results were written after it. Both are bounded: a transcript can run to hundreds of megabytes.
+export const TAIL_BYTES = 65_536;
+export const WIDE_TAIL_BYTES = 1_048_576;
+
+// What the cockpit names when a read failed, so a failure is never shown as a lifetime.
+export const NOT_FOUND = 'transcript not found';
+export const NOT_IN_TRANSCRIPT = 'reply not in transcript';
+export const UNREADABLE = 'transcript unreadable';
+export const NOT_RECORDED = 'lifetime not recorded';
+
+const expand = (dir, home) => (dir === '~' ? home : dir.startsWith('~/') ? join(home, dir.slice(2)) : dir);
+
+// The Claude config folders to look in, in order: `CLAUDE_CONFIG_DIR`, `~/.claude`, then the `claudeConfigDirs` option,
+// since the provider can rotate accounts through `CLAUDE_CONFIG_DIR` and so write transcripts under another folder.
+export function claudeConfigDirs(extra, env = process.env, home = homedir()) {
+  const listed = [env?.CLAUDE_CONFIG_DIR, join(home, '.claude'), ...(Array.isArray(extra) ? extra : [])];
+  return [...new Set(listed.filter(dir => typeof dir === 'string' && dir).map(dir => expand(dir, home)))];
+}
+
+const defaultFs = { open, readdir, stat };
+
+async function readTail(fs, path, bytes) {
+  const handle = await fs.open(path, 'r');
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, bytes);
+    const buffer = new Uint8Array(length);
+    await handle.read(buffer, 0, length, size - length);
+    return { text: new TextDecoder().decode(buffer), whole: length === size };
+  } finally {
+    await handle.close();
+  }
+}
+
+// One reader for the whole cockpit. `dirs` answers the config folders at each lookup. A transcript's path is kept per
+// Claude session once found, and a measured lifetime per key, so every view of the same reply shares one read and a
+// view that asks again reads nothing; a failed read is kept for nothing and is tried again at the next ask, which a view
+// makes only for a new reply or an explicit refresh. `lifetime(key)` never rejects: it answers
+// `{ key, ttl }` or `{ key, failure }`, stamped with the key it answers, so a caller can refuse an answer owed to an
+// older reply.
+export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES, wideTailBytes = WIDE_TAIL_BYTES } = {}) {
+  const paths = new Map();
+  const measured = new Map();
+
+  async function locate(session) {
+    const known = paths.get(session);
+    if (known) return known;
+    for (const dir of dirs?.() ?? []) {
+      const projects = join(dir, 'projects');
+      let folders;
+      try {
+        folders = await fs.readdir(projects, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const folder of folders) {
+        if (!folder.isDirectory()) continue;
+        const path = join(projects, folder.name, `${session}.jsonl`);
+        try {
+          if (!(await fs.stat(path)).isFile()) continue;
+        } catch {
+          continue;
+        }
+        paths.set(session, path);
+        return path;
+      }
+    }
+    return null;
+  }
+
+  async function read(key) {
+    const [session, reply] = key.split(' ');
+    const path = await locate(session);
+    if (!path) return { key, failure: NOT_FOUND };
+    let answer;
+    try {
+      let tail = await readTail(fs, path, tailBytes);
+      answer = replyCacheTtl(tail.text, reply);
+      if (!answer.found && !tail.whole && wideTailBytes > tailBytes) {
+        tail = await readTail(fs, path, wideTailBytes);
+        answer = replyCacheTtl(tail.text, reply);
+      }
+    } catch {
+      // The file moved or went away: look for it again next time.
+      paths.delete(session);
+      return { key, failure: UNREADABLE };
+    }
+    if (!answer.found) return { key, failure: NOT_IN_TRANSCRIPT };
+    if (answer.ttl === null) return { key, failure: NOT_RECORDED };
+    return { key, ttl: answer.ttl };
+  }
+
+  function lifetime(key) {
+    // Only a key `transcriptKey` would give is looked up, so no key can name a file outside `projects/`.
+    const [sessionID, messageID] = typeof key === 'string' ? key.split(' ') : [];
+    if (transcriptKey({ native: { sessionID, messageID } }) !== key) return Promise.resolve({ key, failure: NOT_FOUND });
+    const kept = measured.get(key);
+    if (kept) return kept;
+    // Views that ask for the same reply at once share the read in flight; only a lifetime is kept after it.
+    const answer = read(key).catch(() => ({ key, failure: UNREADABLE })).then(value => {
+      if (value.ttl === undefined && measured.get(key) === answer) measured.delete(key);
+      return value;
+    });
+    measured.set(key, answer);
+    // A long session makes a key a reply: keep the newest few hundred, enough for every mounted view.
+    if (measured.size > 256) measured.delete(measured.keys().next().value);
+    return answer;
+  }
+
+  return { lifetime, locate };
+}

@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { usage } from './profile-outcomes.mjs';
+import { cacheWords } from '../aidrian-claude-mod/lib/cache-clock.mjs';
 
 function* replies(messages, boundary, stopAtCompaction = true) {
   const end = boundary ? messages.findIndex(m => m.id === boundary) : messages.length;
@@ -14,9 +15,26 @@ export function agentModel(messages, session) {
   return replies(messages, session?.revert?.messageID, false).next().value?.model ?? session?.model;
 }
 
-// OpenCode reports cache tokens without their lifetime. Only estimate against
-// an explicit provider lifetime for this kind of session.
-export function promptCache(messages, session, lifetimes, now) {
+// A Claude session ID names a file, so only a plain ID is looked up: nothing in it can leave `projects/`.
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
+
+// The transcript row a reply names: the last content part whose `native` has a Claude session and row, else the
+// reply's own. Returns `<session> <row>` as one key, or null for a reply no transcript can answer for, such as one
+// from another provider.
+export function transcriptKey(reply) {
+  const parts = Array.isArray(reply?.content) ? reply.content : [];
+  for (const native of [...parts.map(part => part?.native).reverse(), reply?.native]) {
+    const { sessionID, messageID } = native ?? {};
+    if (typeof sessionID === 'string' && SESSION_ID.test(sessionID) && typeof messageID === 'string' && messageID && !/\s/u.test(messageID)) {
+      return `${sessionID} ${messageID}`;
+    }
+  }
+  return null;
+}
+
+// The reply the cache countdown runs from: the newest measured one that hit or wrote the cache, before the revert
+// boundary and after the last compaction, or none when a newer reply of another model has not been measured yet.
+export function cacheReply(messages, session) {
   const active = replies(messages, session?.revert?.messageID);
   const newest = active.next().value;
   let reply = newest;
@@ -27,12 +45,39 @@ export function promptCache(messages, session, lifetimes, now) {
   }
   const usage = reply?.tokens?.cache;
   if (!usage?.read && !usage?.write) return;
+  return reply;
+}
+
+// The transcript row the countdown's reply names, or null when none can be read for it. A view reads the lifetime
+// when this key changes, never on the clock.
+export function cacheReadKey(messages, session) {
+  return transcriptKey(cacheReply(messages, session));
+}
+
+// OpenCode reports cache tokens without their lifetime. In order: the lifetime `measured` for this very reply, read
+// from the Claude transcript (`{ key, ttl }`), then the `cacheTtlSeconds` estimate for this provider and kind of
+// session, then the failed read named (`{ failure }`). An answer owed to another reply is never used, so a reply
+// still being read shows the estimate or nothing, never the lifetime of the reply before it.
+export function promptCache(messages, session, lifetimes, now, measured) {
+  const reply = cacheReply(messages, session);
+  if (!reply) return;
+  const key = transcriptKey(reply);
+  const reading = key !== null && measured?.key === key ? measured : undefined;
+  const at = reply.time?.created;
+  const timed = Number.isFinite(at) && at <= now;
+  const clock = (ttl, isMeasured) => ({ ttl, left: ttl - (now - at), measured: isMeasured });
+  if (timed && Number.isFinite(reading?.ttl) && reading.ttl > 0) return clock(reading.ttl, true);
   const scope = session?.parentID ? 'child' : 'root';
   const seconds = lifetimes?.[scope]?.[reply.model?.providerID];
-  const at = reply.time?.created;
-  if (!Number.isFinite(seconds) || seconds <= 0 || !Number.isFinite(at) || at > now) return;
-  const ttl = seconds * 1000;
-  return { ttl, left: ttl - (now - at) };
+  if (timed && Number.isFinite(seconds) && seconds > 0) return clock(seconds * 1000, false);
+  if (typeof reading?.failure === 'string') return { failure: reading.failure };
+}
+
+// The clock's words: a measured lifetime as it is, an estimate marked `est.`, and no lifetime as `TTL unknown`, with
+// the read that failed when one did.
+export function cacheClockLabel(cache) {
+  if (cache?.ttl) return `${cache.measured ? '' : 'est. '}${cacheWords(cache.left, '', ' left')}`;
+  return cache?.failure ? `TTL unknown · ${cache.failure}` : 'TTL unknown';
 }
 
 // Whether this model's resolved window matches a figure OpenCode's built-in context caps write: a `claude` family at
@@ -226,8 +271,8 @@ export function contextReader(show, read) {
     const keep = () => ticket === newest;
     if (!key || !read) return show(undefined);
     // One chain, so a refused read and a reading the view cannot apply both end at the plain meter
-    // rather than as an unhandled rejection.
-    read(sessionID).then(info => {
+    // rather than as an unhandled rejection. The key goes along for a read that answers for it.
+    read(sessionID, key).then(info => {
       if (keep()) show(info);
     }).catch(() => {
       if (keep()) show(undefined);

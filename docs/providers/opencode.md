@@ -2001,7 +2001,7 @@ Knowledge ━─────────────── 4%
 Work      ━━━━━━━━━━────── 64%
 Chat      ━━━━──────────── 23%
 230.3K / 1M tokens · 769.7K free
-99.7% cached · TTL unknown
+99.7% cached · 42m left
 ```
 
 Each row groups OpenCode's own context buckets, in that fixed order: `System` is the model system
@@ -2071,16 +2071,35 @@ is on, the scrollable cockpit (**Aidrian: Open cockpit**, `/cockpit`) opens with
 then lists every bucket on its own, largest first, with its tokens and share, such as
 `Compaction summary 67.3K · 60%`. A bucket no release of this plugin names is listed by its own id.
 
-OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
-rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. The reading
-shares a row with the cache percentage, as `99.7% cached · TTL unknown`, and with the context
-gauge in a running agent row. If the
-provider's policy is known, set `cacheTtlSeconds` alongside `binary`, with separate `root` and
-`child` maps keyed by OpenCode provider ID. For example, `"cacheTtlSeconds": {"root": {"anthropic":
-3600}, "child": {"anthropic": 300}}` sets estimates for a setup confirmed to use those lifetimes.
-These settings do not change provider caching. Use them only when the policy is consistent for
-that provider and session type. The countdown is estimated from the request start of the latest
-measured cache hit or write; it warns at 25%, turns red at 10% and shows cold at expiry.
+OpenCode reports cache hits and writes without their lifetime: the `claude-agent` provider keeps
+only `tokens.cache: {read, write}` and drops Claude's one-hour and five-minute split. The sidebar and
+running agent rows show the countdown to the end of the latest measured cache hit or write, on the row
+with the cache percentage, as `99.7% cached · 42m left`, and beside the context gauge in a running
+agent row. It warns at 25%, turns red at 10% and shows cold at expiry.
+
+On Claude the lifetime is measured, with no model call. The provider stores each reply's Claude
+session and transcript row on the reply's text, tool and reasoning parts as `native`, and the cockpit
+finds that session's `<session>.jsonl` under `projects/` of each Claude config folder:
+`$CLAUDE_CONFIG_DIR`, then `~/.claude`, then any listed in `claudeConfigDirs` alongside `binary`, such
+as `"claudeConfigDirs": ["~/.claude-work"]`, for a provider that rotates accounts through
+`CLAUDE_CONFIG_DIR`. The lifetime is the bucket that request wrote tokens to, which is what the server
+did, else the `promptCacheRequested` it asked for, read from the rows of that reply's own request and
+never from the last row. The path is remembered per session and only the last 64 KB is read, once per
+new measured reply and on **Refresh cockpit**, never on the five-second clock; a reply further back
+takes one read of the last megabyte. A subagent's row reads its own session's transcript. OpenCode
+subagents on Claude are separate SDK conversations and ask for one hour, like the root: the
+five-minute lifetime belongs to Claude Code's own internal subagents.
+
+Without a measured lifetime, the cockpit falls back to `cacheTtlSeconds` alongside `binary`, with
+separate `root` and `child` maps keyed by OpenCode provider ID, and marks it `est. 42m left`. For
+example, `"cacheTtlSeconds": {"root": {"anthropic": 3600}, "child": {"anthropic": 3600}}` sets
+estimates for the direct `anthropic` provider, which has no transcript. These settings do not change
+provider caching. With neither, the row says `TTL unknown`, and names the read that failed when one
+did: `TTL unknown · transcript not found`, `· reply not in transcript`, `· transcript unreadable`, or
+`· lifetime not recorded`, or `· transcript reader unavailable` when the reader itself could not load.
+A failed read is never shown as a lifetime, and a reply still being read never shows the lifetime of
+the reply before it. The countdown runs from the request start and the server can evict early, so
+`left` is a maximum.
 
 Provider usage counts loaded assistant replies before each session's revert boundary, including
 children in family mode. A provider's row says what the session spent there, as `$0.0060 spent`,

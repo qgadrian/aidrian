@@ -231,6 +231,54 @@ test('a quoted tilde names a folder called ~ in the shell folder', (t) => {
   assert.equal(at('echo x > ~/t.txt'), null, 'an unquoted ~/t.txt is in the home folder');
 });
 
+// A path a writer joins takes its leading `~`'s quote mark from the token that supplies it, the destination or folder:
+// `cp src/app.js "~/"` makes `~/app.js` in the shell's folder, and ruby's `-C "~"` runs in the folder named `~` there.
+// The shell is in a linked worktree and HOME is the main checkout's src, so a joined name read as the home folder lands
+// on the tracked src/app.js.
+test('a name joined to a quoted tilde destination or folder stays in the shell folder', (t) => {
+  const home = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = home;
+  });
+  const { repo } = fixture(t);
+  const worktree = path.join(repo, 'wt/task');
+  mkdirSync(path.join(worktree, '~'));
+  process.env.HOME = path.join(repo, 'src');
+  const at = (command) => check(command, { cwd: worktree, env: { HOME: path.join(repo, 'src') } });
+  for (const writer of ['cp', 'mv', 'ln -s', 'install', 'git mv', 'rsync -a']) {
+    assert.equal(at(`${writer} /tmp/app.js "~/"`), null, `${writer} into a quoted ~`);
+    assert.match(at(`${writer} /tmp/app.js ~/`) ?? '', /^Blocked: this command writes 'src/u, `${writer} into an unquoted ~`);
+  }
+  for (const command of ["cp -t '~' /tmp/app.js", 'ruby -C "~" -i -pe x app.js', 'ruby -C "~" -C x -i -pe x ../app.js', "ruby -C '~' -i.js -pe x app"]) {
+    assert.equal(at(command), null, command);
+  }
+  assert.match(at('ruby -C ~ -i -pe x app.js') ?? '', /writes 'src\/app\.js', a tracked file/u, 'an unquoted ~ folder is the home folder');
+  assert.match(at('ruby -C ~ -C x -i -pe x ../app.js') ?? '', /writes 'src\/app\.js', a tracked file/u, 'an unquoted ~ before a chained -C');
+});
+
+// ruby `-C ~` runs in the home folder and opens a quoted `"~/a"` as a file in a folder named `~` there: the joined name
+// takes the folder's mark, not the file's, so it is read under HOME, the main checkout's src, where `~/a` is tracked.
+test('a file ruby joins to its folder takes the folder tilde mark', (t) => {
+  const home = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = home;
+  });
+  const { repo } = fixture(t);
+  mkdirSync(path.join(repo, 'src/~'));
+  writeFileSync(path.join(repo, 'src/~/a'), 'x\n');
+  writeFileSync(path.join(repo, 'src/~/b.bak'), 'x\n');
+  // process-proof: git add makes `src/~/a` a tracked file, which only git's index can; one call for the whole test.
+  execFileSync('git', ['-C', repo, 'add', 'src/~/a', 'src/~/b.bak'], { stdio: 'pipe' });
+  process.env.HOME = path.join(repo, 'src');
+  const at = (command) => check(command, { cwd: path.join(repo, 'wt/task'), env: { HOME: path.join(repo, 'src') } });
+  for (const command of ['ruby -C ~ -i -pe x "~/a"', "ruby -C ~ -i -pe x '~/a'", 'ruby -C ~ -i -pe x \\~/a', 'ruby -C ~ -C "~" -i -pe x a']) {
+    assert.match(at(command) ?? '', /writes 'src\/~\/a', a tracked file/u, command);
+  }
+  const src = path.join(repo, 'src');
+  assert.deepEqual(bashWrites('ruby -C ~ -i.bak -pe x "~/b"', '/project').flatMap((row) => row.files), [`${src}/~/b`, `${src}/~/b.bak`], 'a quoted ~ file and its backup');
+  assert.deepEqual(bashWrites('ruby -C "~" -i.bak -pe x b', '/project').flatMap((row) => row.files), ['/project/~/b', '/project/~/b.bak'], 'a file and its backup in a quoted ~ folder');
+});
+
 test('in a repository whose git folder is separate, the main checkout is still guarded', (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-guard-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));

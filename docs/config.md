@@ -1147,6 +1147,7 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | A security finding at the merge gate or the round cap, in this release; at the merge gate, also with full autonomy off under the team's `github.autoMerge.allow` | Each `medium` or lower at its peak and in no file of a security flow, filed as a follow-up issue labelled `security`, and a fresh `security-engineer` judge's word that it is acceptable, with a citation the command finds in the head's code, that `aidrian pr file-residuals --security` records, then the merge ([below](#the-security-floor)). No verdict calls a finding fixed, and a high or critical one still waits. |
 | A table acceptance above `low`, in this release; also with full autonomy off under the team's `github.autoMerge.allow` | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high or critical finding still waits, and a security finding is the row above's. |
 | The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high or critical finding still waits, and so does a security finding the row of security findings does not cover. |
+| § Proportion's stop before the round cap, in this release | No question: the session fixes what sits in the files the pull request first changed, and every high, critical, security, or review bot finding. The review step stops on the rest, the overflow, and the round cap row files it ([proportion stop](review.md#the-proportion-stop)). |
 | A fix pushed past the round cap, in this release | None: one closing round reviews it, with no question ([below](#the-closing-round)). What that round leaves open meets the rows above. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A decision domain's pause, in this release | Nothing waits: `aidrian decisions resolve` answers as if the domain had no pause, and the decision goes on record like any other ([below](#the-decisions-pause)). |
@@ -1244,6 +1245,15 @@ pull request's current head:
   the round cap alone, never a sign-off;
 - the issue is an open issue of the pull request's own repository, not a pull request, filed at or after the review
   stopped, and its title or body names the pull request and every open finding's id.
+
+[The proportion stop](review.md#the-proportion-stop) enters this floor before the cap. Under full autonomy, a
+round that raised § Proportion and left only overflow open ends with `round_limit` on its head, its cause marked
+`proportion`. The overflow is findings outside the files the pull request first changed, each `medium` or lower, none
+a security finding or the review bot's. This command then files it with every check above, and nothing in them is
+loosened for it. It reads full autonomy, not [the team's auto-merge consent](#the-consent-of-the-residual-and-security-floors).
+Like the round cap, it lets findings no one accepted merge unfixed, so it asks for the same consent as the round cap.
+That consent is also the one the review step already reads for the closing round. No judge's
+[waiver](#unattended-waiver) decides a proportion cap.
 
 It then labels the pull request and the issue `aidrian-substitute`, so `gh pr list --label aidrian-substitute` and
 `gh issue list --label aidrian-substitute` list every stand-in, posts a comment on the pull request that names the
@@ -1421,7 +1431,8 @@ Under either, every check of both floors holds as written: every `high` or `crit
 setting moves that line; for the security floor, no finding in a file of a security flow; one fresh judge, a `product-manager` or a
 `security-engineer`, never an agent that reviewed or wrote the change; the review bot's pass of the exact head; the
 follow-up issue; and a security finding no security engineer ruled on still holds. Nothing else full autonomy backs
-reads this consent: [the round cap floor](#the-round-cap-floor), a security finding open at the round cap, the
+reads this consent: [the round cap floor](#the-round-cap-floor) and the
+[proportion stop](review.md#the-proportion-stop) that enters it, a security finding open at the round cap, the
 [closing round](#the-closing-round), and a decision domain's pause still ask for full autonomy. The
 [unattended waiver](#unattended-waiver) reads neither: it has its own consent, `github.unattendedWaiver.allow` on both
 branches and this machine's `github.unattendedWaiver`, so turning `autonomy.full` off does not stop it. So under the

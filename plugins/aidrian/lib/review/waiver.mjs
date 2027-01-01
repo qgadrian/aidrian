@@ -231,6 +231,9 @@ const TYPED_JUDGE = ', though this session dispatched that agent type between th
 // reviewer's own axes, or a late low marked security that the late-round rule accepted (findings.mjs stepAcceptedHeld).
 // The Human's sign-offs are signoffOwed's.
 export function capProblem(state, head) {
+  // The proportion stop (review/proportion.mjs) ends the review before the cap to file its overflow: only that filing
+  // (round-cap-filed.mjs) or the Human decides it, never a judge's verdict.
+  if (state?.outcome?.cap?.proportion === true) return 'the review stopped at the proportion stop, which only its filed follow-up issue or the Human decides, never a verdict';
   if (heldWaiver(state)) return 'an accepted residual waived a finding above low severity, and only the Human lets that merge';
   if (bodyAcceptedHeld(state)) return 'a residual line of the body accepted a fix_now finding above low severity or marked security, and only the Human lets that merge';
   const [held] = stepAcceptedHeld(state);

@@ -1512,11 +1512,45 @@ conditions the round meets:
 
 `converging` and `drifting` are reported and never raised.
 
-**What it does not do.** The signals stop nothing: the status stays `fix_required` and its exit 0, the record keeps no
-note of them, and the [merge guard](hooks.md#merge-guard) reads the head as it always did. Acting on them is the
-session's: § Proportion's `scope` decision, made with `aidrian decisions resolve` as the review rules say, before the
-next fix pass. A session that ignores a raised signal can keep fixing until the round cap, which, with its extra rounds,
-is unchanged.
+**What it does not do.** The signals stop nothing by themselves: the status stays `fix_required` and its exit 0, the
+record keeps no note of them, and the [merge guard](hooks.md#merge-guard) reads the head as it always did. With full
+autonomy off, acting on them is the session's: § Proportion's `scope` decision, made with `aidrian decisions resolve` as
+the review rules say, before the next fix pass. A session that ignores a raised signal can keep fixing until the round
+cap, which, with its extra rounds, is unchanged. Under full autonomy, [the proportion stop](#the-proportion-stop) acts
+on them instead.
+
+### The proportion stop
+
+Three pull requests stopped at § Proportion and asked the Human for a scope call that nobody was there to answer. A
+decide quorum ruled that the stop files its overflow instead, and the pull request finishes. Under full autonomy
+([config.md](config.md#full-autonomy)), read by the review step as the [closing round](#the-closing-round) reads it, a
+`fix_required` round from round 2 on that raised `bloating` or `looping` carries `proportion.stop`. It splits the
+round's open work (`lib/review/proportion.mjs` `overflowSplit`):
+
+- **`overflow`**: the ids of findings the stop may file. Each is listed with its id and sits in a file outside the
+  files the pull request first changed. Each is `medium` or lower, with every copy on record at `medium` or lower too,
+  as [the round cap floor](config.md#the-round-cap-floor) reads it. None is a security finding, and none is the review
+  bot's.
+- **`fix`**, and **`unnamed`** for open findings with no id: what the session still fixes. That is a finding in the
+  files the pull request first changed, and every `high`, `critical`, security, or unknown-severity finding, wherever
+  it sits. It is also every finding of the review bot's, of a bot answer that holds a finding of its own or leaves
+  threads open, and of a pass counted and not listed. This line is fixed: no setting moves it.
+
+The session fixes `fix` and `unnamed`, leaves `overflow`, and pushes. A stage whose every open finding is overflow is
+passed on to the next, so every pass reviews the head, the review bot's included. When every stage passed but the
+overflow, the step ends with `round_limit` on that head before `github.maxReviewRounds`. Its result carries
+`proportion_stop` (`raised`, `reasons`, `overflow`), and the outcome's cap cause carries `proportion: true`. The
+round's kept cause stays unmarked, so no later cap inherits it. No extra-round check runs and no `raise` is asked. No
+judge's [waiver](config.md#unattended-waiver) takes it, since `capProblem` refuses a proportion cap. From there
+[the round cap floor](config.md#the-round-cap-floor) files the overflow with `aidrian pr file-findings`, with every
+check it makes at the cap: full autonomy, the review bot's pass of the exact head, no sign-off the Human owes, and the
+follow-up issue. What it refuses waits for the Human, as at the cap. A push after the stop opens the next round.
+The last round is never stopped this way: its cap files what it left, as before.
+
+The stop bounds the cost by filing, not by the claim that fixes inside the first files stay small. `bloating` counts
+every fix line in any file, and `looping` can fire inside the first files. So the fixes after the stop stay under the
+round cap like any other. With full autonomy off, nothing here runs: the result carries no `stop`, and
+§ Proportion's `scope` decision stands.
 
 ### Earlier heads of the branch
 
@@ -1788,7 +1822,8 @@ It applies to `aidrian pr review` and to `aidrian pr await-review --request`, wh
 Before the cap, the cost stop of the [review rules](../plugins/aidrian/skills/orchestration/references/review-rules.md#proportion) asks it earlier.
 The session stops before the next pass when the fixes since round 1 pass half of what the pull request first added,
 or a finding comes back at a spot already fixed.
-Whether the rest is worth its cost is a `scope` decision.
+Under full autonomy, [the proportion stop](#the-proportion-stop) files the overflow and asks no one. Otherwise,
+whether the rest is worth its cost is a `scope` decision.
 Its options: fix the open findings within the round cap,
 record the open findings whose disposition is `accepted_residual` as accepted residuals; any other follows its own disposition action;
 or split the pull request.
@@ -1999,6 +2034,8 @@ Among them, on exactly that head:
   `security-engineer`;
 - a review round stopped on the head: a cause judged past the cap by attested results alone (`past_cap`) is never waived;
 - the cause was not rebuilt from an older plugin's record (`reconstructed`), which keeps no flow check or bot result;
+- the review did not stop at [the proportion stop](#the-proportion-stop) (`proportion`), which only its filed follow-up
+  issue or the Human decides;
 - the forge's review trail lists every changed file, at most 100, with each rename's old path read;
 - no sign-off of the Human's is owed on the head;
 - the review bot passed exactly the head on the forge: a verdict never stands in for it;
@@ -2244,6 +2281,8 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   The record holds none of that round's flow checks, bot limit, or sign-offs, so every flow of the plan reads unsigned.
   It is `reconstructed`, and no waiver passes it until a review round, the Human's extra round, runs.
   A round whose `cap` is another head's, as a `past_cap` cause leaves, is never rebuilt.
+  A cause the [proportion stop](#the-proportion-stop) ended on is marked `proportion: true` on the outcome alone: the
+  round's copy stays unmarked.
   The posted copy keeps no `cap`,
   on the outcome or a round, and no waiver's `judge_id` and `session`. Each binds to one head and
   one kind. The summary comment shows them under **Merge guard waivers**, each marked an audit entry, not proof; the

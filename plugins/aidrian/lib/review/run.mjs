@@ -55,7 +55,7 @@ import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcom
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
-import { proportionOf } from './proportion.mjs';
+import { overflowSplit, proportionOf } from './proportion.mjs';
 import { capFlows, runStages } from './stages.mjs';
 
 export { DEPENDENCY_DIRS, stderrTail } from './base-worktree.mjs';
@@ -102,6 +102,8 @@ async function stepOnce(opts, { project, config, env = process.env, forge = forg
     settle: (result) => settle(s, result),
     finish: (status, extra) => finish(s, status, extra),
     capReached: (extra) => capReached(s, extra),
+    proportionStop: (extra) => proportionStop(s, extra),
+    proportionCap: (extra) => proportionCap(s, extra),
     quotaStop: (pass, stage, reason, extra) => quotaStop(s, pass, stage, reason, extra),
     closeOut: (result) => closeOut(s, result),
     publishSummary: (result, write) => publishSummary(s, result, write),
@@ -277,6 +279,57 @@ function capReached(s, extra) {
   // A check waiting for its judge keeps the cause too: a judge's `land` (`aidrian pr extend --verdict land`) stops the
   // check, and the cap then stands with this cause, as the next step would return it.
   return finish(s, status, { ...extra, ...carried, ...(CAPPED.has(status) ? { cap: cause } : {}) }, flows);
+}
+
+// The proportion stop (lib/review/proportion.mjs): whether the open work of a stage, `extra.open`, with the overflow
+// earlier stages of this step passed on (`s.overflow`), is all overflow the stop files, so the step passes the stage on
+// to the next. It holds only from round 2, where § Proportion raised `bloating` or `looping` this round, under full
+// autonomy (the closing round's switch, `s.closing`, read last since it reads the forge), with no flow left unsigned,
+// and for a finding every copy of which on record is medium or lower and no security finding (round-cap-filed.mjs
+// ceilingProblem), as the round cap's floor reads it. When it holds, `s.overflow` takes the stage's open work and
+// `s.proportionRead` the reading. Under full autonomy `s.proportionSplit` keeps the split either way, so a
+// `fix_required` result names both halves for the session (withStop); with full autonomy off it keeps none.
+async function proportionStop(s, extra) {
+  const { state, map } = s;
+  if (!Array.isArray(extra.open) || !extra.open.length || (extra.flows ?? []).length) return false;
+  if (typeof s.planHistory !== 'function' || !Array.isArray(state.rounds) || state.rounds.length < 2) return false;
+  const open = [...(s.overflow ?? []), ...extra.open];
+  // The reading counts this round's findings, as finish reads them after noteFindings; finish notes them again.
+  noteFindings(s, { ...extra, open });
+  const history = s.planHistory();
+  const reading = proportionOf(s, history);
+  if (!reading?.raised.length) return false;
+  const securityPass = (id) => state.planNote?.passes?.[id]?.security === true || state.dispatched?.[id]?.security === true;
+  const split = overflowSplit(open, history.originalFiles, { remote: (entry) => map?.[entry.reviewer]?.kind === 'remote', securityPass });
+  // A finding a round once called high, or one marked security by a copy on record, is fixed, as the round cap's floor
+  // would refuse to file it.
+  const { ceilingProblem } = await import('./round-cap-filed.mjs');
+  const peaked = split.overflow.filter((id) => ceilingProblem(state, id));
+  const splitNow = { overflow: split.overflow.filter((id) => !peaked.includes(id)), fix: [...split.fix, ...peaked], unnamed: split.unnamed };
+  // Full autonomy is read last, as it reads the forge: with it off, the stop files nothing, reports no split, and
+  // § Proportion's scope decision stands as before.
+  if (typeof s.closing !== 'function' || !s.closing()) return false;
+  s.proportionSplit = splitNow;
+  if (!splitNow.overflow.length || splitNow.fix.length || splitNow.unnamed) return false;
+  s.overflow = open;
+  s.proportionRead = reading;
+  return true;
+}
+
+// The proportion stop's end: every stage passed but the overflow it passed on, so the review stops on this head as at
+// the round cap, `round_limit` with the cap's cause marked `proportion`, before `github.maxReviewRounds`. No
+// extra-round check runs and no raise is asked: the stop's question is settled by filing the overflow
+// (`aidrian pr file-findings`), and a push opens the next round as before the cap. The round keeps the cause unmarked,
+// so no later cap inherits the mark.
+function proportionCap(s, extra) {
+  noteFindings(s, extra);
+  const cause = { ...capCause(s, extra), proportion: true };
+  const reading = s.proportionRead;
+  return finish(s, 'round_limit', {
+    ...extra,
+    proportion_stop: { raised: reading.raised, reasons: reading.reasons, overflow: s.proportionSplit.overflow },
+    cap: cause,
+  });
 }
 
 // A reviewer out of quota: the stop goes on the record for this head, and the Human is asked what replaces it, unless
@@ -459,6 +512,14 @@ function publishSummary(s, result, write) {
   return result;
 }
 
+// A `fix_required` reading with § Proportion raised, and the stop's split of the round's open work (proportionStop) read
+// on this step, carries it as `stop`: `overflow`, the ids the stop files once nothing else is open, and `fix`, the ids
+// the session fixes first, with `unnamed`, the open findings of no id it fixes too.
+function withStop(s, reading) {
+  if (!reading?.raised.length || !s.proportionSplit) return reading;
+  return { ...reading, stop: s.proportionSplit };
+}
+
 // `flows` is the list the result prints, when it holds more than the round keeps (capReached).
 function finish(s, status, extra, flows = extra.flows) {
   const { forge, repo, n, head, base, onPr, summary, state, plan, passes, resultFor, fallbacks, keptSignoffs, maxRounds, flowStatus, disputesOf, outsideClosed, approvalPath, approvals } = s;
@@ -466,7 +527,7 @@ function finish(s, status, extra, flows = extra.flows) {
   noteFindings(s, extra);
   // § Proportion's signals (lib/review/proportion.mjs), read after noteFindings, so this round's own findings are in
   // the history. Every `fix_required` round from round 2 on carries them; they change neither the status nor its exit.
-  const proportion = status === 'fix_required' ? proportionOf(s) : null;
+  const proportion = status === 'fix_required' ? withStop(s, proportionOf(s)) : null;
   // `round_kept`: a quiet push kept the round (lib/review/stages.mjs), the head it moved from and why.
   const result = { status, pr: n, repo, head, base, depth: plan.depth, round: state.rounds.length, ...(s.roundKept ? { round_kept: s.roundKept } : {}), max_rounds: maxRounds, engine: plan.engine, ...extra, ...(proportion ? { proportion } : {}), ...(flows ? { flows } : {}) };
   // A security mark this step set itself (an exec pass's findings, the plan note, the ids given late, each through the

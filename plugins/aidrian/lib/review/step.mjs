@@ -19,7 +19,7 @@ import { buildHistory, closingSwitch, extensionLogger, grantedRounds, policyOf, 
 import { heldMessage, noteLocalOutcome, publishState, readLocalState, readRecord, recordFile, sameCommit, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { repoFlag } from '../remotes.mjs';
-import { isFindingId, MAX_COUNTER, notedPlan, recordFindings } from './findings.mjs';
+import { isFindingId, MAX_COUNTER, notedPlan, recordFindings, scopeFindings } from './findings.mjs';
 import { deleteOwn, handledKeys } from './delete.mjs';
 import { mappedPosts } from './markers.mjs';
 import { fillThreads, raiseFloor, readMarked } from './inline.mjs';
@@ -120,6 +120,17 @@ function quietChange({ root, from, head, since, review, harnessFiles }) {
 export function confinedSession(env, { home } = {}) {
   const mark = readUnattendedMark(sessionIdentity(env).session, { env, ...(home ? { home } : {}) });
   return mark && mark.pending !== true && typeof mark.project === 'string' && typeof mark.issue === 'string' ? `the confined session of project run ${mark.project}, issue ${mark.issue}` : null;
+}
+
+// The pull request's own change from `base` to `head` (diff.mjs changedFiles), as { changes, error }: the change's files,
+// or null with `error`, one line that names the read that failed and git's reason. A failed read is no change: the
+// classifier then keeps every finding inside it (findings.mjs outsideChange).
+export function ownChange(root, base, head) {
+  try {
+    return { changes: changedFiles(root, base, head), error: null };
+  } catch (error) {
+    return { changes: null, error: `the pull request's own change (git diff ${String(base).slice(0, 7)} ${String(head).slice(0, 7)}) could not be read (${stderrTail(error.message, { chars: 200 })}): no finding is outside it` };
+  }
 }
 
 // Plans the step into `s`. Returns the step's result when it ends here, or null when the stages run next.
@@ -253,6 +264,20 @@ export async function prepareStep(s) {
   } catch {}
   Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments });
 
+  // The pull request's own change, the files it adds, changes, or deletes against the merge base with the base's current
+  // tip, read from commits once a step, never a merge's own scope, which after a merge from the base holds only what the
+  // merge changed. Every pass result on record is classified against it before anything reads a count: a finding outside
+  // it is `pre_existing` and blocks nothing, and one whose file the change now touches opens again, which also classifies
+  // an attest's findings and a result reused from an earlier head (docs/review.md#findings-outside-the-change). A read
+  // that fails classifies nothing as outside: every flag comes off, and the step result's `pre_existing_error` says which
+  // read failed (ownChange).
+  const { changes: own, error: ownError } = ownChange(root, base, head);
+  if (ownError) s.ownPathsError = ownError;
+  s.ownPaths = own ? new Set(own.map((change) => change.file)) : null;
+  for (const [id, result] of Object.entries(isObject(state.passes) ? state.passes : {})) {
+    if (scopeFindings(result, s.ownPaths)) recordFindings(state, id, result, { mint: state.floored === true, kept: true, range: closingRange(root, base) });
+  }
+
   // A merge from the base branch onto the head whose review last came back `received` (diff.mjs baseMergeOf). That
   // head is the outcome's while it is on another head; on a later step for the same merge head, the one a carried
   // outcome or the first step on it named. A clean merge carries the review: no reviewer, no round, nothing marked
@@ -340,7 +365,7 @@ export async function prepareStep(s) {
   }
   const scope = baseMerge ? baseMerge.scope : null;
   if (scope) state.remerge = { head, from: reviewedHead };
-  const changes = scope?.changes ?? changedFiles(root, base, head);
+  const changes = scope?.changes ?? own ?? changedFiles(root, base, head);
   const changedPaths = new Set(changes.map((change) => change.file));
   const harnessChanged = [];
   if (changed.length && changedPaths.has(project.paths.config)) harnessChanged.push(project.paths.config);

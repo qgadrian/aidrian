@@ -145,10 +145,13 @@ export function execReading(finding, { round, table = loadTable(), securityPass 
 // that cannot be accepted, unless the step found a residual line of the body that accepts it (BODY_ACCEPTED). One the
 // table accepted on its reviewer's axes (TABLE_ACCEPTED) blocks again once it is no longer waivable, such as one a
 // security twin marked since. One that repeats a settled finding never does: `already_ruled` survives parseFindings
-// only when it names an entry of the settled list and the finding's own disposition can be accepted (ruling).
+// only when it names an entry of the settled list and the finding's own disposition can be accepted (ruling). Nor does
+// one outside the pull request's own change (isOutside: `pre_existing`, which scopeFindings alone sets, on a finding
+// that does not stay blocking anywhere, so a mark or a fix_now a later write gives blocks at once).
 export function blocks(finding) {
   if (typeof finding.already_ruled === 'string' && finding.already_ruled.trim() !== '') return false;
   if (finding.state === 'fixed') return false;
+  if (isOutside(finding)) return false;
   if (finding.accepted_by === BODY_ACCEPTED && bodyAcceptable(finding)) return false;
   if (finding.accepted_by === TABLE_ACCEPTED && !waivable(finding)) return true;
   if (!ACCEPTABLE.has(finding.disposition)) return true;
@@ -283,6 +286,66 @@ const SECURITY_SEVERITIES = new Set(['critical', 'high']);
 export const securitySeverity = (severity) => SECURITY_SEVERITIES.has(severityOf(severity));
 // A finding that seeds the stored mark: marked already, or critical or high.
 const securitySeed = (finding) => finding.security === true || securitySeverity(finding.severity);
+
+// Whether a recorded finding lies outside the pull request's own change (docs/review.md#findings-outside-the-change): it
+// names a file, which recordResult kept only as a path git tracks at the reviewed head, so in git's root-relative form;
+// `changed` is the Set of the files of the change against the current base, read from commits; and the file is not in
+// it. A fixed finding, one with no file, and one that stays blocking anywhere (staysBlocking) never is, nor is any
+// finding when `changed` is no Set, as when the read failed: every doubt keeps the finding open.
+export const outsideChange = (finding, changed) => changed instanceof Set && isObject(finding) && finding.state !== 'fixed'
+  && typeof finding.file === 'string' && finding.file !== '' && !changed.has(finding.file)
+  && !staysBlocking(finding);
+
+// A security finding: marked security, or rated critical or high.
+const securityFinding = (finding) => flagged(finding.security) || securitySeverity(finding.severity);
+
+// A finding that stays blocking wherever its file is: a security finding, or one of medium severity or higher that the table says to fix (fix_now). Only a low finding, or a medium one the table
+// does not say to fix, may lie outside the change.
+const staysBlocking = (finding) => securityFinding(finding)
+  || (finding.disposition === 'fix_now' && noHigher('medium', finding.severity));
+
+// Whether a recorded finding, or an index entry, reads as outside the pull request's own change: flagged `pre_existing`
+// and not one that stays blocking. A mark or a disposition can arrive after the classifier ran, as a security twin's
+// (tieTwins) or a later round's reading (rereadAt) does, and such a finding blocks from that write on, whatever its flag
+// says, until the next step's scopeFindings takes it off.
+export const isOutside = (finding) => isObject(finding) && finding.pre_existing === true && !staysBlocking(finding);
+
+// The one place `pre_existing` is set or cleared: on each finding of `result.list` that outsideChange names it is set,
+// and on every other one it is taken off. The result's `open` moves by the change in how many block, never by a recount,
+// so a count attested over a kept list keeps its meaning, and never below the listed findings that block (boundOpen).
+// A result with no list, such as the bot's, is left as it is. Returns whether any finding changed.
+export function scopeFindings(result, changed) {
+  if (!isObject(result) || !Array.isArray(result.list)) return false;
+  let moved = false;
+  let delta = 0;
+  for (const finding of result.list) {
+    if (!isObject(finding)) continue;
+    const outside = outsideChange(finding, changed);
+    if (outside ? finding.pre_existing === true : !Object.hasOwn(finding, 'pre_existing')) continue;
+    const before = blocks(finding);
+    if (outside) finding.pre_existing = true;
+    else delete finding.pre_existing;
+    delta += Number(blocks(finding)) - Number(before);
+    moved = true;
+  }
+  if (delta !== 0 && Number.isInteger(result.open)) result.open = Math.max(0, result.open + delta);
+  if (moved) boundOpen(result);
+  return moved;
+}
+
+// Raises `result.open` to the listed findings that block. Its callers call it only on a result whose list holds or held
+// a `pre_existing` finding, so any other result's count is left as it is. The delta scopeFindings applies is not idempotent by itself: an
+// attest that gives counts alone over a kept list (record.mjs) may already leave the outside finding out, and the flag,
+// which that write drops, is set again by the next step, which subtracts it a second time; a finding that gains the
+// security mark after it was flagged blocks again, and its subtraction is never undone by a delta. The listed blockers
+// are the floor in both cases, so a finding inside the change never reads as not open. Returns whether it raised it.
+function boundOpen(result) {
+  if (!isObject(result) || !Array.isArray(result.list) || !Number.isInteger(result.open)) return false;
+  const floor = result.list.filter(isObject).filter(blocks).length;
+  if (result.open >= floor) return false;
+  result.open = floor;
+  return true;
+}
 
 // Two findings this many lines apart in one file are at the same place, as split reviews dedupe them.
 export const NEAR_LINES = 3;
@@ -433,7 +496,7 @@ const FULL_SHA = /^[0-9a-f]{40}$/u;
 export const CLOSED_STATES = Object.freeze(['fixed', 'not_reported']);
 export const isClosed = (entry) => CLOSED_STATES.includes(entry?.state);
 // What an index entry keeps of its finding: the title is its only text. `reviewer`, the recording pass's, stays local.
-const ENTRY_KEYS = ['title', 'file', 'line', 'severity', 'likelihood', 'affects', 'cost', 'cites', 'disposition', 'accepted_by'];
+const ENTRY_KEYS = ['title', 'file', 'line', 'severity', 'likelihood', 'affects', 'cost', 'cites', 'disposition', 'accepted_by', 'pre_existing'];
 
 const indexOf = (state) => {
   if (!isObject(state.index)) state.index = {};
@@ -441,10 +504,13 @@ const indexOf = (state) => {
 };
 
 // The state an index entry takes from a finding recorded in a pass result's `group`: a listing as fixed closes it, a
-// ruling or a carried ruling is accepted, and a listing is accepted only when it reads as accepted and no longer blocks.
+// ruling or a carried ruling is accepted, and a listing is accepted only when it reads as accepted and no longer blocks,
+// or lies outside the pull request's own change (isOutside): accepted is no closed state, so a later write of the
+// finding without the flag, or with the security mark, opens the entry again.
 function entryState(finding, group) {
   if (group !== 'list') return 'accepted';
   if (finding.state === 'fixed') return 'fixed';
+  if (isOutside(finding)) return 'accepted';
   return finding.state === 'accepted' && !blocks(finding) ? 'accepted' : 'open';
 }
 
@@ -622,6 +688,8 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //     the step's call that gives ids to findings attest stored without one.
 //   - when it is a ruling, names the finding it repeats by `ruled_id`: a raised finding the record holds by that title
 //     and file (a pass's listing, then a round's entry, never another ruling), else the one its prior ruling named.
+//   - never keeps a `pre_existing` it was given, unless `kept`; with `changed`, the Set of the files of the pull
+//     request's own change, a listing outside it takes the flag (scopeFindings), which the step's exec writes pass.
 //   - goes into the index under its id (A3): open, accepted, or closed as fixed with `closed_in` from `range(seen, to)`.
 // An attest, the one caller that gives `released`, keeps in `carried` every entry of the result it replaces that holds the
 // merge (holdsMerge), once a finding, unless its own result holds it too: leaving a finding out of an attest ends no hold.
@@ -664,9 +732,31 @@ function endReleased(state) {
 export function normalizeFindings(state) {
   endReleased(state);
   tieTwins(state);
+  holdMarkedOutside(state);
   holdUnacceptable(state);
   holdBotFinding(state);
   return state;
+}
+
+// A finding flagged outside the change that stays blocking anywhere (staysBlocking: the security mark, a critical or
+// high severity, or a medium one now read fix_now) blocks (isOutside), as one a security twin marked after the step
+// classified it (tieTwins) does: on every write, each result
+// whose list holds such a flag counts its listed blockers at least (boundOpen), and the finding's index entry takes the
+// mark and the state its finding now reads as. The flag itself stays until the next step's scopeFindings takes it off.
+function holdMarkedOutside(state) {
+  const index = indexOf(state);
+  for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
+    if (!isObject(result) || !Array.isArray(result.list)) continue;
+    const marked = result.list.filter((finding) => isObject(finding) && finding.pre_existing === true && staysBlocking(finding));
+    if (!marked.length) continue;
+    boundOpen(result);
+    for (const finding of marked) {
+      const entry = isFindingId(finding.id) ? index[finding.id] : null;
+      if (!isObject(entry) || isClosed(entry)) continue;
+      if (finding.security === true) entry.security = true;
+      if (entry.state === 'accepted') entry.state = entryState(finding, 'list');
+    }
+  }
 }
 
 // A finding the review bot's answer holds stays open, one at least, whatever count an attest or a list read again gives
@@ -733,7 +823,7 @@ export function freshId(state, oldId) {
 // The random id of one recording of a result. The review step gives one to a result an older release recorded with none.
 export const recordingId = () => randomBytes(8).toString('hex');
 
-function recordResult(state, passId, result, { mint = false, securityPass = false, paths = null, kept: checked = false, listed = null, plan = null, stage = null, reviewer = null, range = null, released = null } = {}) {
+function recordResult(state, passId, result, { mint = false, securityPass = false, paths = null, kept: checked = false, listed = null, plan = null, stage = null, reviewer = null, range = null, released = null, changed = null } = {}) {
   const index = indexOf(state);
   const before = isObject(state.passes?.[passId]) ? state.passes[passId] : null;
   const where = Array.isArray(plan) ? listing(state, plan) : null;
@@ -754,7 +844,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   const dropped = [];
   const fresh = () => mintId(state);
   const one = (raw, group) => {
-    const { id, mint: mark, aliases, ruled_id: _named, security, returned_id: returned, ...finding } = raw;
+    // `pre_existing` is the classifier's alone (scopeFindings): a fresh write drops the one it is given, and a re-record
+    // of the engine's own stored result (`kept`) keeps it.
+    const { id, mint: mark, aliases, ruled_id: _named, security, returned_id: returned, pre_existing: scoped, ...finding } = raw;
     const kept = isFindingId(id) && isMint(mark) && held.get(id)?.mint === mark ? held.get(id) : null;
     // A ruling carries a prior ruling's id, and a finding a prior finding's: a ruling never takes the id of the finding
     // it repeats, whose title it shares, nor an id it returned.
@@ -775,7 +867,7 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     const marked = flagged(security) || match?.security === true || securitySeverity(finding.severity) || (securityPass && group !== 'carried');
     // A saved ruling read again keeps the id it names when a private copy withheld the text that would name it again.
     const keptTarget = kept && ruling === false && isFindingId(kept.ruled_id) && kept.ruled_id === _named ? { ruled_id: kept.ruled_id } : {};
-    const out = { ...(identity ?? {}), ...finding, ...keptTarget, ...(marked ? { security: true } : {}) };
+    const out = { ...(identity ?? {}), ...finding, ...keptTarget, ...(marked ? { security: true } : {}), ...(checked && scoped === true ? { pre_existing: true } : {}) };
     const name = identity?.id ?? 'a finding with no id';
     if (asked && !named && idLike(returned)) dropped.push(`${name}: its returned id is not an open finding its input listed, so it was read as no id`);
     if (checked) return out;
@@ -819,6 +911,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   // the index included, so a marked finding that lives only in that result or in a closed entry still ties its repeat.
   const recordedNow = new Set(Object.values(groups).flat());
   for (const finding of twinClosure([...recordedFindings(state), ...recordedNow], securitySeed)) if (recordedNow.has(finding)) finding.security = true;
+  // With `changed`, the files of the pull request's own change, each listing outside it is `pre_existing`, after the
+  // security mark, which keeps one open.
+  if (changed instanceof Set) scopeFindings(recorded, changed);
   state.passes[passId] = recorded;
   const at = { pass: passId, stage: stage ?? stageOf(state, passId), reviewer: reviewer ?? reviewerOf(state, passId, result), head: result.head, range };
   for (const group of GROUPS) for (const finding of listOf(groups[group])) {

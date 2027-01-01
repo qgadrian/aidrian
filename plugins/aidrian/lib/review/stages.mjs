@@ -232,9 +232,10 @@ export async function runStages(s) {
           // affects (findings.mjs execReading): one it accepts is recorded accepted, blocks nothing, and `residuals` names
           // it for the pull request body. cleanOutput (reviewers.mjs) already limits a reviewer's output to the schema's
           // keys; this strip is the step's own rule for any exec outcome, so the three these rules set are dropped first:
-          // a printed `state: 'fixed'` closes nothing.
+          // a printed `state: 'fixed'` closes nothing. So is a printed `pre_existing`: whether a finding lies outside the
+          // change is the step's to say (findings.mjs scopeFindings), from `s.ownPaths`.
           const securityPass = state.planNote?.passes?.[pass.id]?.security === true;
-          const list = outcome.findings.map(({ state: _state, disposition: _disposition, accepted_by: _acceptedBy, ...finding }) => execReading(finding, { round: state.rounds.length, table: dispositionTable, securityPass }));
+          const list = outcome.findings.map(({ state: _state, disposition: _disposition, accepted_by: _acceptedBy, pre_existing: _preExisting, ...finding }) => execReading(finding, { round: state.rounds.length, table: dispositionTable, securityPass }));
           // A finding the reviewer returned as already ruled (lib/review/settled.mjs) counts among the findings, never as
           // open, and stays on the record as `ruled`, which the summary comment lists and the next head reads as settled.
           // The carried rulings the pass was offered, an anchored residual's among them, stay as `carried` whether or not
@@ -248,7 +249,7 @@ export async function runStages(s) {
             head, reviewer: pass.reviewer, seconds, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, findings: list.length + ruled.length, open: list.filter(blocks).length, list, verdicts: outcome.verdicts,
             ...(ruled.length ? { ruled } : {}), ...(carried.length ? { carried } : {}),
             ...(pass.role ? { contracts: outcome.contracts ?? [], cross_notes: outcome.cross_notes ?? [] } : {}), dropped: outcome.dropped,
-          }, { mint: state.floored === true, securityPass, paths: s.paths.at(head), listed: listed.get(pass.id), plan: planPasses(plan), stage: stage.name, reviewer: pass.reviewer, range: closingRange(root, s.base) });
+          }, { mint: state.floored === true, securityPass, paths: s.paths.at(head), listed: listed.get(pass.id), plan: planPasses(plan), stage: stage.name, reviewer: pass.reviewer, range: closingRange(root, s.base), changed: s.ownPaths });
           recorded = true;
         }
         const outOfQuota = outcomes.find(([, outcome]) => outcome.status === 'quota');

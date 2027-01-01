@@ -9,7 +9,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, flagged, holdsMerge, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, TABLE_ACCEPTED } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, flagged, holdsMerge, isFindingId, isOutside, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, TABLE_ACCEPTED } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -546,4 +546,17 @@ export function ruledLines(state) {
     ];
   });
   return lines.length ? ['', RULED_HEADING, ...lines] : [];
+}
+
+export const PRE_EXISTING_HEADING = '**Outside this change (not counted):**';
+
+// The summary comment's lines on the findings each pass holds outside the pull request's own change (`pre_existing`,
+// findings.mjs scopeFindings), read from the posted copy as ruledLines reads it: a blank line, the heading, then per pass
+// one line with their count, and each one's title, file, and severity; nothing when no pass holds one.
+export function preExistingLines(state) {
+  const lines = Object.entries(state?.passes ?? {}).flatMap(([id, result]) => {
+    const outside = (Array.isArray(result?.list) ? result.list : []).filter(isOutside);
+    return outside.length ? [passLine(id, result, 'outside this change, never counted open', outside, (each) => `${named(each, 'title')} (${fileOf(each)}, ${severityOf(each.severity) ?? 'unknown severity'})`)] : [];
+  });
+  return lines.length ? ['', PRE_EXISTING_HEADING, ...lines] : [];
 }

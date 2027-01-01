@@ -874,10 +874,11 @@ settles a repeat as an anchor, only while the body lists it. `aidrian pr attest`
 prints still holds the finding, until the next step.
 
 Each finding then has an outcome in the finding index: `open`; `fixed`, when a pass lists it as fixed; `accepted`, when
-it is accepted and no longer blocks, or repeated as already ruled; or `not_reported`, when the pass it is listed to
-returns a result for the head without it. Only `aidrian pr attest` closes a finding as fixed: a finding left out is
-never read as fixed. Flow results gate the review step; they are not a merge gate by themselves, so protect the branch
-with the checks the review posts.
+it is accepted and no longer blocks, repeated as already ruled, or [outside the change](#findings-outside-the-change);
+or `not_reported`, when the pass it is listed to returns a result for the head without it.
+Only `aidrian pr attest` closes a finding as fixed: a finding left out is never read as fixed.
+Flow results gate the review step; they are not a merge gate by themselves, so protect the branch with the checks the
+review posts.
 
 **An attest after a finished review.** A `received` or `none_needed` outcome holds no pass of its plan with a finding
 open, and `aidrian pr auto-merge` and the [merge guard](hooks.md#merge-guard) trust it without reading a count.
@@ -915,6 +916,52 @@ The attest compares the merged passes with that detached opening support again u
 saving. If a concurrent write changes the completed decision or plan instead, it refuses the write and asks for a
 retry; it cannot safely reconcile new authority. It does not recompute the review, reread judge switches, or delete
 the ruling.
+
+### Findings outside the change
+
+A finding whose file the pull request's own change does not touch is `pre_existing`, unless it is one of those that
+stay blocking below: the step reports it, and it never blocks its pass.
+It never counts in a pass's `open`, in a round's `open` or `findings`, or in the signals the check at the round cap
+reads, so it never causes `fix_required` or `round_limit` alone.
+
+- **The change** is every file the pull request adds, changes, or deletes against the merge base with the base branch's
+  current tip, read from commits (`git diff --no-renames`, so a rename is both paths).
+  After a merge from the base whose resolution the step reviews alone, it is still the whole change, never the merge
+  commit's own edits: a file the pull request changed before the merge stays in it, and a file only the base added is
+  outside it.
+- **Whole files, not lines.** A finding in a changed file stays open whatever its line. A line-range rule would need
+  each hunk read at each head, and a reviewer may rightly flag an untouched line that a changed line now breaks.
+- **Nothing launders a finding.** Every doubt keeps it open. The engine alone sets the flag: it drops any
+  `pre_existing` a reviewer prints, a findings file holds, or a posted copy brings, and classifies again at the start
+  of every step. So a finding attested in a file the change does not touch is classified by the next step, and a
+  result reused from an earlier head opens its finding again once the change touches its file; its pass then runs again.
+  A finding with no file, or a file the engine did not record, such as `./x`, `a/../x`, or an absolute path, stays
+  open. So does one in a file the change deleted, which git does not track at the head, and one in a file deleted and
+  added again with other content. When the change cannot be read, no finding is outside it, and the step result's
+  `pre_existing_error` names the read that failed and git's reason.
+- **A count never hides a finding inside the change.** Once a pass's list holds a finding outside the change, its
+  `open` is never below the listed findings that block. So an attest that gives counts alone over the kept list, and
+  already leaves the outside finding out, is not lowered a second time when the next step flags that finding again.
+- **Security and medium fixes stay blocking.** A finding marked `security`, one of `high` or `critical` severity, one
+  from a pass the plan holds to the security reviewer, which marks every finding it reports, and one of `medium`
+  severity the table says to fix (`fix_now`) block wherever their file is. Only a `low` finding, or a `medium` one the
+  table does not say to fix, can be outside the change. A blocking one is fixed or waived by the Human, as everywhere
+  else ([The reviewer's axes](#the-reviewers-axes)). A mark or a `fix_now` that arrives after the step classified a
+  finding, as a security twin's mark or a later round's reading does, makes it block from that write on: its pass
+  counts it open, its index entry opens, and the next step takes the flag off.
+- **Reported.** Every step result that runs the stages carries `pre_existing`, a list of `{ pass, id, title, file,
+  line, severity }`, empty when there is none. The summary comment lists them per pass under **Outside this change
+  (not counted)**. In the finding index the entry is `accepted` with `pre_existing: true`: its row reads
+  `outside this change`. It gets no inline thread, since only a blocking finding does; a thread an earlier head gave it
+  is answered `Outside this pull request's change.` and resolved. Accepted is no closed state, so a later head that
+  changes the file opens the entry, and any such thread, again.
+
+A finding accepted above low by the table keeps its hold on the merge for the Human wherever its file is
+([The reviewer's axes](#the-reviewers-axes)). Rulings, carried rulings, the review bot's count, and a flow's violated
+invariant are never classified.
+
+This is the automatic step's rule, by location. The `pr-review` skill's manual `pre_existing` is a reviewer's call by
+behaviour, a failure that also happens at the base, whatever file it is in ([Small gaps](#small-gaps)).
 
 ## Paths
 

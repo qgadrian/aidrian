@@ -31,7 +31,7 @@ import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { FLOW_ID, NAME } from './config.mjs';
 import { fileAt } from './diff.mjs';
-import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
+import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
 import { DEPTHS, ONLY_NON_BEHAVIOUR } from './plan.mjs';
 
 // The words that report a withholding, whatever matched: never the matched text, its pattern, or the list it is on.
@@ -431,7 +431,7 @@ const FIXED_KEYS = new Set([
   'already_ruled', 'attested', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
   'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
-  'support', 'inputs', 'backers',
+  'support', 'inputs', 'backers', 'pre_existing',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -1170,8 +1170,8 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // The summary's findings table, from the posted copy `copy`, its finding index: a heading, then at most MAX_ROWS rows,
 // blocking findings first, then by severity, then by id, each with the id, the location, the severity's badge
-// (findings.mjs severityBadge), the disposition, and the outcome (`open`, `fixed in` or `not reported again in` its closing range, `accepted as` its disposition, or
-// `accepted by a residual line of the body` for a fix_now the body accepts), and
+// (findings.mjs severityBadge), the disposition, and the outcome (`open`, `fixed in` or `not reported again in` its closing range, `accepted as` its disposition,
+// `accepted by a residual line of the body` for a fix_now the body accepts, or `outside this change` for a `pre_existing` one), and
 // no finding text; then one line for the rows left out. A location is printed only from a file that is at most
 // MAX_PATH characters and named by git at the entry's head or by the pull request's diff, and a line within that file:
 // the File and line check, which runs here too, as for a record an older release wrote. A closing range is a link only
@@ -1211,6 +1211,7 @@ export function findingsTable(copy, post = {}) {
   const outcome = (entry) => {
     if (entry.state === 'fixed') return tableCell(range(entry) ? 'fixed in' : 'fixed', range(entry));
     if (entry.state === 'not_reported') return tableCell(range(entry) ? 'not reported again in' : 'not reported again', range(entry));
+    if (entry.state === 'accepted' && isOutside(entry)) return tableCell('outside this change');
     if (entry.state === 'accepted' && entry.accepted_by === BODY_ACCEPTED && !hidden(entry)) return tableCell('accepted by a residual line of the body');
     if (entry.state === 'accepted') return tableCell(disposition(entry) ? `accepted as ${disposition(entry)}` : 'accepted');
     return tableCell(entry.state === 'open' ? 'open' : 'unknown');
@@ -1226,13 +1227,15 @@ export function findingsTable(copy, post = {}) {
 // ---- The closing reply (review.publish.replies) ----
 
 // The outcome line a closed finding's reply may show, as candidates, the fullest first: `Fixed in <compare link>.`,
-// `Not reported again in <compare link>.`, or `Accepted as <disposition>.`, each built from the engine's own values
+// `Not reported again in <compare link>.`, `Outside this pull request's change.` for a `pre_existing` one, or
+// `Accepted as <disposition>.`, each built from the engine's own values
 // alone: the closing range's two full SHAs, a link only where the forge builds one (`compareUrl`) and it is a plain
 // https URL, else the two short SHAs as text; and a disposition word of the table. Then the same line with less, down to
 // the bare outcome, so a check that withholds the link still lets a reply post. No reviewer text is ever in one. An
 // entry that is not closed gives none.
 export function replyLines(entry, compareUrl = () => null) {
   if (!isObject(entry)) return [];
+  if (entry.state === 'accepted' && isOutside(entry)) return ['Outside this pull request\'s change.'];
   if (entry.state === 'accepted') return [...(DISPOSITIONS.has(entry.disposition) ? [`Accepted as ${entry.disposition}.`] : []), 'Accepted.'];
   const words = { fixed: 'Fixed', not_reported: 'Not reported again' }[entry.state];
   if (!words) return [];

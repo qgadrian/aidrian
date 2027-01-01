@@ -38,7 +38,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
-import { blocks, isFindingId, LATE_ACCEPTED, recordingId, TABLE_ACCEPTED } from './findings.mjs';
+import { blocks, isFindingId, isOutside, LATE_ACCEPTED, recordingId, TABLE_ACCEPTED } from './findings.mjs';
 import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
@@ -354,6 +354,17 @@ export function lateResiduals(passes, resultFor) {
   });
 }
 
+// Each finding of a pass that counts for this head that lies outside the pull request's own change (findings.mjs
+// scopeFindings), as { pass, id, title, file, line, severity }: every result `finish` returns holds the list, [] when
+// there is none.
+export const preExisting = (passes, resultFor) => passes.flatMap((pass) => {
+  const list = resultFor(pass)?.list;
+  return (Array.isArray(list) ? list : []).filter(isOutside).map((finding) => ({
+    pass: pass.id, ...(isFindingId(finding.id) ? { id: finding.id } : {}), title: finding.title ?? null, file: finding.file,
+    ...(Number.isInteger(finding.line) ? { line: finding.line } : {}), severity: finding.severity ?? null,
+  }));
+});
+
 // With inline posting on, what another machine's write of the posted record closed, marked, or mapped in the finding
 // index while this step ran, read again from the pull request just before this step posts (state.mjs mergeIndex): no
 // finding gets a second thread because a write that mapped its first was lost. A copy that is not private by the step's
@@ -435,6 +446,9 @@ function finish(s, status, extra, flows = extra.flows) {
   }) };
   if (approvalPath) result.approvals = { on: approvalPath.on, ...(approvalPath.off ? { off: approvalPath.off } : {}), ...(approvals().error ? { error: approvals().error } : {}), closed: state.outside.approvals };
   settle(s, result);
+  // The findings the passes that count for this head hold outside the pull request's own change: reported, never counted.
+  result.pre_existing = preExisting(passes, resultFor);
+  if (s.ownPathsError) result.pre_existing_error = s.ownPathsError;
   // A visual pass with its result on a head whose capture failed: the captures comment stops asking to wait for it.
   settleCaptures(s);
   if (onPr) {

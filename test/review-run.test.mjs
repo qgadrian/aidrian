@@ -11,7 +11,7 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { blocksOf, citationProblem, flowState, invariantsOf, parseVerdicts, sectionOf } from '../plugins/aidrian/lib/review/flows.mjs';
 import { cleanOutput, resolveEngine, reviewPrompt, runExec, unreleasedBrief } from '../plugins/aidrian/lib/review/reviewers.mjs';
-import { harnessSignoff } from '../plugins/aidrian/lib/review/step.mjs';
+import { harnessSignoff, ownChange } from '../plugins/aidrian/lib/review/step.mjs';
 import { EXIT, recordAccept, recordOverrule, recordPass, recordSignoff, remoteState, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
@@ -21,7 +21,7 @@ import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { loadTable } from '../plugins/aidrian/lib/finding-disposition.mjs';
 import { offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
-import { repo, clean, OPEN, unnamed, unverifiedNext, finding, scripted, found, holdsAll, holdComment, APPROVED_FLOWS } from './review-run-fixture.mjs';
+import { repo, clean, OPEN, unnamed, unverifiedNext, finding, scripted, found, holdsAll, holdComment, APPROVED_FLOWS, summaryOf } from './review-run-fixture.mjs';
 import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
 test('a docs-only change needs no review and posts nothing', async (t) => {
@@ -1699,4 +1699,130 @@ test('the round cap is the base branch\'s: an uncommitted edit to the working co
   await assert.rejects(r.step({ exec: clean, env: {} }, { maxRounds: 5 }), /--max-rounds 5 goes past config\.json github\.maxReviewRounds \(2\)/u);
   const result = await r.step({ exec: clean, env: {} });
   assert.equal(result.max_rounds, 2);
+});
+
+// ---- Findings outside the change (docs/review.md#findings-outside-the-change) ----
+
+// A medium finding, one the table would not accept: it blocks wherever the change holds its file.
+const elsewhere = { ...finding, file: 'src/other.js', title: 'other reads a stale cache', severity: 'medium' };
+// A pull request that changes src/app.js alone, on a base that also holds src/other.js.
+const outsideRepo = (t, extra = {}) => repo(t, { baseFiles: { 'src/other.js': 'export const other = 1;\nexport const more = 2;\n' }, change: (write) => write('src/app.js', 'export const app = 2;\n'), ...extra });
+
+test('a finding in a file the base holds and the change does not touch is pre_existing: reported, never counted', async (t) => {
+  const r = outsideRepo(t);
+  const result = await r.step({ exec: async () => found(elsewhere) });
+  const pass = readLocalState(r.project, 7).passes['engine:codex-local'];
+  assert.deepEqual([result.status, pass.open, pass.findings, pass.list[0].pre_existing], ['received', 0, 1, true]);
+  assert.deepEqual(result.pre_existing, [{ pass: 'engine:codex-local', id: pass.list[0].id, title: elsewhere.title, file: 'src/other.js', line: 1, severity: 'medium' }]);
+  assert.deepEqual([readLocalState(r.project, 7).index[pass.list[0].id].state, readLocalState(r.project, 7).index[pass.list[0].id].pre_existing], ['accepted', true]);
+  const summary = summaryOf(r);
+  assert.match(summary, /\*\*Outside this change \(not counted\):\*\*\n- engine:codex-local on `[0-9a-f]{7}`: 1 outside this change, never counted open: `other reads a stale cache` \(`src\/other\.js`, medium\)/u);
+});
+
+test('a finding in the changed file blocks, on a changed line or an untouched one, and a reviewer\'s pre_existing is not read', async (t) => {
+  const changedLine = outsideRepo(t);
+  const a = await changedLine.step({ exec: async () => found({ ...elsewhere, file: 'src/app.js', pre_existing: true }) });
+  assert.deepEqual([a.status, a.open[0].open, a.pre_existing], ['fix_required', 1, []]);
+  const untouched = repo(t, { baseFiles: { 'src/app.js': 'one\ntwo\nthree\n' }, change: (write) => write('src/app.js', 'ONE\ntwo\nthree\n') });
+  const b = await untouched.step({ exec: async () => found({ ...elsewhere, file: 'src/app.js', line: 3 }) });
+  assert.deepEqual([b.status, b.open[0].open], ['fix_required', 1], 'no line-range classification: the file is the change\'s');
+});
+
+test('a finding with no file, or a path git does not track as given, stays open', async (t) => {
+  for (const file of [undefined, './src/other.js', '../src/other.js', 'src/../src/other.js']) {
+    const r = outsideRepo(t);
+    const result = await r.step({ exec: async () => found({ ...elsewhere, file }) });
+    const pass = readLocalState(r.project, 7).passes['engine:codex-local'];
+    assert.deepEqual([result.status, pass.open, Object.hasOwn(pass.list[0], 'file'), Object.hasOwn(pass.list[0], 'pre_existing'), result.pre_existing], ['fix_required', 1, false, false, []], String(file));
+  }
+});
+
+test('a file the change deletes and re-adds with other content is the change\'s: its finding stays open', async (t) => {
+  const r = outsideRepo(t, { change: (write, dir) => rmSync(path.join(dir, 'src/other.js')) });
+  r.write('src/other.js', 'export const other = 3;\n');
+  r.commit('re-add');
+  const result = await r.step({ exec: async () => found(elsewhere) });
+  assert.deepEqual([result.status, result.open[0].open, result.pre_existing], ['fix_required', 1, []]);
+});
+
+test('a high or security-marked finding outside the change still blocks', async (t) => {
+  for (const over of [{ severity: 'high' }, { security: true }]) {
+    const r = outsideRepo(t);
+    const result = await r.step({ exec: async () => found({ ...elsewhere, ...over }) });
+    assert.deepEqual([result.status, result.pre_existing], ['fix_required', []], JSON.stringify(over));
+  }
+});
+
+test('a last round whose only findings are pre_existing is received, with round.open 0: no round_limit, no extension check', async (t) => {
+  const r = outsideRepo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 1, extraRounds: 'ask' } } });
+  const result = await r.step({ exec: async () => found(elsewhere, { ...elsewhere, title: 'other leaks a handle', line: 2 }) });
+  const state = readLocalState(r.project, 7);
+  assert.equal(result.status, 'received', 'never round_limit');
+  assert.deepEqual([result.status, result.round, state.rounds.length, state.rounds[0].open ?? 0, result.pre_existing.length], ['received', 1, 1, 0, 2]);
+  assert.deepEqual(state.extensions ?? [], [], 'no check at the cap');
+});
+
+test('a round holding a blocking finding and a pre_existing one counts only the blocking one, in the round and its findings', async (t) => {
+  const r = outsideRepo(t);
+  const result = await r.step({ exec: async () => found(elsewhere, { ...elsewhere, file: 'src/app.js', title: 'app reads a stale cache' }) });
+  const round = readLocalState(r.project, 7).rounds[0];
+  assert.deepEqual([result.status, result.open[0].open, round.open, round.findings.map((each) => each.file)], ['fix_required', 1, 1, ['src/app.js']]);
+});
+
+test('a counts-only attest over a kept list that leaves the outside finding out keeps the inside finding open on the next step', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'] } };
+  const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'src/other.js': 'export const other = 1;\n' }, change: (write) => write('src/booking/a.js', '1\n') });
+  const first = await r.step({ exec: clean });
+  const [pass] = first.dispatch;
+  const axes = { severity: 'medium', likelihood: 'routine', affects: 'users', state: 'open' };
+  const attested = JSON.stringify([{ title: 'booking drops the seat', file: 'src/booking/a.js', line: 1, ...axes }, { title: elsewhere.title, file: 'src/other.js', line: 1, ...axes, severity: 'low' }]);
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: 'code-reviewer', findingsText: attested, verdictsText: holdsAll(pass, 'src/booking/a.js:1') });
+  const scoped = await r.step({ exec: clean });
+  assert.deepEqual([scoped.status, readLocalState(r.project, 7).passes[pass.pass].open], ['fix_required', 1]);
+  // The summary shows the outside finding as not counted, so the attester counts it accepted: open 1 is the inside one.
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: 'code-reviewer', findings: 2, fixed: 0, accepted: 1, verdictsText: holdsAll(pass, 'src/booking/a.js:1') });
+  const next = await r.step({ exec: clean });
+  assert.deepEqual([next.status, readLocalState(r.project, 7).passes[pass.pass].open, next.pre_existing.map((each) => each.file)], ['fix_required', 1, ['src/other.js']]);
+});
+
+test('an attested medium finding the table says to fix stays open outside the change; a low one beside it is pre_existing', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'] } };
+  const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'src/other.js': 'export const other = 1;\n' }, change: (write) => write('src/booking/a.js', '1\n') });
+  const first = await r.step({ exec: clean });
+  const [pass] = first.dispatch;
+  const axes = { file: 'src/other.js', likelihood: 'routine', affects: 'users', state: 'open' };
+  const attested = JSON.stringify([{ title: elsewhere.title, line: 1, severity: 'medium', ...axes }, { title: 'other leaks a handle', line: 2, severity: 'low', ...axes }]);
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: 'code-reviewer', findingsText: attested, verdictsText: holdsAll(pass, 'src/booking/a.js:1') });
+  const next = await r.step({ exec: clean });
+  const listed = readLocalState(r.project, 7).passes[pass.pass].list;
+  assert.deepEqual(listed.map((each) => [each.severity, each.disposition, each.pre_existing === true]), [['medium', 'fix_now', false], ['low', 'fix_now', true]]);
+  assert.deepEqual([next.status, readLocalState(r.project, 7).passes[pass.pass].open, next.pre_existing.map((each) => each.title)], ['fix_required', 1, ['other leaks a handle']]);
+});
+
+test('ownChange: a read of the change that fails names the read and git\'s reason, and gives no change', (t) => {
+  const r = outsideRepo(t);
+  const read = ownChange(r.project.root, 'f'.repeat(40), 'HEAD');
+  assert.equal(read.changes, null);
+  assert.match(read.error, /^the pull request's own change \(git diff fffffff HEAD\) could not be read \(.+\): no finding is outside it$/u);
+  assert.deepEqual(ownChange(r.project.root, 'HEAD~1', 'HEAD'), { changes: [{ file: 'src/app.js', status: 'M', added: 1, removed: 1 }], error: null });
+});
+
+test('an attested finding outside the change blocks nothing; a push that changes its file opens it again and runs the pass', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'] } };
+  const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'src/other.js': 'export const other = 1;\n' }, change: (write) => write('src/booking/a.js', '1\n') });
+  const first = await r.step({ exec: clean });
+  assert.equal(first.status, 'dispatch');
+  const [pass] = first.dispatch;
+  const attested = JSON.stringify([{ title: elsewhere.title, file: 'src/other.js', line: 1, severity: 'low', likelihood: 'routine', affects: 'users', state: 'open' }]);
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: 'code-reviewer', findingsText: attested, verdictsText: holdsAll(pass, 'src/booking/a.js:1') });
+  assert.equal(readLocalState(r.project, 7).passes[pass.pass].open, 1, 'attest knows no change: the step classifies it');
+  const done = await r.step({ exec: clean });
+  assert.equal(done.status, 'received');
+  assert.deepEqual([done.status, done.pre_existing.map((each) => each.file), readLocalState(r.project, 7).passes[pass.pass].open], ['received', ['src/other.js'], 0]);
+  r.write('src/other.js', 'export const other = 2;\n');
+  r.commit();
+  const next = await r.step({ exec: clean });
+  const state = readLocalState(r.project, 7);
+  const listed = state.passes[pass.pass].list[0];
+  assert.deepEqual([next.status, next.dispatch?.map((each) => each.pass), state.passes[pass.pass].open, Object.hasOwn(listed, 'pre_existing'), state.index[listed.id].state], ['dispatch', [pass.pass], 1, false, 'open']);
 });

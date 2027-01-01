@@ -421,6 +421,17 @@ test('a merge with a conflict resolution opens a round that reviews only the res
   assert.equal(r.guard(merge), null);
 });
 
+test('after a resolved merge from main, a finding in a file main added is pre_existing; one in a file the pull request changed before the merge blocks', async (t) => {
+  const r = repo(t, { feature: { 'src/app.js': 'export const app = 2;\n', 'src/feat.js': 'export const feat = 1;\n' } });
+  await r.step({ exec: recorder().exec });
+  r.mergeMain(CONFLICT, RESOLVED);
+  const medium = (file, title) => ({ file, line: 1, title, body: 'x', severity: 'medium' });
+  const result = await r.step({ exec: async () => ({ status: 'done', findings: [medium('src/lib.js', 'lib reads a stale cache'), medium('src/feat.js', 'feat reads a stale cache')], verdicts: [], dropped: [] }) });
+  const pass = readLocalState(r.project(), 7).passes['engine:codex-local'];
+  assert.deepEqual([result.status, result.open[0].open, pass.list.map((each) => [each.file, each.pre_existing === true])], ['fix_required', 1, [['src/lib.js', true], ['src/feat.js', false]]]);
+  assert.deepEqual(result.pre_existing.map((each) => each.file), ['src/lib.js'], 'the change is read against the current base, never the merge\'s own scope');
+});
+
 test('a later step on the same resolved merge, after its reviewer failed, still reviews only the resolution', async (t) => {
   const r = repo(t);
   await r.step({ exec: recorder().exec });

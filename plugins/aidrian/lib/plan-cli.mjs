@@ -37,7 +37,7 @@ import { LOCKED, withLocks } from './jsonl.mjs';
 import { fenceOf, LIST_ITEM } from './markdown-sections.mjs';
 import { apply, EMPTY, fieldAt, lineEnd, oneLineValue, outline, ownBlock, refuse, REFUSED, sectionEnd, sliceName, slices, SLICE_STATUSES, statusOf, uncommented } from './plan-file.mjs';
 import { projectAt, projectCheckouts, stateDir } from './project.mjs';
-import { OTHER_MARK_WINDOW_MS, otherMarks, recordPlanMark, SESSION_FOLDERS } from './session-plan-marks.mjs';
+import { isPlanRow, OTHER_MARK_WINDOW_MS, otherMarks, recordPlanMark, SESSION_FOLDERS } from './session-plan-marks.mjs';
 import { usageLines } from './usage.mjs';
 
 // Without `ready` and `open-questions`: they say the plan is decision-complete, which planning-agent alone asserts.
@@ -100,14 +100,30 @@ export function planCommand([action, ...args]) {
 function markSession(project, state, file) {
   const session = hostSession();
   if (session === null) return null;
-  let written = false;
-  try {
-    written = recordPlanMark({ state, checkouts: projectCheckouts(project), session, plan: path.basename(file) });
-  } catch {
-    // Written stays false.
-  }
-  if (!written) console.error(visible([`the plan is marked, and not recorded for session ${session}: this shell cannot write the session's folder under ${state}`]));
+  const failed = recordMark(project, state, file, session);
+  if (failed) console.error(visible([`the plan is marked, and not recorded for session ${session}: ${failed}`]));
   return session;
+}
+
+// Records the mark of `session` on the plan `file`, the one writer `set`, `record`, and `adopt` share. Returns null
+// once the record holds it, else which read or write refused it, in words: recordPlanMark says only whether it holds
+// the mark, so the two reads it can fail on are taken first and named apart from the write. Never throws.
+function recordMark(project, state, file, session) {
+  const plan = path.basename(file);
+  if (!isPlanRow({ at: new Date().toISOString(), kind: 'plan', plan })) return 'the session record takes no plan of this file name';
+  let checkouts = null;
+  try {
+    checkouts = projectCheckouts(project);
+  } catch {
+    // Stays null, and is said below.
+  }
+  if (!Array.isArray(checkouts)) return 'git could not list the checkouts of the project';
+  try {
+    if (recordPlanMark({ state, checkouts, session, plan })) return null;
+  } catch {
+    // Said below, as the write that failed.
+  }
+  return `this shell cannot write the session's folder under ${state}`;
 }
 
 // The session the host names to this shell when it passes SESSION_ID, else null, also when the adapter throws.
@@ -163,24 +179,18 @@ function showMarks(project, config, state, file) {
   return 0;
 }
 
-// `aidrian plan adopt`: the record markSession writes, then the warning `set` gives, and nothing else. Recording is the
-// whole command, so a shell whose host names no session, and a record refused or not written, each exit 1 with one
-// line rather than passing for a mark.
+// `aidrian plan adopt`: the record markSession writes, through the same recordMark, then the warning `set` gives, and
+// nothing else. Recording is the whole command, so a shell whose host names no session, and a record refused or not
+// written, each exit 1 with one line naming which, rather than passing for a mark.
 function adoptPlan(project, config, state, file) {
   const session = hostSession();
   if (session === null) {
     console.error(visible([`${file}: not adopted: the host names no session to this shell`]));
     return 1;
   }
-  let written = false;
-  try {
-    written = recordPlanMark({ state, checkouts: projectCheckouts(project), session, plan: path.basename(file) });
-  } catch {
-    written = false;
-  }
-  // recordPlanMark says only whether it holds the mark, so one line names every read or write that can refuse it.
-  if (!written) {
-    console.error(visible([`${file}: not adopted for session ${session}: the session record under ${state} refused it or could not be written: a file name it takes no row of, checkouts git could not list, or a session folder it cannot write`]));
+  const failed = recordMark(project, state, file, session);
+  if (failed) {
+    console.error(visible([`${file}: not adopted for session ${session}: ${failed}`]));
     return 1;
   }
   console.log(visible([file, `adopted for session ${session}`]));

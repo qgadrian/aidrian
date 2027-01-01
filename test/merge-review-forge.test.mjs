@@ -753,6 +753,11 @@ test('for a session no Human attends, the merge guard refuses a repository that 
   const quoted = merge(r, MERGE, { trail: quoting }) ?? '';
   assert.match(quoted, /does not pass a strict read \(\.aidrian\.json: invalid JSON \(Unexpected token '\\u001b'/u, quoted);
   assert.doesNotMatch(quoted, /\u001b/u, quoted);
+  // A right-to-left override in the pointer would reorder how the denial reads: it comes through escaped too.
+  const overriding = trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: '\u202e', config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' });
+  const overridden = merge(r, MERGE, { trail: overriding }) ?? '';
+  assert.match(overridden, /does not pass a strict read \(\.aidrian\.json: invalid JSON \(.*\\u202e/u, overridden);
+  assert.doesNotMatch(overridden, /\p{Cf}/u, overridden);
   // A passing check the forge reports, such as a deploy app's status, lifts nothing either.
   assert.match(merge(r, MERGE, { trail: trailOf(none, { checks: { head: HEAD, rows: [{ name: 'deploy', state: 'SUCCESS' }], complete: true }, branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' }) }) ?? '', /declares no forge checks/u, 'a passing deploy status');
 });

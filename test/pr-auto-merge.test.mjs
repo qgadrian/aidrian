@@ -1724,6 +1724,13 @@ test('checks: the strict read names the file to repair by its path from the top 
   assert.doesNotMatch(where, /\p{Cc}/u, where);
   assert.match(where, /"none" on acme\/notes ma\\u001b\]0;x\\u0007in is no declaration/u, where);
   assert.match(noRequiredChecks({ checks: 'expected', requiredChecks: [] }, 'acme/notes \u001bmain'), /^the default branch names no required checks \(github\.requiredChecks on acme\/notes \\u001bmain\)/u);
+  // A right-to-left override or an isolate, in the pointer or the branch name, would reorder how the sentence reads.
+  const bidi = at({ '.aidrian.json': '\u202e', '.aidrian/config.json': none }, '');
+  assert.doesNotMatch(bidi, /\p{Cf}/u, bidi);
+  assert.match(bidi, /\\u202e/u, bidi);
+  const flipped = noRequiredChecks({ checks: 'none', requiredChecks: [] }, 'acme/notes ma\u202ein\u2066x\u2069\u200b\ufeff\u{E0041}', bidi);
+  assert.doesNotMatch(flipped, /\p{Cf}/u, flipped);
+  assert.match(flipped, /"none" on acme\/notes ma\\u202ein\\u2066x\\u2069\\u200b\\ufeff\\udb40\\udc41 is no declaration/u, flipped);
 });
 
 test('checks: a working copy whose github.checks is not the default branch`s is off, since aidrian pr checks reads the working copy', (t) => {

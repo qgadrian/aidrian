@@ -1096,10 +1096,12 @@ function detailLines({ others, guardedPathsLetThrough: lifted }) {
   const lines = others ? [`other refusals known so far, which may not be all: ${others.length || 'none'}`, ...others.map(({ reason, why }) => `- ${reason}: ${why}`)] : [];
   return lifted ? [...lines, `guarded paths the config let through (github.autoMerge.includeGuardedPaths): ${lifted.map((each) => JSON.stringify(each)).join(', ')}`] : lines;
 }
-// `text` with each line break and control character escaped as JSON escapes one, so a quoted path reads back as it was.
+// `text` with each line break, control character, and invisible format character (such as a bidi override, which can
+// reorder how a denial reads) escaped as JSON escapes one, per UTF-16 unit, so a quoted path reads back as it was.
 // The Stop hook takes a verdict from any line of the output (pr-auto-merge-verdicts.mjs gateVerdicts), and a sentence may carry text
 // of the review record or the forge, such as a flow's name.
-const onOneLine = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (each) => `\\u${each.codePointAt(0).toString(16).padStart(4, '0')}`);
+const unitEscape = (each) => [...Array(each.length).keys()].map((at) => `\\u${each.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
+const onOneLine = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, unitEscape);
 // Every line of the plain answer for `result`, `first` before the details, each one physical line.
 export const verdictLines = (result, first = verdictLine(result)) => [first, ...detailLines(result)].map(onOneLine);
 const printVerdict = ({ result, localErrors }, asJson, out) => {

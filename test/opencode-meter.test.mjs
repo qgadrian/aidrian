@@ -417,6 +417,19 @@ test('a late reading cannot restore the breakdown the view stopped wanting', asy
   assert.equal(reads.length, started, 'and no read was started without a reading to call');
 });
 
+test('a read is handed the key it answers for and the refresh it was asked at', async () => {
+  const asked = [];
+  const view = contextReader(() => {}, (...args) => {
+    asked.push(args);
+    return Promise.resolve();
+  });
+  view.update('ses', 'claude-session row-1', 0);
+  view.update('ses', 'claude-session row-1', 0);
+  view.update('ses', 'claude-session row-1', 3);
+  await setImmediate();
+  assert.deepEqual(asked, [['ses', 'claude-session row-1', 0], ['ses', 'claude-session row-1', 3]]);
+});
+
 test('a view that moved shows the destination knowledge index only once its own answer lands', async () => {
   // The sidebar and the cockpit both draw what this reader shows: the Knowledge row or bucket from
   // the index, and the unread notice from its `unavailable`. The view hands the reader its signal's

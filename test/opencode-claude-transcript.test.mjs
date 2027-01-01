@@ -91,6 +91,24 @@ test('a failed read names what failed, and is tried again at the next ask', asyn
   assert.deepEqual(await reader.lifetime('sess late'), { key: 'sess late', ttl: 300_000 }, 'a reply not yet written is found once it is');
 });
 
+test('a refresh reads a kept lifetime again, once for every view that asks at the new refresh', async () => {
+  const dir = configDir({ 'fresh.jsonl': [row('r1', '1h')] });
+  const file = path.join(dir, 'projects', '-work-fresh', 'fresh.jsonl');
+  const { counts, fs } = countingFs();
+  const reader = claudeTranscripts({ dirs: () => [dir], fs });
+  assert.deepEqual(await reader.lifetime('fresh r1', 0), { key: 'fresh r1', ttl: 3_600_000 });
+  assert.deepEqual(await reader.lifetime('fresh r1', 0), { key: 'fresh r1', ttl: 3_600_000 });
+  assert.equal(counts.reads.length, 1, 'the same refresh reads once');
+
+  // The transcript is rewritten, and Refresh cockpit bumps the count: two mounted views ask at the new count.
+  writeFileSync(file, `${row('r1', '5m')}\n`);
+  const [sidebar, agentRow] = await Promise.all([reader.lifetime('fresh r1', 1), reader.lifetime('fresh r1', 1)]);
+  assert.deepEqual(sidebar, { key: 'fresh r1', ttl: 300_000 }, 'the refresh reread the transcript');
+  assert.deepEqual(agentRow, sidebar);
+  assert.equal(counts.reads.length, 2, 'both views shared one reread');
+  assert.deepEqual(await reader.lifetime('fresh r1', 0), { key: 'fresh r1', ttl: 300_000 }, 'an older count never brings the old answer back');
+});
+
 test('a root that cannot be read is named unreadable, never not found, and the other roots are still searched', async () => {
   const denied = (error = Object.assign(new Error('denied'), { code: 'EACCES' })) => Promise.reject(error);
   const good = configDir({ 'sess.jsonl': [row('r1', '1h')] });

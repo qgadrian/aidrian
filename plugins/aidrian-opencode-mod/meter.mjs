@@ -271,8 +271,9 @@ export function contextReader(show, read) {
     const keep = () => ticket === newest;
     if (!key || !read) return show(undefined);
     // One chain, so a refused read and a reading the view cannot apply both end at the plain meter
-    // rather than as an unhandled rejection. The key goes along for a read that answers for it.
-    read(sessionID, key).then(info => {
+    // rather than as an unhandled rejection. The key and the refresh go along for a read that answers for the key and
+    // keeps answers: a newer refresh asks it to read again.
+    read(sessionID, key, revision).then(info => {
       if (keep()) show(info);
     }).catch(() => {
       if (keep()) show(undefined);

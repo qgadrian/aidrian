@@ -52,9 +52,9 @@ async function readTail(fs, path, bytes) {
 // One reader for the whole cockpit. `dirs` answers the config folders at each lookup. A transcript's path is kept per
 // Claude session once found, and a measured lifetime per key, so every view of the same reply shares one read and a
 // view that asks again reads nothing; a failed read is kept for nothing and is tried again at the next ask, which a view
-// makes only for a new reply or an explicit refresh. `lifetime(key)` never rejects: it answers
-// `{ key, ttl }` or `{ key, failure }`, stamped with the key it answers, so a caller can refuse an answer owed to an
-// older reply.
+// makes only for a new reply or an explicit refresh, and a refresh reads a kept lifetime again. `lifetime(key)` never
+// rejects: it answers `{ key, ttl }` or `{ key, failure }`, stamped with the key it answers, so a caller can refuse an
+// answer owed to an older reply.
 export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES, wideTailBytes = WIDE_TAIL_BYTES } = {}) {
   const paths = new Map();
   const measured = new Map();
@@ -118,21 +118,25 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
     return { key, ttl: answer.ttl };
   }
 
-  function lifetime(key) {
+  // `generation` is the cockpit's refresh count: a lifetime kept from an older one is read again, once for every view
+  // that asks at the new count.
+  function lifetime(key, generation = 0) {
     // Only a key `transcriptKey` would give is looked up, so no key can name a file outside `projects/`.
     const [sessionID, messageID] = typeof key === 'string' ? key.split(' ') : [];
     if (transcriptKey({ native: { sessionID, messageID } }) !== key) return Promise.resolve({ key, failure: NOT_FOUND });
     const kept = measured.get(key);
-    if (kept) return kept;
+    if (kept && kept.generation >= generation) return kept.answer;
     // Views that ask for the same reply at once share the read in flight; only a lifetime is kept after it.
-    const answer = read(key).catch(() => ({ key, failure: UNREADABLE })).then(value => {
-      if (value.ttl === undefined && measured.get(key) === answer) measured.delete(key);
+    const entry = { generation };
+    entry.answer = read(key).catch(() => ({ key, failure: UNREADABLE })).then(value => {
+      if (value.ttl === undefined && measured.get(key) === entry) measured.delete(key);
       return value;
     });
-    measured.set(key, answer);
+    measured.delete(key);
+    measured.set(key, entry);
     // A long session makes a key a reply: keep the newest few hundred, enough for every mounted view.
     if (measured.size > 256) measured.delete(measured.keys().next().value);
-    return answer;
+    return entry.answer;
   }
 
   return { lifetime, locate };

@@ -49,9 +49,10 @@ const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
 // remote records the URL as written. Enough for display data; applying git's rewrite rules here would replace it.
 // `mapped` is whether any key is set that may give gh another head or base than the folder's one remote and branch: a
 // push mapping, a fetch refspec other than a remote's default, a `push.default` other than `simple` or `current`, or
-// the default repository `gh repo set-default` records. A create's branch row with no `-R` or GH_REPO needs none set.
-const CONFIG_KEYS = '^(remote\\..*\\.(url|pushurl|push|fetch|gh-resolved)|branch\\..*\\.(merge|pushremote)|remote\\.pushdefault|push\\.default)$';
-const MAPPING = /^(remote\.[^ ]+\.(push|gh-resolved)|branch\.[^ ]+\.pushremote|remote\.pushdefault) /u;
+// the default repository `gh repo set-default` records, or a `url.<base>.insteadOf` or `pushInsteadOf` rewrite, which
+// gh applies to a remote and this reader does not. A create's branch row with no `-R` or GH_REPO needs none set.
+const CONFIG_KEYS = '^(remote\\..*\\.(url|pushurl|push|fetch|gh-resolved)|branch\\..*\\.(merge|pushremote)|remote\\.pushdefault|push\\.default|url\\..*\\.(insteadof|pushinsteadof))$';
+const MAPPING = /^(remote\.[^ ]+\.(push|gh-resolved)|branch\.[^ ]+\.pushremote|remote\.pushdefault|url\..+\.(insteadof|pushinsteadof)) /u;
 const mapsHead = (line) => {
   if (MAPPING.test(line)) return true;
   const fetch = /^remote\.([^ ]+)\.fetch (.*)$/u.exec(line);
@@ -93,8 +94,11 @@ function folderReader(read) {
     if (!readable(folder)) return null;
     configOf(folder);
     if (!branches.has(folder)) {
-      const { status, stdout } = read(['symbolic-ref', '--short', '-q', 'HEAD'], folder);
-      branches.set(folder, status === 0 ? stdout.trim() || null : null);
+      // The full ref, its `refs/heads/` taken off, as gh reads the branch: `--short` gives `heads/<name>` when a tag or
+      // another ref shares the name. Anything else, such as a detached HEAD, is no branch.
+      const { status, stdout } = read(['symbolic-ref', '-q', 'HEAD'], folder);
+      const ref = status === 0 ? stdout.trim() : '';
+      branches.set(folder, ref.startsWith('refs/heads/') && ref.length > 'refs/heads/'.length ? ref.slice('refs/heads/'.length) : null);
     }
     return branches.get(folder);
   };

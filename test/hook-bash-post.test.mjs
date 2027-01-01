@@ -527,7 +527,8 @@ function fakeGit(remotes, branch = 'feat', config = [], common = null) {
     if (args[0] === 'config') return { status: 0, stdout: lines.join('\n') };
     if (args[0] === 'rev-parse' && common === null) return { status: 128, stdout: '' };
     if (args[0] === 'rev-parse') return { status: 0, stdout: args[1] === 'HEAD' ? `${PUSHED_HEAD}\n` : `${common}\n` };
-    return { status: 0, stdout: `${branch}\n` };
+    // `git symbolic-ref -q HEAD` prints the full ref; `--short` prints the name alone.
+    return { status: 0, stdout: args.includes('--short') ? `${branch}\n` : `refs/heads/${branch}\n` };
   };
   return { read, calls };
 }
@@ -658,7 +659,8 @@ test('with no --head, a create records the current branch only where gh takes th
   assert.deepEqual(create('gh pr create --fill', ['branch.feat.merge refs/heads/feat']), [createdHead('acme/widgets', 'feat', '/w')], 'tracks its own name');
   assert.deepEqual(create('gh pr create --fill', ['branch.feat.merge refs/heads/published-feat']), [], 'tracks another name, which gh may take');
   for (const mapping of ['remote.origin.push refs/heads/feat:refs/heads/published-feat', 'branch.feat.pushremote fork', 'remote.pushdefault fork',
-    'remote.origin.fetch +refs/heads/feat:refs/remotes/origin/published-feat', 'push.default upstream', 'remote.origin.gh-resolved base']) {
+    'remote.origin.fetch +refs/heads/feat:refs/remotes/origin/published-feat', 'push.default upstream', 'remote.origin.gh-resolved base',
+    'url.https://github.com/me/.insteadof https://github.com/acme/', 'url.git@github.com:me/.pushinsteadof https://github.com/acme/']) {
     assert.deepEqual(create('gh pr create --fill', [mapping]), [], `a key that may give gh another head: ${mapping}`);
     assert.deepEqual(create('gh pr create --head fix/x --fill', [mapping]), [], `and another base for a named head: ${mapping}`);
   }
@@ -676,13 +678,32 @@ test('a create that may end with no pull request, or whose options read otherwis
     assert.deepEqual(create(`gh pr create ${flags} --fill`), [], flags);
   }
   for (const flags of ['-f=T -w --head feat', '-dw --fill', '-tTitle -b body', '--title "-x y" --body b']) assert.deepEqual(create(`gh pr create ${flags}`), [], flags);
-  for (const flags of ['--draft', '--title x', '--body x', '--base main', '--title x --body-file=', '--title x -F ""', '--title "" --body b',
-    '--fill=false', '--fill-first=0', '--fill-verbose=false', '--fill --fill=0']) {
+  for (const flags of ['--draft', '--title x', '--body x', '--base main', '--title x --body-file=', '--title x -F ""', '--title x -F first --body-file=',
+    '--title x --body-file "$BODY_FILE"', '--fill=false', '--fill-first=0', '--fill-verbose=false', '--fill --fill=0']) {
     assert.deepEqual(create(`gh pr create ${flags}`), [], `${flags}: gh would prompt, or preview in a browser`);
   }
+  assert.deepEqual(create('gh pr create --title "" --body ""'), [createdHead('acme/widgets', 'feat', '/w')], 'gh counts a title and a body as given, empty or not');
   const link = `${URL_OF('acme/widgets', 12)}\n`;
-  assert.deepEqual(create('gh pr create --web --fill', link), [created('acme/widgets', 12, '/w')], 'a printed link still records its number');
-  for (const flags of ['-f=T --dry-run --body x', '--dry-run=false --fill', '--draft=true --fill']) assert.deepEqual(create(`gh pr create ${flags}`, link), [], `${flags}: no number either`);
+  for (const flags of ['--web --fill', '--draft=true --fill', '--attach=./shot.png --fill', '--fill --']) {
+    assert.deepEqual(create(`gh pr create ${flags}`, link), [created('acme/widgets', 12, '/w')], `${flags}: a printed link still records its number`);
+  }
+  for (const flags of ['-f=T --dry-run --body x', '--dry-run=false --fill', '--dry-run', '--title "${opts[@]}" --fill', '--title "$@" --fill', '"${args[*]}"']) {
+    assert.deepEqual(create(`gh pr create ${flags}`, link), [], `${flags}: a dry run, or a word that may hide one, records nothing`);
+  }
+});
+
+test('pr-write`s own create, as its skill issues it, records its head branch through the hook', async () => {
+  const body = path.join(STATE, 'aidrian/projects/p/tmp/pr-body-fix-session-prs.md');
+  const command = `gh pr create --draft --base main --title "fix(hooks): record a created pull request by its head branch" --body-file ${body}`;
+  assert.deepEqual(await rows(command, { stdout: 'Creating draft pull request for feat/ledger into main in acme/widgets\n\n' }), [createdHead('acme/widgets')]);
+  assert.deepEqual(await rows(command, { stdout: `${URL_OF('acme/widgets', 12)}\n` }), [created('acme/widgets', 12)], 'with its link: the number');
+});
+
+test('a branch that shares its name with a tag is recorded by its own name, as gh reads it', async () => {
+  const dir = checkout('tagged', { origin: 'https://github.com/acme/notes.git' }, 'release');
+  sh(dir, 'git -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m one && git tag release');
+  assert.equal(spawnSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: dir, env: ENV, encoding: 'utf8' }).stdout.trim(), 'heads/release', 'git shortens it so');
+  assert.deepEqual(await rows('gh pr create --title x --body y', { cwd: dir }), [createdHead('acme/notes', 'release', dir)]);
 });
 
 test('a Claude Code create started in the background records no head branch, since its end is not seen', async () => {

@@ -632,7 +632,7 @@ test('once the installed copy`s bin/ folder is removed under a running setup, ev
     assert.match(text, /This session's own aidrian command is unavailable, so a bare aidrian may run another copy on the PATH\./u, hook);
     assert.match(text, /exact path.*opencode service restart/su);
     assert.doesNotMatch(text, /hooks|references\/|steps\/|unverified|cache cleaner/u, `${hook}: the notice claims nothing the bridge did not check`);
-    assert.match(text, /vendors the plugin runs \.\/plugins\/aidrian\/bin\/aidrian for the command alone, unless session guards are on and their scripts are gone too, which then refuse it\./u,
+    assert.match(text, /vendors the plugin runs \.\/plugins\/aidrian\/bin\/aidrian for the command alone, unless session guards are on, their blocking route \(execute\.before\) registered, and their scripts are gone too, which then refuse it\./u,
       `${hook}: the vendored copy is offered with the one condition that refuses it`);
   }
   mkdirSync(bin, { recursive: true });

@@ -2716,8 +2716,9 @@ temporary home. The loopback model and its connections close even on failure.
   that the `bin/` folder it put on the `PATH` is still on disk, and while it is not, the bridge's
   [notices](#session-hooks-and-what-reaches-the-model) carry one more, which says only what that check shows: the
   folder is gone, so this session's own `aidrian` command is unavailable and a bare `aidrian` may run another copy,
-  and the way back below. It offers the vendored copy below on the condition that session guards are off or their
-  scripts are still there. The notice goes once the folder is back at that path.
+  and the way back below. It offers the vendored copy below on the condition that session guards are off, their
+  blocking route (`execute.before`) never registered, or their scripts are still there.
+  The notice goes once the folder is back at that path.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
   install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With
@@ -3660,7 +3661,7 @@ text must reach it, so no text waits for a later request or lands in another ses
 
 | Text | OpenCode hook | Where it goes | Why that hook |
 | --- | --- | --- | --- |
-| The start lines, and the bridge's notices | `context` and `compaction` (session hooks) | A system part after OpenCode's own, marked `metadata.aidrian` | `context` is the one hook that changes the `system` of each model step; the compaction request has its own hook, and the same part there keeps the prefix it shares with the session's requests |
+| The start lines, and the bridge's notices | `context` and `compaction` (session hooks) | A system part after OpenCode's own, marked `metadata.aidrian` | `context` is the one hook that changes the `system` of each model step; the compaction request has its own hook, and the same part there keeps the prefix it shares with the session's requests. Each request carries the lines only through its own hook: with `context` refused, a compaction request can still carry them if `compaction` registered and the start supplied text, and with both refused neither does |
 | The prompt hook's lines | `prompt` | Its own file part of the prompt, plain text inline, named `aidrian` and described `aidrian hook context`, after the Human's files; the Human's text part stays as it was | The prompt is the one mutable input of that moment, and the lines may quote a reply the model wrote, which never goes into `system` |
 | The compaction checklist | `compaction` | A system part of the compaction request, after the start lines | The compaction request is built after its hook runs, and its summary prompt is added after, so the hook's `system` is where the summary's instructions can go |
 
@@ -3677,7 +3678,9 @@ awaited callback, `context`, `compaction`, `prompt`, a tool hook, or the idle ho
 with no start yet, before that callback's routes; OpenCode's `session.created` event starts nothing. A child session's
 first callback runs its root's start first, then its own `--subagent` run. The lines a start gives, the context of its
 answer, are kept for that session, a root's or a child's, and every model step and compaction request of it carries
-them; a child's requests carry its own lines, as a subagent gets only its own on Claude Code. A start that fails is
+them, each through its own hook: with `context` refused, a compaction request can still carry them if `compaction`
+registered and the start supplied text, and with both refused neither does; a child's requests carry its own lines,
+as a subagent gets only its own on Claude Code. A start that fails is
 traced and kept as no lines, so it never runs again, as a failed `SessionStart` is not repeated on Claude Code. A
 session read that fails is no run, traced as a `skip` with `read`, and neither is a folder that is not on disk, with
 `cwd`: the next callback asks again, and a child's start waits for its root's. A start script gets the `PATH` a shell
@@ -3955,7 +3958,8 @@ attempted, so nothing registered after it can change what it says.
   that `command -v aidrian` names a folder inside the intended package, and that the check the task needs ran there,
   read by its own result rather than by a `run` line, which also stands for a missing script, a timeout and a failed
   exit and names no session. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian` for the rest
-  of the task, unless session guards are on, where the missing guard scripts refuse the call before it runs; it brings
+  of the task, unless session guards are on and their blocking route (`execute.before`) registered, where the missing
+  guard scripts refuse the call before it runs; it brings
   back the command alone, not this session's hooks, so its records and checks stay missing. With no such checkout the
   session has no copy of its own to run and says so, and a bare `aidrian` that still answers is another copy on the
   `PATH`, silently, whose version is not known to be the one this session's hooks ran.
@@ -5990,9 +5994,11 @@ On OpenCode 2.6.7 the skill description run printed
   decider. Guards asked for whose registration failed select the default wording, since the running setup supplied no
   identifier (`mergeGuardDelivery` in `lib/guard-receipt.mjs` answers `none`). That answer picks the text; it does not
   deliver it. The wording reaches ordinary model requests only through the startup `context` hook, so a failure that
-  refused that hook itself leaves the setup unregistered with no startup instructions in them; the `compaction` hook
-  still adds the start lines to a compaction request
-  (`test/guard-receipt-bridge.test.mjs`, the refused start hook). These instructions cannot enforce a direct forge call.
+  refused that hook itself leaves the setup unregistered with no startup instructions in them.
+  A compaction request can still carry the start lines, but only if the `compaction` hook, which the bridge registers
+  on its own, registered and the session's start supplied text (`test/guard-receipt-bridge.test.mjs`, the refused
+  start hook); with both hooks refused, neither request carries them.
+  These instructions cannot enforce a direct forge call.
 - For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
@@ -6069,7 +6075,9 @@ On OpenCode 2.6.7 the skill description run printed
   It checks the temporary log path, 30-day window, nine repeats in ten synthetic dispatches and zero reviewed pull
   requests from a fake `gh`. The macOS sandbox restricts outbound connections to loopback and local sockets.
   This checks CLI execution and transport. No paid model chooses the skill, judges the findings or captures lessons.
-- A compaction request carries the start lines and the shared checklist as system parts: the
+- A compaction request carries the start lines and the shared checklist as system parts, the start lines only if the
+  `compaction` hook registered and the session's start supplied text, even with `context` refused; with both refused
+  neither request carries them. The
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - At idle, `session.context` supplies the last message for announcement, hand-back and delivery

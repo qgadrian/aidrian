@@ -94,7 +94,7 @@ function noticeParts({ notices, bin }) {
 }
 
 // Only what the bridge checked: the folder is gone, so this session's own command is, and the way back.
-const goneNotice = (bin) => `aidrian's installed bin/ folder is gone from disk (${bin}). This session's own aidrian command is unavailable, so a bare aidrian may run another copy on the PATH. Only the folder back at that exact path reaches this session; after opencode service restart a fresh session loads the plugin anew. A checkout that vendors the plugin runs ./plugins/aidrian/bin/aidrian for the command alone, unless session guards are on and their scripts are gone too, which then refuse it.`;
+const goneNotice = (bin) => `aidrian's installed bin/ folder is gone from disk (${bin}). This session's own aidrian command is unavailable, so a bare aidrian may run another copy on the PATH. Only the folder back at that exact path reaches this session; after opencode service restart a fresh session loads the plugin anew. A checkout that vendors the plugin runs ./plugins/aidrian/bin/aidrian for the command alone, unless session guards are on, their blocking route (execute.before) registered, and their scripts are gone too, which then refuse it.`;
 
 export function noticeHook(runner) {
   return settle((event) => addParts(event, noticeParts(runner)));

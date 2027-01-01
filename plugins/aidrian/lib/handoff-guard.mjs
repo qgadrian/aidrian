@@ -379,22 +379,12 @@ export function hostSessionStartDenial(input, { names: { human } }, { unattended
   return { match: `starts a session of ${host.name}`, reason: projectRuleReason(input, why, human, 'to start or resume that session') };
 }
 
-// A device path names a port only as a whole word: `/dev/tcp/` or `/dev/udp/` at the start of the text, after
-// whitespace, a quote, a redirect, an operator, or a `$` (the unquoted text of `$'...'` or `$"..."`, a literal word to
-// the shell), never inside a longer path such as `./fixtures/dev/tcp/...`, and the port as the whole last component,
-// followed by the end, whitespace, a quote, or an operator, never by `/`, `-`, `.` or a letter, as in
-// `.../49374-report.txt` or `.../49374/README.md`. It is read as written, before any normalization, as bash reads it:
-// `/dev/tcp/h/49374/.`, `/dev//tcp/...` and `/dev/./tcp/...` open no socket.
-const DEVICE_PORT_START = String.raw`(?<=^|[\s'"\x60<>&=;|(){}$])`;
-const DEVICE_PORT_END = String.raw`(?=$|[\s'"\x60<>&;|(){}])`;
-
 // Why the call in `input` may not run because it reaches a host's local service that starts a session no guard holds,
 // as an adapter's `localService` declares one, or null: { match, reason }. It holds for a session `unattended()` says no
 // Human attends, asked last, only for a shell command whose text, unquoted, with each `$NAME` and `${NAME}` that `env`
 // gives an absolute path and each leading `~` expanded, and each absolute path normalized, so `/./` and `//` change
 // nothing, names one of the service's credential stores, which hold its
-// password, or one of its ports after a host, as `127.0.0.1:<port>`; or whose text expanded but not normalized names
-// one as `/dev/tcp/<host>/<port>`, read as written, as bash reads a device path (hosts/index.mjs
+// password, or one of its ports after a host, as `127.0.0.1:<port>` or `/dev/tcp/<host>/<port>` (hosts/index.mjs
 // localServices): the hook's `unattended()` reads the state folders, which runs git, so every other shell command runs
 // none for this guard. Read as text, so a command in any shell or interpreter counts, and so does a heredoc body, a
 // commit message, or a `jq` filter, except the bodies dataBodiesCut takes out; a path or port the command builds at run
@@ -407,15 +397,14 @@ export function hostServiceDenial(input, { names: { human } }, { unattended = ()
   // every object has, and a guard that passed one to path.isAbsolute would throw, which lets the whole call run.
   const variable = (name) => (Object.hasOwn(env, name) && typeof env[name] === 'string' ? env[name] : '');
   const read = opaque === null ? dataBodiesCut(command, input.cwd) : command;
-  const expanded = unquoted(read)
+  const text = unquoted(read)
     .replace(/\$\{(\w+)\}|\$(\w+)/gu, (whole, braced, bare) => (path.isAbsolute(variable(braced ?? bare)) ? variable(braced ?? bare) : whole))
-    .replace(/(^|[\s=:(])~(?=\/|\s|$)/gu, (_, before) => `${before}${home}`);
-  const text = expanded.replace(/(?<![\w.~-])\/[^\s'"`;|&<>(){}]*/gu, (word) => path.normalize(word));
+    .replace(/(^|[\s=:(])~(?=\/|\s|$)/gu, (_, before) => `${before}${home}`)
+    .replace(/(?<![\w.~-])\/[^\s'"`;|&<>(){}]*/gu, (word) => path.normalize(word));
   const escape = (each) => each.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   for (const service of localServices({ env, home })) {
     const store = service.stores.find((each) => new RegExp(`(?<![\\w.-])${escape(each)}(?![\\w.-])`, 'iu').test(text));
-    const device = (each) => new RegExp(String.raw`${DEVICE_PORT_START}/dev/(?:tcp|udp)/[^/\s]+/0*${each}${DEVICE_PORT_END}`, 'iu').test(expanded);
-    const port = service.ports.find((each) => new RegExp(String.raw`[\w\]]:0*${each}(?!\d)`, 'iu').test(text) || device(each));
+    const port = service.ports.find((each) => new RegExp(String.raw`[\w\]]:0*${each}(?!\d)|/dev/(?:tcp|udp)/[^/\s]+/0*${each}(?!\d)`, 'iu').test(text));
     if (store === undefined && port === undefined) continue;
     if (!unattended()) return null;
     const named = store === undefined ? `its port ${port}` : `its credential store ${store}`;

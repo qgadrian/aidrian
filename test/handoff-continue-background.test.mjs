@@ -709,10 +709,10 @@ test('a name a shell would read is passed as one argument and never printed: the
 // start folder, none with an exact `id`: the session startBackground binds.
 function boundBy(t, rows) {
   const setting = setup(t);
-  const base = fakeRun({ own: setting.dir, lag: Infinity });
+  const { run: fakeListing } = fakeRun({ own: setting.dir, lag: Infinity });
   let begun = false;
   const run = (command, args, options) => {
-    const answer = base.run(command, args, options);
+    const answer = fakeListing(command, args, options);
     if (args[0] === '--bg') begun = true;
     if (args[0] !== 'agents' || !begun) return answer;
     return { ...answer, stdout: JSON.stringify([...JSON.parse(answer.stdout), ...rows.map((row) => ({ kind: 'background', cwd: setting.dir, ...row }))]) };

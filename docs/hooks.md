@@ -1876,8 +1876,9 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   its folders under the data, state, and config folders, such as the `service.json` of `~/.local/state/opencode`, and
   `127.0.0.1:49374`, `localhost:49374`, `[::1]:49374`, or a device path such as `/dev/tcp/127.0.0.1/49374` or
   `/dev/udp/<host>/49374`, after any host, with or without leading zeros before the port. A device path counts from
-  `/dev/` at a word's start, after whitespace, a quote, a redirect or an operator, to the whole port as its last
-  component, so `./fixtures/dev/tcp/demo/49374-report.txt` and `/dev/udp/demo/49374/README.md` run. The
+  `/dev/` at a word's start, after whitespace, a quote, a `$'` or `$"`, a redirect or an operator, to the whole port as
+  its last component, read as written, not normalized, as the shell reads it, so
+  `./fixtures/dev/tcp/demo/49374-report.txt`, `/dev/udp/demo/49374/README.md` and `/dev/tcp/demo/49374/.` run. The
   [compact route](handoff.md#the-compact-route)'s service call is not this guard's: no shell text is read for it, and
   the call itself refuses without the single-use grant the handoff gate issues
   ([The gate makes the call](handoff.md#the-gate-makes-the-call)).

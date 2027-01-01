@@ -418,6 +418,13 @@ test('the device form of a service port is refused, and the refusal names the ro
   assert.equal(fx.ask('echo x > /dev/tcp/127.0.0.1/493740'), null, 'another port');
   fx.refused("bash -c 'cat </dev/tcp/localhost/49374'", 'a device path after a quote and a redirect');
   fx.refused('(exec 3<>/dev/udp/localhost/49374)', 'a device path in a subshell');
+  // `$'...'` and `$"..."` are literal words to the shell: the path inside starts a word after the `$`.
+  fx.refused("cat <$'/dev/tcp/localhost/49374'", 'an ANSI-C quoted device path after a redirect');
+  fx.refused('echo x > $"/dev/udp/localhost/49374"', 'a locale quoted device path after a redirect and a space');
+  fx.refused("exec 3<> $'/dev/tcp/localhost/49374'", 'an ANSI-C quoted device path as its own word');
+  // The shell reads a device path as written: a further `.` component or a doubled slash names no socket.
+  assert.equal(fx.ask('ls /dev/tcp/demo/49374/.'), null, 'a tcp port followed by a dot component');
+  assert.equal(fx.ask('ls /dev/udp/demo/49374/./'), null, 'a udp port followed by a dot component and a slash');
   // A device path counts only from its root at a word's start, to the whole port as its last component.
   assert.equal(fx.ask('echo ./fixtures/dev/tcp/demo/49374-report.txt'), null, 'an ordinary tcp path');
   assert.equal(fx.ask('cat docs/dev/udp/demo/49374/README.md'), null, 'an ordinary udp path');

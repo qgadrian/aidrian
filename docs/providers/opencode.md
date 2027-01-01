@@ -6558,7 +6558,8 @@ On OpenCode 2.6.7 the skill description run printed
   a shell command that names one of OpenCode's credential stores, by its path, `~`, `$HOME`, `$XDG_STATE_HOME`, or any
   variable the hook's environment gives, with `/./` and `//` normalized, or the service's port after a host, as
   `127.0.0.1:49374`, `localhost:49374`, `[::1]:49374`, or `/dev/tcp/<host>/49374` and `/dev/udp/<host>/49374` from a word's
-  start to the whole port, with or without leading zeros (the adapter's `localService`, [Agent gates](../hooks.md#agent-gates)). The whole command's
+  start to the whole port, read as written and not normalized, as the shell reads it, with or without leading zeros
+  (the adapter's `localService`, [Agent gates](../hooks.md#agent-gates)). The whole command's
   text counts: a heredoc body, a commit message, `echo` and `printf` arguments, and a `jq` filter, so a session
   writing data that names a store uses a file tool, a quoted heredoc to `cat` or `tee`, or returns the JSON as its
   final message, which the refusal names. That heredoc is the one exemption, under the conditions

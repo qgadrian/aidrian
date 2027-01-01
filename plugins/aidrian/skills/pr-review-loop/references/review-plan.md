@@ -92,7 +92,7 @@ crosses them.
   current answer and its existing threads, resolved and outdated ones too, fix what still stands, and push.
   A review of the head by the bot that is no approval holds it too, and so does a security review on the card that still
   runs or left something unresolved. The next step on that head reads the bot's answer again.
-  With `threads_open` too, the card has nothing unresolved, and the bot's threads alone hold the head: one is not
+  With `threads_open` too, the bot's threads alone hold the head, whatever the card's unresolved flag says: one is not
   resolved, or they could not be read. Check that each finding is fixed in a pushed commit or accepted, reply, and
   resolve its thread, then run the step again: it reads the threads again and needs no push. Never resolve a thread
   whose finding still stands.

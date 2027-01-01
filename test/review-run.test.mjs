@@ -1041,10 +1041,11 @@ test('the review bot`s clean receipt beside its status card of the head that sti
 
 // The review bot's answer on a head whose card only records an earlier finding, beside its clean receipt, as the wait
 // reads it: `resolved` is the state of the one thread the bot opened, and `requests` keeps whether each wait asked.
-const settledBot = async () => {
+// `unresolved` is the card's `has_unresolved_findings`: true on a card last written before its threads were resolved.
+const settledBot = async (unresolved = false) => {
   const { latestBotSignal, DEFAULT_REVIEWER } = await import('../plugins/aidrian/lib/pr-await-review.mjs');
   const user = { login: DEFAULT_REVIEWER };
-  const body = (head) => `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${head}","has_any_findings":true,"has_unresolved_findings":false,"status":"completed"}} -->`;
+  const body = (head) => `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${head}","has_any_findings":true,"has_unresolved_findings":${unresolved},"status":"completed"}} -->`;
   const receipt = (head) => `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Breezy!\n\n**Reviewed commit:** \`${head.slice(0, 10)}\``;
   return (resolved, requests = []) => async ({ head, request }) => (requests.push(request), { status: 'received', head_sha: head, signal: latestBotSignal({
     reviews: [], reviewComments: [], reactions: [], reviewer: DEFAULT_REVIEWER, since: '2026-11-12T12:00:00Z',
@@ -1069,6 +1070,19 @@ test('a bot answer whose card only records an earlier finding: an open bot threa
   assert.match(settled.human_merge, new RegExp(`status card of ${settled.head.slice(0, 7)} still records an earlier finding.*so the Human merges$`, 'u'));
   const again = await r.step({ codex: off, awaitBot: () => assert.fail('a settled answer is not read again') });
   assert.deepEqual([again.status, again.human_merge], ['received', settled.human_merge]);
+});
+
+test('a bot card last written before its threads were resolved holds the head while a bot thread is open, and once all are resolved the same head passes', async (t) => {
+  // process-proof: the head commit stays the same while the step goes from fix_required to received.
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const off = () => ({ ok: false, reason: 'the codex CLI is not installed' });
+  const answer = await settledBot(true);
+  const requests = [];
+  const held = await r.step({ codex: off, awaitBot: answer(false) });
+  assert.deepEqual([held.status, held.open[0].pass, held.open[0].holds_finding, held.open[0].threads_open], ['fix_required', 'engine:pr-bot', true, true]);
+  const settled = await r.step({ codex: off, awaitBot: answer(true, requests) });
+  assert.deepEqual([settled.status, settled.head, settled.round, requests, settled.open ?? []], ['received', held.head, held.round, [false], []], 'the same head and round, with no new request');
+  assert.match(settled.human_merge, /so the Human merges$/u);
 });
 
 test('a clean base merge that carries a settled bot answer names the Human merge again, and its record still leaves the merge to the Human', async (t) => {

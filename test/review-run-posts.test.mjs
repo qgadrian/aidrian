@@ -1017,6 +1017,43 @@ test('the tail whose read of the posted copy fails keeps the posted record, and 
   assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete', 'this machine`s merge guard reads no received');
 });
 
+test('a hold newer than the record the step read, found by the final reread, keeps the posted record and saves the retry: on a finish and on a clean-merge carry', async (t) => {
+  // Another machine's write holds the record while the reviewer runs.
+  // process-proof: the held comment replaces the summary a real step wrote on a real head, while the next step runs.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  const hold = () => {
+    summaryComment(r).body = holdComment(summaryComment(r).body, readLocalState(r.project, 7).revision + 3);
+    return summaryComment(r).body;
+  };
+  let held;
+  const step = await r.step({ exec: async () => ((held = hold()), found(contrivedFinding)) });
+  assert.deepEqual([step.status, step.retry_recommended], ['incomplete', true]);
+  assert.match(step.summary_error, /held at revision \d+, newer than the revision \d+ this step read/u);
+  assert.equal(summaryComment(r).body, held, 'the held comment is left as it was');
+  assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete', 'this machine`s merge guard reads no received');
+
+  // A clean merge carries the review, and the hold lands after the step read the pull request's comments.
+  // process-proof: the carry needs a real reviewed head, a real base to merge, and the summary a real step posted.
+  const merged = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await merged.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  mergeBase(merged);
+  const { pull } = merged.forge;
+  let carriedHold;
+  merged.forge.pull = (...args) => {
+    summaryComment(merged).body = carriedHold = holdComment(summaryComment(merged).body, readLocalState(merged.project, 7).revision + 3);
+    return pull(...args);
+  };
+  const carried = await merged.step({ exec: () => assert.fail('no reviewer runs on a carried review') });
+  merged.forge.pull = pull;
+  assert.deepEqual([carried.status, carried.retry_recommended, carried.depth], ['incomplete', true, 'none'], 'the carry, saved as the retry');
+  assert.match(carried.summary_error, /held at revision/u);
+  assert.equal(summaryComment(merged).body, carriedHold, 'the held comment is left as it was');
+  assert.equal(readLocalState(merged.project, 7).outcome.status, 'incomplete');
+});
+
 test('a clean-merge carry that takes in a security mark deletes the existing public comment with the finding`s text', async (t) => {
   // process-proof: the carry needs a real reviewed head, a real base to merge, and the comment a real step posted.
   const r = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
@@ -1276,6 +1313,37 @@ test('the delete in the step that sets the mark, on a step that returns received
   assert.equal(quiet.status, 'received');
   assert.equal(quiet.comment_deletes, undefined, 'on a private repository nothing is deleted');
   assert.ok(kept.posts.reviewComments.some((each) => each.id === 1000));
+});
+
+// The posted record's reread fails from inside the step's reviewer on, as a forge outage that starts mid-step.
+const rereadFails = (r, exec) => async () => {
+  r.forge.conversationComments = () => { throw new Error('HTTP 502'); };
+  return exec();
+};
+
+test('a tail whose reread fails posts no inline review and answers no thread, and its sweep still deletes', async (t) => {
+  // No inline review of a new blocking finding.
+  // process-proof: the posts are a real step's on a real head, and the reread fails while that step runs.
+  const inline = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  const inlinePosts = inlineForge(inline);
+  const handed = await inline.step({ exec: rereadFails(inline, async () => found(mediumFinding)) });
+  assert.equal(handed.inline_review, undefined, JSON.stringify(handed.inline_review));
+  assert.ok(!inlinePosts.calls.includes('postReview'), 'no review is posted from the opening snapshot');
+
+  // No reply on a closed finding's thread.
+  const replied = await postedThenFixed(t);
+  const fixed = await replied.r.step({ exec: rereadFails(replied.r, clean) });
+  assert.equal(fixed.replies, undefined, JSON.stringify(fixed.replies));
+  assert.ok(!replied.posts.calls.some((name) => ['replyToReviewComment', 'resolveThread'].includes(name)), 'no thread is answered');
+
+  // The sweep for a mark the step set itself still deletes the public comment.
+  const { r, posts } = await postedThenFixed(t);
+  withResidual(r);
+  r.forge.visibility = () => 'PUBLIC';
+  const swept = await r.step({ exec: rereadFails(r, async () => found(rulingTwin)) });
+  assert.match(swept.summary_error, /could not be read again/u);
+  assert.deepEqual(swept.comment_deletes?.deleted.map((each) => each.id), [1000]);
+  assert.ok(!posts.reviewComments.some((each) => each.id === 1000));
 });
 
 test('the delete in the step that sets the mark follows publicSecurity "full": a root that holds the finding`s text goes, the textless reply stays', async (t) => {

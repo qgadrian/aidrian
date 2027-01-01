@@ -2702,9 +2702,11 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
 - *Two writers.* A step writes the record whole under local cooperative locks, and each write keeps what a write it did not read made in
   the index, as it merges `pending`: before every write, from this machine's record on disk, and, whatever
   `review.publish.inline` says, from the pull request's posted record, read again just before a finished step or a clean
-  merge's carry posts anything or saves its outcome. When that read fails, the step publishes no summary, so the posted
-  record stays as it was, a `received` is saved as the retry (`incomplete` with `retry_recommended`, the reason naming
-  the failed read), and `summary_error` says so. For an id
+  merge's carry posts anything or saves its outcome. When that read fails, or finds the record held at a revision newer
+  than the one the step read, as the step's opening read refuses one, the step posts no inline review and answers no
+  thread (the delete sweep still runs), publishes no summary, so the posted record stays as it was, a `received` is
+  saved as the retry (`incomplete` with `retry_recommended`, the reason naming the failed read), and `summary_error`
+  says so. For an id
   both hold as one finding (no two different mint marks), the security mark, which only widens, is kept, a `fixed` or
   `not_reported` state, with its `closed_in`, wins over one that is not, and a post another write mapped (`reviewId`,
   `commentId`, or `fallbackId`) is kept where this write maps none, and so is each reply another write set aside in

@@ -51,7 +51,7 @@ import { where } from './settled.mjs';
 import { countedFor, humanMerge, noteAnswers } from './settled-bot.mjs';
 import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
-import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
+import { answerPending, CAPPED, emptyState, heldRevision, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
@@ -401,8 +401,9 @@ export const preExisting = (passes, resultFor) => passes.flatMap((pass) => {
 // lost, and no security mark is lost to a publish of this step's older copy. A copy that is not private by the step's
 // reading is never built on (readRecord): from it the merge takes only what a restart from it would, the security marks
 // of this machine's own findings, by id and mint mark, and the forge's ids of their posts, which hold no text; never a
-// closed state. A read that fails merges nothing and sets `s.rereadError`: the step then publishes no summary, which
-// keeps the posted record, and saves no `received` (settle).
+// closed state. A read that fails, or finds a hold newer than the revision the step read (`s.readRevision`), merges
+// nothing and sets `s.rereadError`: the step then posts nothing (closeOut) and publishes no summary, which keeps the
+// posted record, and saves no `received` (settle).
 function mergePosted(s) {
   if (!s.onPr) return;
   const own = isPrivate(s.post().reading);
@@ -413,7 +414,14 @@ function mergePosted(s) {
     s.rereadError = `the posted review record could not be read again before the publish (${error.message}): the summary comment was left as it was`;
     return;
   }
-  const posted = stateFromComment(summaryComment(comments)?.body, s.n);
+  const body = summaryComment(comments)?.body;
+  const posted = stateFromComment(body, s.n);
+  // A hold newer than the record the step read, as the opening read refuses one (state.mjs readRecord), is a failed read.
+  const held = posted ? null : heldRevision(body);
+  if (held !== null && (s.readRevision ?? 0) < held) {
+    s.rereadError = `the posted review record is held at revision ${held}, newer than the revision ${s.readRevision ?? 0} this step read: the summary comment was left as it was`;
+    return;
+  }
   if (posted) mergeIndex(s.state, posted, removedPosts(s.deletes), { closed: own, strict: !own });
 }
 
@@ -421,7 +429,7 @@ function mergePosted(s) {
 // the posted index read again (mergePosted), the delete sweep over the record that read gives, for a security mark it
 // or the step set after the first sweep (step.mjs sweep), skipping every comment the first one dealt with, and the
 // record normalized as the write will (findings.mjs normalizeFindings), so a finding a mark opened again is answered as
-// open, never as accepted. Then, on the pull request, a step that hands findings back posts its new blocking ones as one
+// open, never as accepted. Then, on the pull request, unless that read failed, a step that hands findings back posts its new blocking ones as one
 // review on the head (`open`, review.publish.inline), and every step answers each closed finding's thread that still
 // lacks its reply or its resolve (review.publish.replies), whatever its status, so one a step could not answer is tried
 // again by the next; `replies.unanswered` names those.
@@ -429,7 +437,8 @@ function closeOut(s, result, open = null) {
   mergePosted(s);
   if (typeof s.sweep === 'function') s.deletes = mergeDeletes(s.deletes, s.sweep(s.state, s.onPr ? 'posted' : 'local', s.deletes));
   normalizeFindings(s.state);
-  if (!s.onPr) return result;
+  // A failed reread posts nothing from the opening snapshot: the next step posts and answers from a fresh one.
+  if (!s.onPr || s.rereadError) return result;
   const inline = Array.isArray(open) ? postInline(s, open) : null;
   if (inline) result.inline_review = inline;
   const replies = answerThreads(s);

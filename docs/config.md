@@ -1707,7 +1707,7 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `off` | 0 | Neither branch turns it on, and this machine does not. |
 | `opted_out` | 0 | A branch turns it on, and this machine's `auto` is `false`. |
 | `no_file_lists` | 0 | `auto` is on with neither list, which is a config error too. |
-| `not_user_facing` | 0 | No changed file matches a branch's `review.productFeedback.files`, else its `review.visual.targets[].files`. A file list shorter than `changedFiles`, or one holding a rename or a file with no change type, counts as user-facing. Auto-merge and the merge guard know a rename's old path by then, so for them it counts by its two paths. |
+| `not_user_facing` | 0 | No changed file matches a branch's `review.productFeedback.files`, else its `review.visual.targets[].files`. A rename counts by its two paths, from the same whole file list auto-merge and the merge guard read; a list that read cannot make whole, or a file with no change type, counts as user-facing. |
 | `nothing_open` | 0 | The record holds nothing owed. |
 | `state_dir` | 2 | The working copy's `state.dir` differs from the default branch's, and the record is read from it. |
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |

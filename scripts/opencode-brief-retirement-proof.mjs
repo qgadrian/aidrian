@@ -27,10 +27,11 @@ export function expectedReason(child, markers, pr, head) {
 
 // Whether the root still waits on its child at an idle whose context is `messages`: a `subagent` call, the launch or
 // a resume, whose `completed` result has not yet landed. Results are counted, not matched to calls, since the two
-// calls of this run dispatch the same child.
-const waiting = (messages) => messages.filter((m) => m.type === 'assistant' && Array.isArray(m.content))
+// calls of this run dispatch the same child; only a result of `child` counts.
+const waiting = (messages, child) => messages.filter((m) => m.type === 'assistant' && Array.isArray(m.content))
   .flatMap((m) => m.content).filter((p) => p?.type === 'tool' && p.name === 'subagent').length >
-  messages.filter((m) => m.type === 'synthetic' && m.metadata?.source === 'subagent' && m.metadata.state === 'completed').length;
+  messages.filter((m) => m.type === 'synthetic' && m.metadata?.source === 'subagent' && m.metadata.state === 'completed'
+    && m.metadata.childID === child).length;
 
 // What the root's own idles carried, as the Stop route reads them. OpenCode 2.7.0 idles the root after the launch and
 // after the resume, while the child still runs, and lists the child in `background` at those idles only. So every
@@ -39,13 +40,15 @@ const waiting = (messages) => messages.filter((m) => m.type === 'assistant' && A
 // and begins its next turn: the review step is read from that turn, so the strict child-evidence rule, which counts a
 // prompt alone as a boundary, reads no turn in this live shape at all. That is the negative control of the fix in
 // `call.mjs`: the recorded context fails the old rule and passes the new one.
-export function verifyIdle(rows, { root, pr, head }) {
+export function verifyIdle(rows, { root, child, pr, head }) {
   assert.ok(rows.length >= 1, 'the observer recorded no root idle');
+  assert.match(child, /^ses_[a-zA-Z0-9]+$/u);
   for (const row of rows) {
     assert.equal(row.sessionID, root);
-    const listed = row.background.filter((entry) => entry.kind === 'subagent' && entry.sessionID === root);
+    const listed = row.background.filter((entry) => entry.kind === 'subagent' && entry.sessionID === root
+      && entry.childSessionID === child);
     assert.equal(listed.length === row.background.length && listed.length <= 1, true, 'a background entry other than the child was listed');
-    assert.equal(listed.length === 1, waiting(row.messages), 'the child was listed at an idle other than while it ran');
+    assert.equal(listed.length === 1, waiting(row.messages, child), 'the child was listed at an idle other than while it ran');
   }
   const before = rows.filter((row) => !row.messages.some((m) => m.type === 'synthetic' && m.text?.startsWith(DISPATCH_LEAD)));
   assert.ok(before.length >= 1, 'no root idle came before the send-back');
@@ -173,7 +176,7 @@ function prepare(project) {
     leafSteps: () => seen.size,
     verify() {
       const rows = readFileSync(idles, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-      const woken = verifyIdle(rows, { root: rows[0].sessionID, pr: 7, head });
+      const woken = verifyIdle(rows, { root: rows[0].sessionID, child, pr: 7, head });
       verifyRetirement({ delivered, child, markers, pr: 7, head,
         files: readdirSync(folder).length, launches, receipts });
       console.log(`OpenCode ${release}: ${woken} child results woke the root inside the turn the Stop route read, and its`,

@@ -66,18 +66,24 @@ const sentBack = (row) => ({ ...row, messages: [...row.messages,
 
 test('the idle check holds the woken turn, an empty background list and the review step the route read', () => {
   const row = { sessionID: 'ses_root', background: [], messages: live() };
-  assert.equal(verifyIdle([row], { root: 'ses_root', pr: 42, head }), 1);
+  assert.equal(verifyIdle([row], { root: 'ses_root', child, pr: 42, head }), 1);
   // 2.7.0's run: an idle with the child still running comes first, and one after the send-back comes last; the check
   // reads the idle in between, the one the Stop route acted on.
-  assert.equal(verifyIdle([early, row, sentBack(row)], { root: 'ses_root', pr: 42, head }), 1);
+  assert.equal(verifyIdle([early, row, sentBack(row)], { root: 'ses_root', child, pr: 42, head }), 1);
   for (const rows of [
     // The child is listed only while it runs: dropped from the early idle, or still listed once its result landed.
     [{ ...early, background: [] }, row],
     [early, { ...row, background: [running] }],
     [early, row, sentBack({ ...row, background: [running] })],
     // With only the send-back's own idle recorded, the idle the route read is missing.
-    [sentBack(row)]]) {
-    assert.throws(() => verifyIdle(rows, { root: 'ses_root', pr: 42, head }), assert.AssertionError, JSON.stringify(rows.map((r) => r.background.length)));
+    [sentBack(row)],
+    // The entry listed while a result is pending is this child's, by its id: another child's, or one naming none.
+    [{ ...early, background: [{ ...running, childSessionID: 'ses_other' }] }, row],
+    [{ ...early, background: [(({ childSessionID, ...rest }) => rest)(running)] }, row],
+    // Only this child's result ends its wait: another child's, or one naming none, leaves it running at the route's idle.
+    [early, { ...row, messages: live().map((m) => (m === woke ? { ...woke, metadata: { ...woke.metadata, childID: 'ses_other' } } : m)) }],
+    [early, { ...row, messages: live().map((m) => (m === woke ? { ...woke, metadata: { source: 'subagent', state: 'completed' } } : m)) }]]) {
+    assert.throws(() => verifyIdle(rows, { root: 'ses_root', child, pr: 42, head }), assert.AssertionError, JSON.stringify(rows.map((r) => r.background.length)));
   }
   for (const change of [{ background: [{ kind: 'shell', shellID: 'busy' }] },
     { sessionID: 'ses_other' },
@@ -86,8 +92,8 @@ test('the idle check holds the woken turn, an empty background list and the revi
     // The review step itself must still be readable from that turn.
     { messages: live().toSpliced(3, 1) },
     { messages: live().toSpliced(3, 0, { type: 'user', id: 'msg_pause' }) }]) {
-    assert.throws(() => verifyIdle([{ ...row, ...change }], { root: 'ses_root', pr: 42, head }), assert.AssertionError, JSON.stringify(Object.keys(change)));
+    assert.throws(() => verifyIdle([{ ...row, ...change }], { root: 'ses_root', child, pr: 42, head }), assert.AssertionError, JSON.stringify(Object.keys(change)));
   }
-  assert.throws(() => verifyIdle([], { root: 'ses_root', pr: 42, head }), assert.AssertionError);
-  assert.throws(() => verifyIdle([row], { root: 'ses_root', pr: 43, head }), assert.AssertionError);
+  assert.throws(() => verifyIdle([], { root: 'ses_root', child, pr: 42, head }), assert.AssertionError);
+  assert.throws(() => verifyIdle([row], { root: 'ses_root', child, pr: 43, head }), assert.AssertionError);
 });

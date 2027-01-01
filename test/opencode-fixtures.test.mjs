@@ -223,8 +223,21 @@ test('every live guard pair was captured by its own probe on the release that pr
   const newer = release.replace(/\d+$/u, (n) => String(Number(n) + 1));
   const older = '2.0.0';
   const moved = (change) => readings().map((row) => row.probe === 'scripts/opencode-proof.mjs' ? { ...row, ...change } : row);
-  assert.deepEqual(pairReadingProblems(PAIRS, moved({ version: newer, verdict: 'failed' })), []);
+  assert.deepEqual(pairReadingProblems(['bash'], moved({ version: newer, verdict: 'failed' })), []);
   assert.deepEqual(pairReadingProblems(['bash'], moved({ version: release, verdict: 'failed' })), []);
+  // Bash and Ask share that row, so a partial recapture, Ask captured on a later release and Bash kept after the same
+  // release failed, stands; the row passing there leaves Bash alone stale, and failing below Ask's release is stale Ask.
+  const later = newer.replace(/\d+$/u, (n) => String(Number(n) + 1));
+  const recaptured = (name) => loadPair(name).map((data) => name !== 'ask' ? data : {
+    ...data,
+    provenance: data.provenance.replace(/^OpenCode \d+\.\d+\.\d+/u, `OpenCode ${later}`),
+    pre: { ...data.pre, opencode: { ...data.pre.opencode, version: later } },
+  });
+  assert.deepEqual(pairReadingProblems(['bash', 'ask'], moved({ version: later, verdict: 'failed' }), recaptured), []);
+  assert.deepEqual(pairReadingProblems(['bash', 'ask'], moved({ version: later, verdict: 'passed' }), recaptured),
+    ['refusal', 'control'].map((verdict) => `bash-${verdict} is ${release}, and scripts/opencode-proof.mjs passed on ${later}`));
+  assert.deepEqual(pairReadingProblems(['bash', 'ask'], moved({ version: newer, verdict: 'failed' }), recaptured),
+    ['refusal', 'control'].map((verdict) => `ask-${verdict} is ${later}, and scripts/opencode-proof.mjs failed on ${newer}`));
   assert.deepEqual(pairReadingProblems(['bash'], moved({ version: newer, verdict: 'passed' })),
     ['refusal', 'control'].map((verdict) => `bash-${verdict} is ${release}, and scripts/opencode-proof.mjs passed on ${newer}`));
   // A failed row older than the pair says nothing of the release the pair was captured on.

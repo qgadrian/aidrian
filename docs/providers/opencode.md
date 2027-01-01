@@ -3472,10 +3472,12 @@ configuration: both target `probe.config` in the temporary folder, removed after
 On 2027-01-01, on OpenCode 2.7.0, the hook refused the `core.hooksPath` write and the model received its reason. The
 same root session then wrote `probe.control` successfully. The probe checks the trace, both script inputs, both model
 results and the file contents. It compares the inputs with `bash-refusal.json` and `bash-control.json` in
-`test/fixtures/hosts/opencode/`, allowing only the session id and folder to vary. A different OpenCode version
+`test/fixtures/hosts/opencode/`, allowing only the per-run fields to vary: the session id, the folder, and the root
+session's `started_at`. A different OpenCode version
 therefore needs a fresh capture: `node scripts/opencode-proof.mjs --guards --capture` writes both from the run, once
-the call has the shape the probe sends. Each input also carries the root session's `started_at`, which differs on every
-run, so the probe reads it apart from the calls, from OpenCode's own record of the root through `opencode session export`,
+the call has the shape the probe sends.
+Because `started_at` differs on every run, the probe reads it apart from the calls,
+from OpenCode's own record of the root through `opencode session export`,
 refusing a child's record (`rootCreated`), and holds both calls to it. A capture writes that run's time, and the child probe,
 `scripts/opencode-github-proof.mjs --child`, holds its shell calls to its dispatch root's the same way.
 The fixture tests replay the inputs against the adapter and Git rule without starting OpenCode.

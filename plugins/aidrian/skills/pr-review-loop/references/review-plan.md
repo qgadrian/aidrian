@@ -92,10 +92,15 @@ crosses them.
   current answer and its existing threads, resolved and outdated ones too, fix what still stands, and push.
   A review of the head by the bot that is no approval holds it too, and so does a security review on the card that still
   runs or left something unresolved. The next step on that head reads the bot's answer again.
-  With `threads_open` too, the card has nothing unresolved, and the bot's threads alone hold the head: one is not
+  With `threads_open` too, the bot's threads alone hold the head, whatever the card's unresolved flag says: one is not
   resolved, or they could not be read. Check that each finding is fixed in a pushed commit or accepted, reply, and
   resolve its thread, then run the step again: it reads the threads again and needs no push. Never resolve a thread
-  whose finding still stands.
+  whose finding still stands. A card that still reads a finding unresolved also needs one bot thread resolved: when
+  the bot's threads are only open ones, answer and resolve them as above. When no thread of the bot's was read and no
+  review of the bot's holds the head by itself, as when its only reviews were of earlier commits and dismissed, nothing shows a finding to fix:
+  read the bot's card and answers on the pull request again before any push.
+  On such a card, a bot review that is neither an approval nor dismissed and has no inline comment holds the head
+  without `threads_open`: its finding lives in its body, so fix it and push.
   After the Human chose a fallback for the bot's usage limit on that head, neither is read again: only a new commit clears it.
 - `flows[]`: flows not signed off: `violated` invariants are findings to fix; `unverified` need a verdict with evidence.
   A `disputed` invariant has a `violated` verdict and another reviewer's `holds` or `not_affected` with evidence.

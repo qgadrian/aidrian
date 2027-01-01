@@ -1470,9 +1470,68 @@ test('latestBotSignal: a clean receipt beside a card that only records an earlie
   ];
   for (const security of openSecurity) assert.deepEqual(read({ security, threads: unread }), HELD, JSON.stringify(security));
   assert.deepEqual(read({ flags: [false, false], security: secured({ has_unresolved_findings: true }), threads: unread }), [true, undefined, undefined, undefined], 'both code review flags false: clean as before');
-  // Without exactly `true` and `false`, nothing settles, and the threads are never read.
-  for (const flags of [[true, true], [true, false], [null, true], ['"false"', true], [false, null]]) assert.deepEqual(read({ flags, threads: unread }), HELD, JSON.stringify(flags));
+  // Without `has_any_findings` exactly true beside a boolean `has_unresolved_findings`, nothing settles, and the threads
+  // are never read.
+  for (const flags of [[true, false], [null, true], ['"false"', true], [false, null]]) assert.deepEqual(read({ flags, threads: unread }), HELD, JSON.stringify(flags));
   assert.deepEqual(read({ flags: [false, false], threads: unread }), [true, undefined, undefined, undefined], 'both flags false: clean as before');
+});
+
+// The pull request this was learned on: the bot's card of the head was last written with both flags true, beside its
+// clean receipt of that head, and every bot thread was answered and resolved after it. Only a run of the bot rewrites
+// the card, and the wait asks for one only on a new head, so the flag stayed true on an unchanged head.
+test('latestBotSignal: a clean receipt beside a card written before its threads were resolved is settled by the resolved threads', () => {
+  const head = 'a0f9c0021bf1e8d87d0b623a2a31bf5e4df6c97e';
+  const earlier = 'e'.repeat(40);
+  // The card, updated three seconds after the receipt, reads both flags true; the one bot thread was opened on an earlier head.
+  const card = { id: 2, user: BOT, created_at: T(1), updated_at: T(8), body: STATE_CARD_BODY(head, true, true) };
+  const receipt = { id: 1, user: BOT, created_at: T(7), body: RECEIPT_BODY(head) };
+  const read = (threads, { reviews = [], reviewComments = [{ id: 61, user: BOT, pull_request_review_id: 5 }] } = {}) => {
+    const s = latestBotSignal({ reviews: [{ id: 5, user: BOT, submitted_at: T(2), commit_id: earlier, state: 'COMMENTED' }, ...reviews], reviewComments, reactions: [], reviewer: DEFAULT_REVIEWER, since: T(5), issueComments: [card, receipt], threads });
+    return [s.clean, s.settled_finding, s.holds_finding, s.threads_open, s.commit_id];
+  };
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)]), [true, true, undefined, undefined, head], 'every bot thread resolved');
+  // A bot thread still open holds the head, as do a read that fails and a list that leaves out a bot comment's thread.
+  const WAITS = [undefined, undefined, true, true, head];
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true), threadBy(BOT_NAME, false, 62)]), WAITS, 'one bot thread open');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, false)]), WAITS, 'the only bot thread open');
+  assert.deepEqual(read(() => { throw new Error('gh: HTTP 502'); }), WAITS, 'a read that fails');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], { reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 63, user: BOT, pull_request_review_id: 5 }] }), WAITS, 'a bot comment with no thread in the list');
+  // With the unresolved flag true, no resolved bot thread is no evidence the finding was answered: it may have lived only
+  // in a review body, which opens no thread. Here the bot's one review has no inline comment, so that body holds the
+  // head, and no thread is left to resolve (no `threads_open`).
+  const BODY = [undefined, undefined, true, undefined, head];
+  assert.deepEqual(read(() => [], { reviewComments: [] }), BODY, 'no thread at all');
+  assert.deepEqual(read(() => [threadBy('adrian', true, 70), threadBy('adrian', false, 71)], { reviewComments: [] }), BODY, 'only human threads');
+  // With no review of the bot's either, the empty list still proves nothing, and the threads are what hold it.
+  const noReview = (threads) => latestBotSignal({ reviews: [], reviewComments: [], reactions: [], reviewer: DEFAULT_REVIEWER, since: T(5), issueComments: [card, receipt], threads });
+  assert.deepEqual([noReview(() => []).holds_finding, noReview(() => []).threads_open, noReview(() => []).settled_finding], [true, true, undefined], 'no review and no thread');
+  assert.deepEqual(read(() => [threadBy('adrian', false, 70), threadBy(BOT_NAME, true)]), [true, true, undefined, undefined, head], 'an open human thread beside a resolved bot thread');
+  // A later review of an earlier head with its finding in its body alone opened no thread, so the resolved thread of the
+  // first review does not answer it: the head is held, with no thread to resolve. An approval there holds nothing.
+  const middle = (state) => ({ reviews: [{ id: 7, user: BOT, submitted_at: T(3), commit_id: 'd'.repeat(40), state }] });
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('COMMENTED')), [undefined, undefined, true, undefined, head], 'a body-only review after a resolved thread');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('CHANGES_REQUESTED')), [undefined, undefined, true, undefined, head], 'a body-only request for changes');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('APPROVED')), [true, true, undefined, undefined, head], 'an approval of an earlier head');
+  // A dismissed review of an earlier head stays in the history through every push, so it clears the body-only check: with
+  // its thread resolved it holds nothing, though an open thread of it would still hold with threads_open. One of the head
+  // is an objection, as the dismissal case of the settled-answer test reads.
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('DISMISSED')), [true, true, undefined, undefined, head], 'a dismissed review of an earlier head');
+  // A review of the head by the bot with an inline comment is a finding of this run, whatever its thread says.
+  const onHead = { reviews: [{ id: 6, user: BOT, submitted_at: T(6), commit_id: head, state: 'COMMENTED' }], reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 64, user: BOT, pull_request_review_id: 6 }] };
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true), threadBy(BOT_NAME, true, 64)], onHead), [undefined, undefined, true, undefined, head], 'an inline comment on the head, its thread resolved');
+});
+
+test('awaitReview: a card written before the bot`s threads were resolved no longer holds an unchanged head once they are, and asks the bot nothing', async () => {
+  const head = 'a0f9c0021bf1e8d87d0b623a2a31bf5e4df6c97e';
+  const trigger = { id: 1, user: { login: 'adrian' }, created_at: T(5), body: `${REQUEST_COMMENT}\n\n<!-- pr-await-review: head=${head} -->` };
+  const issueComments = [trigger, { id: 3, user: BOT, created_at: T(7), body: RECEIPT_BODY(head) }, { id: 2, user: BOT, created_at: T(1), updated_at: T(8), body: STATE_CARD_BODY(head, true, true) }];
+  const run = async (resolved) => {
+    const forge = { ...fakeForge([{ head, headCommittedAt: T(4), issueComments }]), findingThreads: () => [threadBy(BOT_NAME, resolved)] };
+    const r = await awaitReview({ pr: '42', repo: null, reviewer: DEFAULT_REVIEWER, request: true, timeoutSec: 0, intervalSec: 60 }, { forge, git: { pushedHead: () => null, behind: () => false }, ...clock() });
+    return [r.status, forge.posts.length, r.signal.clean, r.signal.settled_finding, r.signal.holds_finding];
+  };
+  assert.deepEqual(await run(true), ['already_present', 0, true, true, undefined]);
+  assert.deepEqual(await run(false), ['already_present', 0, undefined, undefined, true], 'an open bot thread still holds it');
 });
 
 test('awaitReview reads the bot`s threads through the forge, and settles nothing when that read fails', async () => {

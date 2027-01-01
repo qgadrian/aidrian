@@ -681,9 +681,11 @@ test('preflight names every blocker at once, and starts nothing', (t) => {
   // With a Linear tracker, the driver confirms its connection offers the run's issue tool; one with only the PascalCase
   // tools, which the guard refuses a run, is a blocker, said before `ask labels` names a label read that connection lacks.
   const connection = ok.out.find((line) => line.startsWith('ask tracker:'));
-  assert.ok(connection.includes(`offers ${linear.run.issue.tool}, `), connection);
+  // Both write tools: a connection with the issue tool and not the comment tool could start a run it cannot report.
+  assert.ok(connection.includes(`offers ${linear.run.issue.tool} and ${linear.run.comment.tool}, `), connection);
+  assert.match(connection, /; one missing is a blocker, /u);
   assert.ok(connection.includes(`offers only ${linear.run.otherNames.map((each) => each.name).join(', ')} `), connection);
-  for (const name of ['save_issue', 'CreateIssue', 'UpdateIssue', 'PostComment', 'ListIssues', 'ListIssueLabels']) assert.ok(connection.includes(name), `${name}: ${connection}`);
+  for (const name of ['save_issue', 'save_comment', 'CreateIssue', 'UpdateIssue', 'PostComment', 'ListIssues', 'ListIssueLabels']) assert.ok(connection.includes(name), `${name}: ${connection}`);
   assert.match(connection, /so such a connection is a blocker \(setup: \S+#the-tracker-connection\)$/u);
   assert.equal(ready.claude.starts().length, 0);
   const mergeNote = (out) => out.filter((line) => line.startsWith('note merge-permission:'));
@@ -778,6 +780,7 @@ test('the setup doc gives the Human\'s choices for a merge the host blocks, leav
 test('the tracker ask comes from the adapter: one with no other names, or no issue tool, asks nothing', () => {
   const run = { issue: { tool: 'write_ticket' }, otherNames: [{ name: 'WriteTicket', instead: 'write_ticket' }] };
   assert.match(connectionAsk({ run }), /^ask tracker: confirm the tracker connection of this session offers write_ticket, .* offers only WriteTicket names its tools another way/u);
+  assert.match(connectionAsk({ run: { ...run, comment: { tool: 'write_note' } } }), /^ask tracker: confirm the tracker connection of this session offers write_ticket and write_note, /u);
   assert.equal(connectionAsk({ run: { ...run, otherNames: [] } }), null);
   assert.equal(connectionAsk({ run: { issue: run.issue } }), null);
   assert.equal(connectionAsk({ run: { otherNames: run.otherNames } }), null);

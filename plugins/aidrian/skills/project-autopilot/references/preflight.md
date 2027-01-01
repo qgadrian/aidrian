@@ -58,9 +58,10 @@ A `note merge-permission` line says the host blocks an unattended merge by defau
 read hold no rule or entry that names a merge, so
 an issue's pull request may end open, for the Human's merge. It blocks nothing, and what to do about it is the Human's
 choice alone: give the line and its setup link, and neither change a host setting nor ask for a change.
-`ask tracker` names the tool the run writes issues with and the other spelling of the run's tools. Answer it from the
-tools this session's connection offers, before `ask labels`: a connection with only the other spelling is a blocker,
-since the guard refuses the run each of those tools; give its setup link to the Human.
+`ask tracker` names the tools the run writes issues and comments with, and the other spelling of the run's tools.
+Answer it from the tools this session lists for its tracker connection, before `ask labels`: a missing write tool, or a
+connection with only the other spelling, is a blocker, since the guard refuses the run each of those tools; give its
+setup link to the Human.
 `ask labels` names the tracker's label and status reads: the decision label, and `projectRun.blockedStatus` when set,
 must exist in the team.
 A `note full-auto` line says the team set `projectRun.fullAuto`: the session the host continues this driver as takes the
@@ -136,6 +137,7 @@ project's full autonomy lets it. It takes steps 1 to 3, with these changes, and 
 - **Stop, start nothing, and report**, each with its fix: a `blocker` line of any step, no single project in step 1, or
   a step 2 that prints no `note full-autonomy` line, before the snapshot is read.
 - Confirm each `ask` line with a tool that reads the answer, never from the brief. One no tool here can read is a blocker.
+  `ask tracker` is the one the session reads without a call: the tools it lists are the answer.
 - Every `note human:`, `note merge-permission`, and `needs your merge` line goes in the final report, word for word.
 - Then run `aidrian project init`, and go on in this same turn as step 4 does with no blocker: the owed reports, then the loop.
 - `init` decides whether this session may start the run. Its refusal ends the work: report it with what it says a

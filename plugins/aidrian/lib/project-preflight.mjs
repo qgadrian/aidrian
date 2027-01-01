@@ -97,7 +97,9 @@ export function connectionAsk(adapter) {
   const run = adapter?.run;
   const other = (run?.otherNames ?? []).map((each) => each.name);
   if (!other.length || typeof run?.issue?.tool !== 'string') return null;
-  return `ask tracker: confirm the tracker connection of this session offers ${run.issue.tool}, the tool a project run writes its issues with; a connection that offers only ${other.join(', ')} names its tools another way, the guard refuses a project run each of them, and the run cannot be driven through it, so such a connection is a blocker${setupPointer('tracker-connection')}`;
+  // Every write tool of the run: an issue's session and the driver's reports write issues and comments both.
+  const writes = [run.issue.tool, run.comment?.tool].filter((tool) => typeof tool === 'string');
+  return `ask tracker: confirm the tracker connection of this session offers ${writes.join(' and ')}, the tools a project run writes its issues and comments with; one missing is a blocker, and a connection that offers only ${other.join(', ')} names its tools another way, the guard refuses a project run each of them, and the run cannot be driven through it, so such a connection is a blocker${setupPointer('tracker-connection')}`;
 }
 
 // Runs every check for `project`, whose loaded config is `config`, with `run` the run these checks are for, which the

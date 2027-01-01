@@ -1814,6 +1814,7 @@ test('a review run again after the base changed its review settings runs its pas
   assert.equal((await r.step({ exec: counting })).status, 'received');
   assert.equal(runs, first, 'a second step under the same settings reuses the result');
   // main changes one review setting; the pull request's head does not move.
+  // process-proof: the settings change is written on a real main branch, checked out for it.
   r.git('switch', '-q', 'main');
   r.write('.aidrian/config.json', JSON.stringify({ version: 1, review: { ignore: ['dist/**', 'build/**'] } }));
   // process-proof: the settings change is a real commit on main, which the step reads as the base tip.
@@ -1825,7 +1826,6 @@ test('a review run again after the base changed its review settings runs its pas
   const again = runs;
   assert.equal((await r.step({ exec: counting })).status, 'received');
   assert.equal(runs, again, 'and once run under the new settings, it is reused again');
-
 });
 
 test('a clean merge carries a review planned under other review settings than the base holds now with none, so the gate refuses it (#257)', async (t) => {
@@ -1836,6 +1836,7 @@ test('a clean merge carries a review planned under other review settings than th
   const state = readLocalState(r.project, 7);
   state.outcome.settings = planned({ ignore: ['other/**'] });
   writeLocalState(r.project, state);
+  // process-proof: main's next commit is written on a real main branch, checked out for it, before the merge.
   r.git('switch', '-q', 'main');
   r.write('src/lib.js', 'export const lib = 1;\n');
   // process-proof: main moves past the reviewed head's base, then merges onto it cleanly, as the carry needs.

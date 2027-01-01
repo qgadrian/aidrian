@@ -60,11 +60,13 @@ export function usageWindows(text) {
 }
 
 // The variable whose proxy Claude Code's own https request to api.anthropic.com goes through, or undefined where none
-// applies. Only an https proxy or an all-protocol one applies to an https request, HTTP_PROXY never, and NO_PROXY
-// lifts it for the host by an entry naming the host, a domain it is under with or without a leading dot or `*.`, or
-// `*`, each with an optional port that must be 443; entries are separated by commas or spaces, lower case read first,
-// as curl and Node read them. The usage read uses no proxy, so where one applies the reply reads the account instead.
-const PROXIES = ['https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY'];
+// applies. The variables are the ones Claude Code documents, in its order (code.claude.com/docs/en/network-config):
+// https_proxy, HTTPS_PROXY, then http_proxy and HTTP_PROXY as its fallback for an https request; ALL_PROXY is not one,
+// as Claude Code takes no SOCKS proxy. NO_PROXY lifts it for the host by an entry naming the host, a domain it is under
+// with or without a leading dot or `*.`, or `*`, each with an optional port that must be 443; entries are separated by
+// commas or spaces, lower case read first. The usage read uses no proxy, so where Claude Code would use one the reply,
+// which is Claude Code's own request, reads the account instead.
+const PROXIES = ['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY'];
 const nonempty = (value) => typeof value === 'string' && value !== '';
 function exempt(entry) {
   const match = /^(.*?)(?::(\d+))?$/u.exec(entry.toLowerCase());

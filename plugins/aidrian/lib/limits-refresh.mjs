@@ -333,7 +333,8 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   const proxy = proxyNamed(process.env);
   // The direct read goes to the endpoint itself, never through a proxy, which would see the token; the reply goes the
   // way Claude Code sends it, so on a network that is reached only through one the reply is what reads the account.
-  // A proxy variable that does not apply to this host, HTTP_PROXY or one NO_PROXY lifts, keeps the free read.
+  // The variables are the ones Claude Code itself reads, HTTP_PROXY included and ALL_PROXY not, so the read is skipped
+  // exactly where Claude Code would use a proxy; one NO_PROXY lifts for this host keeps the free read.
   if (proxy) why = `${proxy} is set for api.anthropic.com, and the saved login is never sent through a proxy`;
   else if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;
   else if (state.directUntil > now) why = `the usage endpoint gave no usable answer in the last half hour; it is asked again from ${until(state.directUntil)}`;
@@ -373,6 +374,7 @@ async function directRead({ home, key, before, now, clock, send, keychain = syst
   const sent = { lastDirectAt: now };
   if (answer.kind === 'ok') {
     const usable = windows(answer.limits, done);
+    // What publish wrote, judged at its rename, or false: the answer shows that, not what was measured before it.
     let published = false;
     try {
       published = usable.length > 0 && await publishReading('anthropic', usable, done, home, key);
@@ -382,7 +384,7 @@ async function directRead({ home, key, before, now, clock, send, keychain = syst
     }
     if (published) {
       const saved = await recordState(home, key, now, sent);
-      const printed = { status: 'refreshed', source: 'usage', spent: false, ...shown({ at: done, windows: usable }, done) };
+      const printed = { status: 'refreshed', source: 'usage', spent: false, ...shown({ at: done, windows: published }, done) };
       return { answer: saved.unsaved ? { ...printed, reason: saved.unsaved } : printed };
     }
     const saved = await recordState(home, key, now, sent);

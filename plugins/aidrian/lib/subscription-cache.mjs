@@ -99,39 +99,50 @@ export async function legacyRecent(now, home = homedir()) {
   }
 }
 
-// Whether a reading was written. The windows are judged at the write as well as at their measurement, since a caller
-// takes time to reach this point and one of them can reset on the way, the wait for the lock included, so they are
-// judged again once the lock is held: a reading with nothing left is not written at all. An empty reading on disk does not read as "no limits" but as "no reading", so writing one over a reading that
-// still stands leaves a reader with none, rather than an older one it can date.
+// The windows written, or false when nothing was. The windows are judged at the write as well as at their measurement,
+// since a caller takes time to reach this point and one of them can reset on the way, the wait for the lock and the
+// temporary file's write included, so they are judged again once the lock is held and last just before the rename: a
+// reading with nothing left is not written at all, and the answer is what the file holds, not what was asked for. An
+// empty reading on disk does not read as "no limits" but as "no reading", so writing one over a reading that still
+// stands leaves a reader with none, rather than an older one it can date.
 // Every publisher of one file, the mod's exchange and the refresh's direct read alike, writes under that file's own
 // short lock, and compares with what is there only once it holds it: a reading taken no later than the one on disk is
 // not written, so a publisher delayed between its decision and its rename cannot put an older reading over a newer one.
-export async function publish(source, values, at, home = homedir(), key) {
+// `clock` and `step`, which hears 'locked' once the lock is held and 'written' once the temporary file is, are the test
+// seams for a window that resets, or a lock let go, at a chosen moment.
+export async function publish(source, values, at, home = homedir(), key, { clock = Date.now, step = () => {} } = {}) {
   const path = file(source, home, key);
-  const limits = windows(windows(values, at), Date.now());
+  const limits = windows(windows(values, at), clock());
   if (limits.length === 0) return false;
   // The folder is this user's own, no link, and owner-only, so the rename below cannot land a reading anywhere else and
   // no other user can put one in its place.
   if (!ownOnlyFolder(dirname(path))) return false;
   const lock = `${path}.lock`;
-  const held = await publishLock(lock);
+  const held = await publishLock(lock, clock);
   if (!held.token) return false;
   try {
-    const locked = Date.now();
+    step('locked');
+    const locked = clock();
     const standing = windows(limits, locked);
     if (standing.length === 0) return false;
     const [current] = await last(source, locked, home, key);
     if (current && current.at >= at) return false;
     const tmp = `${path}.${randomUUID()}`;
+    let written;
     // Accepted gap: a publisher paused past PUBLISH_STALE_MS while holding the lock has it taken over, and its late
     // rename can still put its reading over a newer one another publisher wrote meanwhile. No fencing is added for it.
     await writeFile(tmp, JSON.stringify({ at, limits: standing }), { mode: 0o600, flag: 'wx' });
     try {
+      step('written');
+      // The last moment: with no window left standing the temporary file is dropped and the reading on disk stays. A
+      // window that reset among others that stand is renamed in with them, and every reader drops it.
+      written = windows(standing, clock());
+      if (written.length === 0) return false;
       await rename(tmp, path);
     } finally {
       await rm(tmp, { force: true });
     }
-    return true;
+    return written;
   } finally {
     releaseLock(lock, held.token);
   }
@@ -141,11 +152,11 @@ export async function publish(source, values, at, home = homedir(), key) {
 // longer than the wait is given up on, which writes nothing.
 const PUBLISH_STALE_MS = 10000;
 const PUBLISH_WAIT_MS = 2000;
-async function publishLock(lock) {
-  const started = Date.now();
+async function publishLock(lock, clock) {
+  const started = clock();
   for (;;) {
-    const held = takeLock(lock, Date.now(), { staleMs: PUBLISH_STALE_MS });
-    if (held.token || held.status !== 'busy' || Date.now() - started >= PUBLISH_WAIT_MS) return held;
+    const held = takeLock(lock, clock(), { staleMs: PUBLISH_STALE_MS });
+    if (held.token || held.status !== 'busy' || clock() - started >= PUBLISH_WAIT_MS) return held;
     await new Promise((resolve) => { setTimeout(resolve, 20); });
   }
 }

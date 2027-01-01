@@ -505,7 +505,7 @@ test('publish writes nothing, and keeps the reading on disk, when every window h
   const reading = file('anthropic', home, KEY_A);
 
   const kept = { kind: 'seven_day', percent: 40, resetsAt: Date.now() + 86400000 };
-  assert.equal(await publish('anthropic', [kept], Date.now() - 120000, home, KEY_A), true);
+  assert.deepEqual(await publish('anthropic', [kept], Date.now() - 120000, home, KEY_A), [kept]);
   const before = await readFile(reading, 'utf8');
 
   // Measured a minute ago, inside the freshness cut, with a five-hour window that has run out since.
@@ -516,7 +516,7 @@ test('publish writes nothing, and keeps the reading on disk, when every window h
   // The same reading with its window still ahead replaces it, so the guard turns nothing valid away.
   const live = { kind: 'five_hour', percent: 90, resetsAt: Date.now() + 3600000 };
   const sentAt = Date.now();
-  assert.equal(await publish('anthropic', [live], sentAt, home, KEY_A), true);
+  assert.deepEqual(await publish('anthropic', [live], sentAt, home, KEY_A), [live], 'the answer is the windows written');
   assert.deepEqual(JSON.parse(await readFile(reading)), { at: sentAt, limits: [live] });
 });
 
@@ -529,41 +529,75 @@ test('a publisher never writes a reading over a newer one, even one that landed 
   const reading = file('anthropic', home, KEY_A);
   const window = (percent) => ({ kind: 'seven_day', percent, resetsAt: Date.now() + 86400000 });
   const now = Date.now();
-  assert.equal(await publish('anthropic', [window(10)], now - 60000, home, KEY_A), true);
+  assert.equal((await publish('anthropic', [window(10)], now - 60000, home, KEY_A))[0].percent, 10);
   assert.equal(await publish('anthropic', [window(20)], now - 120000, home, KEY_A), false, 'an older reading is not written');
   assert.equal(JSON.parse(await readFile(reading, 'utf8')).limits[0].percent, 10);
 
-  // Another publisher holds the reading's lock: this one, newer than the reading on disk, waits rather than writes.
+  // Another publisher holds the reading's lock: this one, newer than the reading on disk, waits rather than writes. Its
+  // clock stands still, so its wait never runs out and only holding the lock ends it, which `step` shows.
   const lock = `${reading}.lock`;
-  await writeFile(lock, JSON.stringify({ pid: process.pid, host: hostname(), token: 'other-publisher', at: Date.now() }), { mode: 0o600 });
-  const waiting = publish('anthropic', [window(30)], now - 30000, home, KEY_A);
-  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  await writeFile(lock, JSON.stringify({ pid: process.pid, host: hostname(), token: 'other-publisher', at: now }), { mode: 0o600 });
+  const steps = [];
+  const waiting = publish('anthropic', [window(30)], now - 30000, home, KEY_A, { clock: () => now, step: (name) => steps.push(name) });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.deepEqual(steps, [], 'the lock is not held while another publisher has it');
   assert.equal(JSON.parse(await readFile(reading, 'utf8')).limits[0].percent, 10, 'nothing written while the lock is held');
   // The other publisher lands a reading newer still, and lets go.
   await writeFile(reading, JSON.stringify({ at: now, limits: [window(40)] }), { mode: 0o600 });
   await rm(lock);
   assert.equal(await waiting, false, 'compared with what is there once it holds the lock');
+  assert.deepEqual(steps, ['locked'], 'it held the lock, and refused before it wrote anything');
   assert.equal(JSON.parse(await readFile(reading, 'utf8')).limits[0].percent, 40, 'the newer reading stands');
   assert.equal((await readdir(join(home, '.cache', 'aidrian'))).some((name) => name.endsWith('.lock')), false, 'the lock is let go');
 });
 
 // A window can reset while its publisher waits for another's lock: judged only before the wait, it would be written
-// after its reset, over an older reading whose windows still stand.
+// after its reset, over an older reading whose windows still stand. The clock is the publisher's own, moved past the
+// reset while the lock is held and never as far as the end of the wait.
 test('a window that resets while its publisher waits for the lock is not written, and the older reading stays', async t => {
   const home = await mkdtemp(join(tmpdir(), 'limits-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const reading = file('anthropic', home, KEY_A);
   const now = Date.now();
-  assert.equal(await publish('anthropic', [{ kind: 'seven_day', percent: 10, resetsAt: now + 86400000 }], now - 60000, home, KEY_A), true);
+  assert.equal((await publish('anthropic', [{ kind: 'seven_day', percent: 10, resetsAt: now + 86400000 }], now - 60000, home, KEY_A)).length, 1);
   const before = await readFile(reading, 'utf8');
 
   const lock = `${reading}.lock`;
-  await writeFile(lock, JSON.stringify({ pid: process.pid, host: hostname(), token: 'other-publisher', at: Date.now() }), { mode: 0o600 });
-  const waiting = publish('anthropic', [{ kind: 'five_hour', percent: 90, resetsAt: Date.now() + 150 }], now - 1000, home, KEY_A);
-  await new Promise((resolve) => { setTimeout(resolve, 400); });
+  await writeFile(lock, JSON.stringify({ pid: process.pid, host: hostname(), token: 'other-publisher', at: now }), { mode: 0o600 });
+  let at = now;
+  const steps = [];
+  const waiting = publish('anthropic', [{ kind: 'five_hour', percent: 90, resetsAt: now + 150 }], now - 1000, home, KEY_A, { clock: () => at, step: (name) => steps.push(name) });
+  at = now + 151;
   await rm(lock);
   assert.equal(await waiting, false, 'nothing left standing once the lock is held');
+  assert.deepEqual(steps, ['locked'], 'it held the lock, and judged the window before writing anything');
   assert.equal(await readFile(reading, 'utf8'), before, 'the older reading stays');
+});
+
+// The temporary file takes a moment to write, and a window can reset in it: the rename is the last moment it is judged.
+test('a window that resets while the temporary file is written is not renamed in, and the older reading stays', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const reading = file('anthropic', home, KEY_A);
+  const now = Date.now();
+  const kept = { kind: 'seven_day', percent: 10, resetsAt: now + 86400000 };
+  assert.deepEqual(await publish('anthropic', [kept], now - 60000, home, KEY_A), [kept]);
+  const before = await readFile(reading, 'utf8');
+
+  let at = now;
+  const steps = [];
+  const step = (name) => { steps.push(name); if (name === 'written') at = now + 151; };
+  const resetting = { kind: 'five_hour', percent: 90, resetsAt: now + 150 };
+  assert.equal(await publish('anthropic', [resetting], now - 1000, home, KEY_A, { clock: () => at, step }), false, 'nothing stands at the rename');
+  assert.deepEqual(steps, ['locked', 'written']);
+  assert.equal(await readFile(reading, 'utf8'), before, 'the older reading stays');
+  assert.deepEqual((await readdir(join(home, '.cache', 'aidrian'))).sort(), [`anthropic-limits.${KEY_A}.json`], 'no temporary file or lock is left');
+
+  // Of two windows, the one that reset at the rename is not in the answer: it is what the file holds that still stands.
+  at = now;
+  const both = publish('anthropic', [resetting, kept], now - 500, home, KEY_A, { clock: () => at, step });
+  assert.deepEqual(await both, [kept]);
+  assert.deepEqual(await last('anthropic', at, home, KEY_A), [{ ...kept, at: now - 500 }]);
 });
 
 // A Claude reading is filed per account, under its key, and only a key of the one shape accountKey makes names a file:
@@ -581,7 +615,7 @@ test('the exchange files a Claude reading under its account key, and never retur
 
   const at = Date.now();
   const limit = { kind: 'seven_day', percent: 98, resetsAt: at + 86400000 };
-  assert.equal(await publish('anthropic', [limit], at, home, KEY_A), true);
+  assert.deepEqual(await publish('anthropic', [limit], at, home, KEY_A), [limit]);
   assert.deepEqual(await last('anthropic', at, home, KEY_A), [{ ...limit, at }]);
   assert.deepEqual(await recent('anthropic', at, home, KEY_A), [{ ...limit, at }]);
   assert.deepEqual(await last('anthropic', at, home, KEY_B), [], 'A`s reading is never B`s');
@@ -832,7 +866,7 @@ test('publish makes an open cache folder owner-only, and a reading of another us
   await chmod(cache, 0o777);
   const at = Date.now();
   const limit = { kind: 'seven_day', percent: 20, resetsAt: at + 86400000 };
-  assert.equal(await publish('anthropic', [limit], at, home, KEY_A), true);
+  assert.deepEqual(await publish('anthropic', [limit], at, home, KEY_A), [limit]);
   assert.equal((await lstat(cache)).mode & 0o777, 0o700, 'the open folder is owner-only after the write');
   assert.deepEqual(await last('anthropic', at, home, KEY_A), [{ ...limit, at }]);
 

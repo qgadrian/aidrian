@@ -2269,11 +2269,12 @@ or `.credentials.json` in the profile's folder where there is no keychain (`/usr
 The request names itself `User-Agent: aidrian`, never Claude Code, verifies TLS whatever
 `NODE_TLS_REJECT_UNAUTHORIZED` says, follows no redirect and uses no proxy. Any other address — another
 scheme, host or port, or one carrying a user or a password — is refused before the header is made.
-While a proxy applies to `api.anthropic.com` — `HTTPS_PROXY` or `ALL_PROXY` set to a nonempty value, in
-either case, and no `NO_PROXY` entry naming the host, a domain it is under, or `*` — the login is neither
-read nor sent, and the fallback reply, which Claude Code sends through that proxy, reads the account:
-the token never goes to a proxy, and a network reached only through one still gets a reading.
-`HTTP_PROXY` carries no https request, so it alone keeps the free read.
+While Claude Code would send its request through a proxy — `HTTPS_PROXY` or `HTTP_PROXY`, which it falls
+back to, set to a nonempty value, in either case, and no `NO_PROXY` entry naming the host, a domain it is
+under, or `*` — the login is neither read nor sent, and the fallback reply, which Claude Code sends through
+that proxy, reads the account: the token never goes to a proxy, and a network reached only through one still
+gets a reading. These are the variables [Claude Code reads](https://code.claude.com/docs/en/network-config#environment-variables);
+`ALL_PROXY` is not one, so it alone keeps the free read.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
 another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
@@ -2328,14 +2329,16 @@ Under the lock the refresh takes the first of these that applies, in this order:
    hour for one account from every source together.
 5. The direct read is sent, unless a proxy variable is set (above) or a wait on it or on the keychain holds, and its answer decides: a `200` with
    a window publishes the reading (`refreshed`, `source: "usage"`, free), and a `200` with none answers `none`.
+   The windows are judged again under the reading's lock and last just before its rename, and `refreshed` shows
+   the windows the write kept, not the ones measured before it.
    The body has to name `five_hour` or `seven_day`, as `null` at least, as the endpoint does for a limit the
    account does not have: one that names neither, `{}` included, is a changed shape (6 below), never `none`.
    A window that is `null` or `{}`, whose `utilization` is `null`, or whose `resets_at` is `null` or missing, as
    Claude Code's own usage schema allows, is a window with nothing to show, not a fault: if no other window
    stands the answer is `none`, with no reply. A reading that cannot be written, such as on a full disk, answers
    `failed` with `reason: "the reading could not be written: <code>"`, and the request still counts. Windows
-   that stand and a write that was refused — a newer reading already there, the cache folder is not this user's plain folder, or a window
-   reset before the write — answer `failed` with `reason` starting `the reading was not written`, never `none`,
+   that stand and a write that was refused — a newer reading already there, the cache folder is not this user's plain folder, or every window
+   reset before the rename — answer `failed` with `reason` starting `the reading was not written`, never `none`,
    and the request counts too.
    A `429` waits its `Retry-After` in whole seconds, or 300 when it gives none or zero, plus 15 minutes, at
    most 75 minutes in all, with no reply. A `403` whose `error.details.error_code` is

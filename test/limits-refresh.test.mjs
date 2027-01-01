@@ -978,7 +978,7 @@ test('row 19: no answer at all fails with no reply, and counts toward the floor'
 // it through the proxy, which must never see the token: with a proxy set the reply reads the account, nothing is sent,
 // and no floor is bought that would hold the next caller back.
 test('row 19: with a proxy that applies to the endpoint the login is never read or sent, and the reply reads the account', async (t) => {
-  for (const name of ['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']) {
+  for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) {
     const f = await directFixture(t, { [name]: 'http://127.0.0.1:9' });
     let reads = 0;
     const send = endpoint(200, usageBody());
@@ -994,14 +994,14 @@ test('row 19: with a proxy that applies to the endpoint the login is never read 
   }
 });
 
-// Only a proxy that applies to an https request for api.anthropic.com moves the read to the reply: HTTP_PROXY carries
-// no https request, and a NO_PROXY entry covering the host lifts the proxy, so the free read is kept for both.
-test('row 19: HTTP_PROXY alone, or a proxy NO_PROXY lifts for the host, keeps the free direct read', async (t) => {
+// Only a proxy Claude Code itself would use for api.anthropic.com moves the read to the reply: ALL_PROXY is none of its
+// variables, and a NO_PROXY entry covering the host lifts the proxy, so the free read is kept for both.
+test('row 19: ALL_PROXY alone, or a proxy NO_PROXY lifts for the host, keeps the free direct read', async (t) => {
   const lifted = ['api.anthropic.com', '.anthropic.com', 'anthropic.com', '*.anthropic.com', '*', 'api.anthropic.com:443', 'example.org, anthropic.com', 'example.org anthropic.com'];
   const cases = [
-    ['HTTP_PROXY only', { HTTP_PROXY: 'http://127.0.0.1:9', http_proxy: 'http://127.0.0.1:9' }],
+    ['ALL_PROXY only', { ALL_PROXY: 'http://127.0.0.1:9', all_proxy: 'http://127.0.0.1:9' }],
     ...lifted.map((list) => [`HTTPS_PROXY with NO_PROXY=${list}`, { HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: list }]),
-    ['ALL_PROXY with no_proxy', { ALL_PROXY: 'http://127.0.0.1:9', no_proxy: 'anthropic.com' }],
+    ['HTTP_PROXY with no_proxy', { HTTP_PROXY: 'http://127.0.0.1:9', no_proxy: 'anthropic.com' }],
   ];
   for (const [label, vars] of cases) {
     const f = await directFixture(t, vars);
@@ -1255,6 +1255,21 @@ test('windows that stand and a publish that wrote nothing answer failed, not non
   assert.equal(code, 1);
   assert.equal(f.replies.count, 0, 'no reply');
   assert.equal(f.state().lastDirectAt, f.start);
+});
+
+// publish judges the windows last at its rename, so the answer is built from what it wrote: a five-hour window that
+// resets as the reading is written is not printed as though it stood.
+test('the direct answer shows the windows publish wrote, not the ones measured before it', async (t) => {
+  const f = await directFixture(t);
+  let later = null;
+  const publishReading = (source, values, at, home, key) => publishKeyed(source, values, at, home, key, {
+    clock: () => later ?? Date.now(),
+    step: (name) => { if (name === 'written') later = Date.now() + 3600000 + 1000; },
+  });
+  const { code, answer } = await f.read(endpoint(200, usageBody()), { publishReading });
+  assert.equal(code, 0);
+  assert.equal(answer.status, 'refreshed');
+  assert.deepEqual(answer.windows, [{ kind: 'seven_day', percent: 55 }], 'the five-hour window reset at the rename');
 });
 
 // A switcher can write the keychain before `.claude.json`: a login read while the account changes answers for another

@@ -47,7 +47,7 @@
 // The default timeout is 840 s: a foreground Claude Code Bash call stops at 900 s, gh calls included.
 
 import { DEFAULTS as CONFIG_DEFAULTS, NO_REVIEWER } from './config.mjs';
-import { forgeFor } from './forges/index.mjs';
+import { forgeFor, isTrustedCommenter, ownComment } from './forges/index.mjs';
 import { isObject } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
@@ -70,13 +70,16 @@ export { REQUEST_COMMENT, REQUEST_INSTRUCTIONS };
 export const MAX_ROUNDS_PATTERN = /<!--\s*pr-await-review:\s*max-rounds=(\d+)\s*-->/i;
 
 // The highest limit an earlier request on the pull request recorded, or null. Only a request counts, so quoting the
-// marker in prose raises nothing.
-export const recordedMaxRounds = (issueComments) =>
+// marker in prose raises nothing, and only one `own(comment)` accepts: anyone can post a request with a marker, so the
+// wait passes forges/index.mjs ownComment, a member's or the session's own account's. Without `own`, only a member's
+// counts. `own` runs only on a request that holds a marker, so a wait whose marked requests are all members' reads no
+// login.
+export const recordedMaxRounds = (issueComments, own = isTrustedCommenter) =>
   (issueComments ?? []).reduce((best, c) => {
     const body = typeof c?.body === 'string' ? c.body : '';
     if (!body.trimStart().toLowerCase().startsWith(REQUEST_COMMENT)) return best;
     const n = Number(body.match(MAX_ROUNDS_PATTERN)?.[1]);
-    return Number.isInteger(n) && n > (best ?? 0) ? n : best;
+    return Number.isInteger(n) && n > (best ?? 0) && own(c) ? n : best;
   }, null);
 
 // The bot's reviews on the pull request: one per round that reported findings.
@@ -511,6 +514,8 @@ export const awaitReview = async (opts, { forge = awaitForge(), git = localGit()
   let requestedForHead = null;
   let stale = false;
   let maxRounds = opts.maxRounds ?? DEFAULTS.maxRounds;
+  // Whose request comment may carry a recorded cap, read once a wait (recordedMaxRounds).
+  const ownRequest = ownComment(forge);
   // One step for the first look and every poll: read the current head, find the newest bot signal, and request once
   // per head when the signal is missing or covers an older head. Returns covered, blocked_quota, round_limit, or null.
   const evaluate = () => {
@@ -524,7 +529,7 @@ export const awaitReview = async (opts, { forge = awaitForge(), git = localGit()
     if (opts.request && (!signal || stale) && requestedForHead !== head) {
       // Accepted residual: a push while a request is in flight at limit - 1 posts one more, so a pull request can end
       // at limit + 1 reviews; the bot exposes no per-trigger completion to reserve against.
-      if (opts.keepRecordedCap) maxRounds = Math.max(maxRounds, recordedMaxRounds(s.issueComments) ?? 0);
+      if (opts.keepRecordedCap) maxRounds = Math.max(maxRounds, recordedMaxRounds(s.issueComments, ownRequest) ?? 0);
       if (codexRounds(s.reviews, opts.reviewer) >= maxRounds) return 'round_limit';
       // A request past `grantFloor` uses an extra round, granted on the signals of `validHead`: for any other head, post
       // nothing and hand back `head_moved`, so the caller reads the signals on this head first (lib/review/extension.mjs).

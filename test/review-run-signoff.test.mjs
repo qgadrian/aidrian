@@ -4,7 +4,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { DEFAULTS, loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { awaitReview, requestCommentBody } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { flowState, invariantsOf } from '../plugins/aidrian/lib/review/flows.mjs';
 import { reviewerMap, satisfies } from '../plugins/aidrian/lib/review/reviewers.mjs';
@@ -466,6 +467,33 @@ test('extra rounds: aidrian pr extend writes the summary comment, so another mac
   assert.deepEqual([(await r.step({ exec: clean })).max_rounds], [3], 'so did the approval');
 });
 
+// #258: the review step's bot wait reads a recorded cap through the same wait as `aidrian pr await-review`, so an
+// outsider's marker lifts nothing there either; a member's still counts under the Human's override.
+test('--with-bot: under the Human`s override, a cap recorded in an outsider`s request raises nothing; a member`s does', async (t) => {
+  const posted = async (association) => {
+    const r = repo(t, { change: (write) => write('src/app.js', `${association}\n`) });
+    const head = r.git('rev-parse', 'HEAD');
+    const bot = DEFAULTS.github.reviewer;
+    const posts = [];
+    const botForge = {
+      viewer: () => 'session-bot',
+      pull: () => ({ draft: false, created_at: '2026-01-01T00:00:00Z', head: { sha: head, ref: 'feat', repo: { full_name: 'o/r' } } }),
+      commit: () => ({ commit: { committer: { date: '2026-01-01T00:00:01Z' } } }),
+      reviews: () => Array.from({ length: 3 }, (_, i) => ({ id: i + 1, user: { login: bot }, submitted_at: '2026-01-01T00:00:01Z', commit_id: 'aaa', state: 'COMMENTED' })),
+      reviewComments: () => [],
+      conversationComments: () => [{ user: { login: 'mallory' }, author_association: association, created_at: '2026-01-01T00:00:01Z', body: requestCommentBody('aaa', 999) }],
+      reactions: () => [],
+      postComment: (_repo, _n, body) => (posts.push(body), {}),
+    };
+    let t0 = Date.parse('2026-01-02T00:00:00Z');
+    const awaitBot = (opts, deps) => awaitReview(opts, { ...deps, forge: botForge, git: { pushedHead: () => null, behind: () => false }, now: () => t0, sleep: async (s) => { t0 += s * 1000; } });
+    await r.step({ exec: clean, awaitBot, env: { AIDRIAN_ALLOW_EXTRA_ROUNDS: '1' } }, { withBot: true, timeoutSec: 60 });
+    return posts.length;
+  };
+  assert.equal(await posted('NONE'), 0, 'at the cap of 3, an outsider`s 999 asks the bot nothing');
+  assert.equal(await posted('MEMBER'), 1, 'a member`s 999 carries over, so the bot is asked');
+});
+
 test('--with-bot: the bot is held to the plan`s cap; a cap an earlier request recorded counts only under the Human`s override', async (t) => {
   const r = repo(t, { change: (write) => write('src/app.js', '9\n') });
   const seen = [];
@@ -905,6 +933,61 @@ test('a reviewer citing an ingested capture closes an unverified invariant on th
   assert.doesNotMatch(summaryOf(r), /Tester|e2e-runner/u, 'the public comment names no reason and no person');
   // The designer pass has its result on the head, so the tool's own reason gives way; the ingest note stays.
   assert.match(summaryBody(readLocalState(r.project, 7), null, 'x', OPEN), new RegExp(`- visual capture of \`${head.slice(0, 7)}\`: unavailable; the visual passes reviewed this head without the capture \\(ingested, not captured: ${key} from \`e2e-runner run 12\` by \`Tester\`\\)`, 'u'));
+});
+
+// #164: anyone can post a comment opening with the captures marker on a public repository. The step writes only into a
+// captures comment a member or the session's own account posted (forges/index.mjs ownComment), and posts its own
+// otherwise; an outsider's is never edited, whatever its heading names.
+const capturesRepo = (t) => repo(t, {
+  baseConfig: { version: 1, review: { visual: { platform: 'web', targets: [{ files: ['src/ui/**'], routes: ['/look'] }], viewports: [360] }, flows: { look: { files: ['src/ui/**'], require: ['agent:designer'], invariants: [{ id: 'matches-design', text: 'Does the screen still match the approved design?' }] } } } },
+  change: (write) => write('src/ui/a.js', 'export const screen = 1;\n'),
+});
+const MARKED = '<!-- aidrian-visual-captures -->';
+const planted = (id, who, association, sha) => ({ id, user: { login: who }, author_association: association, body: `${MARKED}\n### Visual capture: \`${sha}\`\n\nplanted` });
+const marked = (r) => r.comments.filter((c) => c.body.startsWith(MARKED));
+
+test('the capture step never edits an outsider`s captures comment, and posts its own beside it', async (t) => {
+  const r = capturesRepo(t);
+  const sha = r.git('rev-parse', 'HEAD').slice(0, 7);
+  const outsider = planted(90, 'mallory', 'NONE', sha);
+  r.comments.push({ ...outsider });
+  const first = await r.step({ exec: clean });
+  assert.equal(r.comments.find((c) => c.id === 90).body, outsider.body, 'the outsider`s comment is left as its author wrote it');
+  const own = marked(r).filter((c) => c.id !== 90);
+  assert.equal(own.length, 1, 'a captures comment of its own is posted');
+  assert.match(own[0].body, /unavailable: no base URL/u);
+  // settleCaptures too: with the outsider's comment first, naming this head, the step settles its own comment.
+  r.comments.unshift(r.comments.splice(r.comments.findIndex((c) => c.id === 90), 1)[0]);
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([{ flow: 'look', invariant: 'matches-design', verdict: 'holds', evidence: 'src/ui/a.js:1' }]) });
+  await r.step({ exec: clean });
+  assert.equal(r.comments.find((c) => c.id === 90).body, outsider.body, 'settling the capture leaves the outsider`s comment alone');
+  assert.match(own[0].body, /the visual passes reviewed this head without the capture\./u);
+});
+
+test('the capture step edits a member`s captures comment of an older head in place, past an outsider`s before it', async (t) => {
+  const r = capturesRepo(t);
+  r.comments.push(planted(90, 'mallory', 'NONE', '1234567'), planted(91, 'amy', 'MEMBER', '1234567'));
+  await r.step({ exec: clean });
+  assert.deepEqual(marked(r).map((c) => c.id), [90, 91], 'no captures comment is added');
+  assert.match(r.comments.find((c) => c.id === 90).body, /planted$/u);
+  assert.equal(r.comments.find((c) => c.id === 91).body.split('\n')[1], `### Visual capture: \`${r.git('rev-parse', 'HEAD').slice(0, 7)}\``);
+});
+
+test('the capture step edits the session`s own captures comment in any letter case, and with no login only a member`s', async (t) => {
+  const own = capturesRepo(t);
+  own.forge.viewer = () => 'session-bot';
+  own.comments.push(planted(90, 'Session-Bot', 'NONE', '1234567'));
+  await own.step({ exec: clean });
+  assert.deepEqual(marked(own).map((c) => c.id), [90]);
+  assert.doesNotMatch(own.comments[0].body, /planted$/u);
+
+  const broken = capturesRepo(t);
+  broken.forge.viewer = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
+  broken.comments.push(planted(90, 'session-bot', 'NONE', '1234567'), planted(91, 'amy', 'OWNER', '1234567'));
+  await broken.step({ exec: clean });
+  assert.deepEqual(marked(broken).map((c) => c.id), [90, 91]);
+  assert.match(broken.comments.find((c) => c.id === 90).body, /planted$/u, 'a login that cannot be read matches no one');
+  assert.doesNotMatch(broken.comments.find((c) => c.id === 91).body, /planted$/u, 'a member`s comment is still edited');
 });
 
 // The late order: the images are ingested after the visual reviewer answered. The step dispatches no visual reviewer

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
-import { isLogin } from '../forges/index.mjs';
+import { isLogin, ownComment } from '../forges/index.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { issueHeld, ISSUE_TAG, readUnattendedMark } from '../unattended-mark.mjs';
 import { showPrefix } from '../git.mjs';
@@ -25,6 +25,14 @@ import { attachMode, captureKeys, captureVisual, capturesBody, keepUploaded, rea
 import { visualReviewed } from './state.mjs';
 import { repoKey } from './state.mjs';
 import { inBaseWorktree, runHook } from './base-worktree.mjs';
+
+// The pull request's captures comment that aidrian may edit: the first that opens with the marker and that a member or
+// the session's own account posted (forges/index.mjs ownComment). Anyone can post a comment opening with the marker, and
+// an outsider's is never edited, whatever its heading says; with none of aidrian's own, the caller posts a new one.
+const capturesComment = (comments, forge) => {
+  const own = ownComment(forge);
+  return (comments ?? []).find((comment) => typeof comment?.body === 'string' && comment.body.startsWith(VISUAL_MARKER) && own(comment)) ?? null;
+};
 
 // Captures this head once, then attaches the images as the attach mode allows and writes the captures comment. The
 // repository's visibility is read now, at upload time: a repository made public since the config was written stops
@@ -56,7 +64,7 @@ export async function captureAndAttach(s) {
   if (mode !== 'off' && onPr) {
     const body = capturesBody(manifest, state.captures ?? {}, { mode, visibility, error: uploadError });
     try {
-      const known = comments.find((comment) => typeof comment.body === 'string' && comment.body.startsWith(VISUAL_MARKER));
+      const known = capturesComment(comments, forge);
       if (known) forge.editComment(repo, known.id, body);
       else forge.postComment(repo, n, body);
     } catch (error) {
@@ -76,7 +84,7 @@ export async function captureAndAttach(s) {
 export function settleCaptures(s) {
   const { project, forge, repo, n, head, comments, state, onPr } = s;
   if (!onPr || state.visual?.head !== head || !visualReviewed(state)) return;
-  const known = (comments ?? []).find((comment) => typeof comment.body === 'string' && comment.body.startsWith(VISUAL_MARKER));
+  const known = capturesComment(comments, forge);
   if (!known || known.body.split(/\r?\n/u)[1] !== `### Visual capture: \`${head.slice(0, 7)}\``) return;
   const manifest = s.manifest ?? readManifest(project, n, head);
   if (!manifest || manifest.head !== head) return;

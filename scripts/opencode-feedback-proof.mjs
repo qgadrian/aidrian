@@ -115,9 +115,15 @@ export function verifyFeedback(auto, output, calls, before, after) {
 
 // The skill's own rule, as pr-review-loop states it: product feedback owed keeps the pull request a draft. The proof
 // stops at its first step when the text the model received lost that rule, or when the skill's wording moved on and
-// this copy did not.
+// this copy did not. The rule counts only inside the ready decision: step 7's paragraph that runs the status command,
+// up to the next blank line or heading, so the same words quoted in another section or paragraph cannot satisfy it.
 export function verifySkillText(text) {
-  assert.match(text, /aidrian pr product-feedback status <n>.*Pending, failing, or owed: leave it a draft/su);
+  const start = text.search(/^## \d+\. Summary$/mu);
+  assert.notEqual(start, -1, 'the skill text has no Summary step');
+  const rest = text.slice(start + 1);
+  const next = rest.search(/^## /mu);
+  const section = next === -1 ? rest : rest.slice(0, next);
+  assert.match(section, /aidrian pr product-feedback status <n>(?:(?!\n[ \t]*\n)[^])*?Pending, failing, or owed: leave it a draft/u);
 }
 
 function prepare(project, auto) {

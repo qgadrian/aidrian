@@ -29,7 +29,7 @@ import { acceptByBody } from './settled.mjs';
 import { countedFor, humanMerge } from './settled-bot.mjs';
 import * as quota from './quota.mjs';
 import { readManifest, visualMatrix, visualRoutes } from './visual.mjs';
-import { headToReview } from './pushed.mjs';
+import { headRepoOf, headToReview } from './pushed.mjs';
 import { runPlanCommand, stderrTail } from './base-worktree.mjs';
 import { baseReviewAt, baseReviewMoved, commandFiles, holdToBase, reviewInForce } from './in-force.mjs';
 import { carriedRulingsOf, evidenceOf, keptSignoffsOf, selectionSince } from './evidence.mjs';
@@ -60,7 +60,7 @@ const HARNESS_INVARIANT = Object.freeze({
 });
 
 // The fields the review step reads of its pull request.
-const CHANGE_FIELDS = 'number,headRefOid,headRefName,baseRefName,url,title,body,state';
+const CHANGE_FIELDS = 'number,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName,url,title,body,state';
 
 // The files tracked at `commit`, none when git cannot list them.
 const trackedAt = (root, commit) => [...(trackedSet(root, commit) ?? [])];
@@ -144,8 +144,9 @@ export async function prepareStep(s) {
   const repoArg = repoFlag(project, repo);
   const n = info.number;
   // Right after a push the forge may still report the commit it built on: this checkout's pushed head wins, and a local
-  // commit past it is named rather than an older round re-served (lib/review/pushed.mjs).
-  const at = headToReview(root, info.headRefOid, info.headRefName);
+  // commit past it is named rather than an older round re-served (lib/review/pushed.mjs). The head repository is the pull
+  // request's own, never `opts.repo`, which names its base.
+  const at = headToReview(root, info.headRefOid, info.headRefName, headRepoOf(info));
   const head = at.head;
   // A merged or closed pull request never adopts another head, so a round for this one would be a verdict about nothing:
   // it stops before anything is read or written (change-ended.mjs).

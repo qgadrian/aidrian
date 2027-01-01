@@ -8,11 +8,18 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { remoteIdentity } from '../plugins/aidrian/lib/forges/index.mjs';
+import { headRepoOf, headToReview } from '../plugins/aidrian/lib/review/pushed.mjs';
 import { reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 
-// A pull request on branch `feat`, pushed to a bare `origin`, whose forge reports `reported.head`: a test moves it to
-// play a forge that has, or has not yet, seen a push.
+// The fixture's origin: GitHub's o/r. A push goes to a bare repository on disk by its path, and moves origin's tracking
+// ref the way a push to origin would, so no network is reached and origin's URL stays the one git fetches from.
+const ORIGIN = 'https://github.com/o/r.git';
+
+// A pull request on branch `feat`, pushed to `origin`, repository o/r on github.com, whose forge reports `reported.head`
+// and head repository `reported.repo` (`[owner, name]`, or null for a deleted fork's): a test moves them to play a forge
+// that has, or has not yet, seen a push, or a pull request from another repository's `feat`.
 function pushedRepo(t) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-pushed-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -27,22 +34,43 @@ function pushedRepo(t) {
     writeFileSync(path.join(dir, file), text);
   };
   const commit = (msg) => (git('add', '-A'), git('commit', '-q', '-m', msg), git('rev-parse', 'HEAD'));
-  spawnSync('git', ['init', '-q', '--bare', path.join(root, 'origin.git')]);
+  const bare = path.join(root, 'o', 'r.git');
+  // process-proof: a real bare repository at o/r.git receives every push, by its path.
+  spawnSync('git', ['init', '-q', '--bare', bare]);
+  // A push to origin, played without the network: HEAD goes to the bare repository, and origin's tracking ref moves to it.
+  const push = (branch) => {
+    // process-proof: a real push of HEAD to the bare repository on disk, by its path.
+    git('push', '-q', bare, `HEAD:refs/heads/${branch}`);
+    // process-proof: origin's tracking ref moves to HEAD, as `git push origin <branch>` moves it.
+    git('update-ref', `refs/remotes/origin/${branch}`, 'HEAD');
+  };
   mkdirSync(dir);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@example.com');
   git('config', 'user.name', 'Tester');
-  git('remote', 'add', 'origin', path.join(root, 'origin.git'));
-  write('.aidrian/config.json', JSON.stringify({ version: 1 }));
+  // process-proof: the step reads branch.feat.remote's real fetch URL, github.com's o/r, to match the head repository.
+  git('remote', 'add', 'origin', ORIGIN);
+  // Every fixture's origin is github.com's o/r, which keys the default state folder: each keeps its own.
+  write('.aidrian/config.json', JSON.stringify({ version: 1, state: { dir: path.join(root, 'state') } }));
   write('src/app.js', 'export const app = 1;\n');
   commit('base');
-  git('push', '-q', 'origin', 'main');
+  push('main');
   git('switch', '-q', '-c', 'feat');
   write('src/app.js', 'export const app = 2;\n');
-  const reported = { head: commit('change') };
-  git('push', '-q', '-u', 'origin', 'feat');
+  const reported = { head: commit('change'), repo: ['o', 'r'] };
+  push('feat');
+  // process-proof: feat tracks origin/feat in git config, as `git push -u origin feat` sets.
+  git('branch', '-q', '--set-upstream-to=origin/feat');
   const forge = {
-    change: () => ({ number: 7, headRefOid: reported.head, headRefName: 'feat', baseRefName: 'main', url: 'https://github.com/o/r/pull/7' }),
+    change: () => ({
+      number: 7,
+      headRefOid: reported.head,
+      headRefName: 'feat',
+      headRepository: reported.repo && { name: reported.repo[1], nameWithOwner: reported.repo.join('/') },
+      headRepositoryOwner: reported.repo && { login: reported.repo[0] },
+      baseRefName: 'main',
+      url: 'https://github.com/o/r/pull/7',
+    }),
     repo: () => 'o/r',
     conversationComments: () => [],
     reviews: () => [],
@@ -54,7 +82,7 @@ function pushedRepo(t) {
     const project = projectAt(dir);
     return reviewStep({ pr: '7' }, { project, config: { ...loadConfig(project).config, review: { ...loadConfig(project).config.review, record: 'local' } }, forge, codex: () => ({ ok: true }), exec });
   };
-  return { git, write, commit, reported, step, forge, project: () => projectAt(dir) };
+  return { dir, git, write, commit, push: () => push('feat'), reported, step, forge, project: () => projectAt(dir) };
 }
 
 const finding = { file: 'src/app.js', line: 1, title: 'off by one', body: 'x', severity: 'high' };
@@ -68,7 +96,7 @@ test('the first review step after a push reviews the pushed head while the forge
 
   r.write('src/app.js', 'export const app = 3;\n');
   const fixed = r.commit('fix');
-  r.git('push', '-q');
+  r.push();
   // The forge has not seen the push yet: it still reports the head of round 1.
   const second = await r.step(exec);
   assert.deepEqual([second.status, second.round, second.head], ['received', 2, fixed], 'a new round on the pushed head, not round 1 re-served');
@@ -122,4 +150,113 @@ test('a checkout on another branch, stacked on the pull request, reviews the hea
   const result = await r.step(async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] }));
   assert.equal(result.head, r.reported.head);
   assert.equal(result.local_head, undefined);
+});
+
+// The forge has not seen a push: the checkout's `origin/feat` is one commit past the head it reports.
+const pushedPast = (r) => {
+  r.write('src/app.js', 'export const app = 3;\n');
+  const pushed = r.commit('pushed');
+  // process-proof: a real push moves origin/feat past the head the fake forge still reports.
+  r.push();
+  return pushed;
+};
+const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });
+
+test('a fork\'s pull request on a branch of the same name reviews the head the forge reports, not this checkout\'s upstream', async (t) => {
+  const r = pushedRepo(t);
+  pushedPast(r);
+  r.reported.repo = ['other', 'r'];
+  // codex-local reads the checkout, which sits on this checkout's own `feat`, so the step stops there, with the reported
+  // head named: never the unrelated upstream commit.
+  const result = await r.step(clean);
+  assert.equal(result.head, r.reported.head);
+  assert.equal(result.checkout_head, r.reported.head);
+  assert.equal(result.local_head, undefined);
+});
+
+test('a fork\'s pull request on a branch of the same name names no unpushed commit past this checkout\'s upstream', async (t) => {
+  const r = pushedRepo(t);
+  r.reported.repo = ['other', 'r'];
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit('local, not pushed');
+  const result = await r.step(clean);
+  assert.equal(result.local_head, undefined);
+  assert.equal(result.head, r.reported.head);
+  assert.doesNotMatch(result.reason ?? '', /push, then run the step again/u);
+});
+
+// One fixture for the cases below, each asking headToReview itself, which is what the step asks (the two fork cases
+// above run the step): origin/feat is one commit past the head the forge reports, and each case restores what it moves.
+test('the upstream counts only on a remote that names the head repository on the pull request\'s host', async (t) => {
+  const r = pushedRepo(t);
+  const pushed = pushedPast(r);
+  const reported = r.reported.head;
+  const at = (headRepo) => headToReview(r.dir, reported, 'feat', headRepo);
+  // process-proof: git's own fetch URL for origin is the value headToReview reads as the fixture's repository.
+  assert.deepEqual(remoteIdentity(r.git('remote', 'get-url', 'origin')), { host: 'github.com', path: 'o/r' }, 'the fixture names o/r');
+
+  await t.test('the head repository itself, in any case, is trusted', () => {
+    assert.deepEqual(at('github.com/o/r'), { head: pushed });
+    assert.deepEqual(at('GitHub.com/O/R'), { head: pushed });
+  });
+  await t.test('no head repository, as a deleted fork\'s, reads the report', () => {
+    assert.deepEqual(at(null), { head: reported });
+  });
+  await t.test('another repository on the same host reads the report', () => {
+    assert.deepEqual(at('github.com/other/r'), { head: reported });
+  });
+  await t.test('the same owner and name on another host reads the report', () => {
+    assert.deepEqual(at('ghe.example.com/o/r'), { head: reported });
+    // process-proof: headToReview reads origin's fetch URL, now on another host, the same o/r path kept.
+    r.git('config', 'remote.origin.url', 'https://ghe.example.com/o/r.git');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the next cases read origin at github.com's o/r again.
+    r.git('config', 'remote.origin.url', ORIGIN);
+  });
+  await t.test('an insteadOf rewrite that sends the configured URL to another host reads the report', () => {
+    // process-proof: git fetches origin from ghe.example.com's o/r, though remote.origin.url still names github.com's.
+    r.git('config', 'url.https://ghe.example.com/.insteadOf', 'https://github.com/');
+    // process-proof: git's own raw remote.origin.url still names github.com's o/r under the rewrite.
+    assert.equal(r.git('config', '--get', 'remote.origin.url'), ORIGIN);
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the next cases read origin at github.com's o/r again, with no rewrite.
+    r.git('config', '--unset', 'url.https://ghe.example.com/.insteadOf');
+  });
+  await t.test('a remote in a folder on disk names no forge repository, and reads the report', () => {
+    // process-proof: headToReview reads origin's fetch URL, now a folder whose last two parts are o/r.
+    r.git('config', 'remote.origin.url', '/srv/git/o/r.git');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the no-tracking-remote case reads origin back at github.com's o/r, off the folder on disk.
+    r.git('config', 'remote.origin.url', ORIGIN);
+  });
+  await t.test('a pushurl naming another repository reads the report', () => {
+    // process-proof: git pushes origin to other/r, so origin/feat moves on a push the head repository never received.
+    r.git('config', 'remote.origin.pushurl', 'https://github.com/other/r.git');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the next cases push origin back to its fetch URL, github.com's o/r.
+    r.git('config', '--unset', 'remote.origin.pushurl');
+  });
+  await t.test('a pushInsteadOf rewrite that sends pushes to another repository reads the report', () => {
+    // process-proof: git still fetches origin from github.com's o/r, but pushes to ghe.example.com under this rewrite.
+    r.git('config', 'url.https://ghe.example.com/.pushInsteadOf', 'https://github.com/');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+    // process-proof: the next cases push origin to github.com's o/r again, with no push rewrite.
+    r.git('config', '--unset', 'url.https://ghe.example.com/.pushInsteadOf');
+  });
+  await t.test('a branch with no tracking remote reads the report', () => {
+    // process-proof: headToReview reads branch.feat.remote from git config, which this unset removes.
+    r.git('config', '--unset', 'branch.feat.remote');
+    assert.deepEqual(at('github.com/o/r'), { head: reported });
+  });
+});
+
+test('headRepoOf builds host/owner/name from the pull request, or null when any part is missing', () => {
+  const url = 'https://github.com/base/r/pull/7';
+  assert.equal(headRepoOf({ url, headRepository: { name: 'r' }, headRepositoryOwner: { login: 'o' } }), 'github.com/o/r');
+  assert.equal(headRepoOf({ url: 'https://ghe.example.com/base/r/pull/7', headRepository: { name: 'r' }, headRepositoryOwner: { login: 'o' } }), 'ghe.example.com/o/r');
+  assert.equal(headRepoOf({ url, headRepository: null, headRepositoryOwner: { login: 'o' } }), null);
+  assert.equal(headRepoOf({ url, headRepository: { name: 'r' } }), null);
+  assert.equal(headRepoOf({ headRepository: { name: 'r' }, headRepositoryOwner: { login: 'o' } }), null);
+  assert.equal(headRepoOf({ url, headRepository: { name: 'x/r' }, headRepositoryOwner: { login: 'o' } }), null);
+  assert.equal(headRepoOf({}), null);
 });

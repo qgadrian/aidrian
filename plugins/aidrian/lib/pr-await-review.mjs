@@ -54,6 +54,7 @@ import { sessionIdentity } from './hosts/index.mjs';
 import { repoFlag } from './remotes.mjs';
 import { cardState, isReviewSummaryCard, recordsEarlierOnly, REVIEW_SUMMARY_CARD_MARKER, sameBot } from './review/bot-card.mjs';
 import { holdToBase } from './review/in-force.mjs';
+import { remoteNamesOnly } from './review/pushed.mjs';
 import { RECEIPT_MARKER, REQUEST_COMMENT, REQUEST_INSTRUCTIONS, REQUEST_TEXT } from './review/request-text.mjs';
 
 export { RECEIPT_MARKER };
@@ -469,7 +470,8 @@ const snapshot = (forge, repo, n) => {
 };
 
 // The local view of the push, through git in the current folder. `pushedHead(repo, branch)` is the upstream commit of
-// the checked-out branch when that upstream is `branch` on a remote of GitHub repository `repo`, else null.
+// the checked-out branch when that upstream is `branch` on a remote that fetches from and pushes only to github.com's
+// repository `repo` (remoteNamesOnly), else null.
 // `behind(a, b)` is whether commit a is a known, strict ancestor of commit b; a commit git does not have is never behind.
 export const localGit = (cwd = process.cwd()) => {
   const line = (args) => {
@@ -480,9 +482,7 @@ export const localGit = (cwd = process.cwd()) => {
     pushedHead: (repo, branch) => {
       const local = line(['symbolic-ref', '--quiet', '--short', 'HEAD']);
       const remote = local && line(['config', `branch.${local}.remote`]);
-      const url = remote && line(['remote', 'get-url', remote]);
-      const named = url?.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/iu)?.[1];
-      if (!repo || !branch || !named || named.toLowerCase() !== repo.toLowerCase()) return null;
+      if (!repo || !branch || !remoteNamesOnly(line, remote, `github.com/${repo}`)) return null;
       if (line(['config', `branch.${local}.merge`]) !== `refs/heads/${branch}`) return null;
       return line(['rev-parse', '--verify', '--quiet', '@{u}']);
     },

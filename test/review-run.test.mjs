@@ -41,12 +41,13 @@ test('a merged pull request gets no review round: its head is frozen, and the br
   const pushed = r.commit('after the merge');
   // Pushed: the branch's remote copy holds the commit the merged pull request never adopted.
   // process-proof: the review step finds the pushed commit through a real remote named origin.
-  r.git('remote', 'add', 'origin', 'https://example.invalid/o/r.git');
+  r.git('remote', 'add', 'origin', 'https://github.com/o/r.git');
   // process-proof: the remote-tracking ref holds the commit pushed after the merge.
   r.git('update-ref', 'refs/remotes/origin/feat', pushed);
   // process-proof: the branch's upstream is what names that pushed commit as the head to review.
   r.git('branch', '--set-upstream-to', 'origin/feat');
-  r.forge.change = () => ({ number: 7, headRefOid: frozen, headRefName: 'feat', baseRefName: 'main', url: 'https://github.com/o/r/pull/7', state: 'MERGED' });
+  // The pull request's head repository is o/r, the one origin names, so origin/feat is the pull request's branch.
+  r.forge.change = () => ({ number: 7, headRefOid: frozen, headRefName: 'feat', headRepository: { name: 'r' }, headRepositoryOwner: { login: 'o' }, baseRefName: 'main', url: 'https://github.com/o/r/pull/7', state: 'MERGED' });
   let ran = 0;
   await assert.rejects(r.step({ exec: async () => (ran += 1, clean()) }),
     new RegExp(`^Error: pull request #7 is merged, and its head is frozen at ${frozen.slice(0, 9)}; the branch is at ${pushed.slice(0, 9)}, which it will never adopt\\.`, 'u'));

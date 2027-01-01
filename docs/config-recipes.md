@@ -380,7 +380,15 @@ asks for and never that a callback is live:
   took effect. That path is named uncovered rather than claimed about, so neither a recipe nor a check may call the
   checks live.
 
-In every state the warning ends the same way: work there only in a task worktree, and never merge from it.
+After that clause the warning names each guard no route runs on that install: on the default, every tool guard and the
+question, agent-dispatch and worktree-entry checks; on the opt-in, only the agent-dispatch and worktree-entry checks,
+since no install routes them. It reads both lists from the route registry, and names the paths no install covers.
+
+Every state ends with "Work there only in a task worktree", and how it goes on depends on the state. The default ends
+"and never merge from it", as it always did. The opt-in, and an install whose answer could not be read, end "and merge
+from it only when `aidrian pr auto-merge --check --json` permits that pull request, which it refuses on this host
+unless a guard of a registered setup judged a call of that session lately". Neither says a guard runs or a merge is
+permitted.
 
 ## Screens checked on every device
 

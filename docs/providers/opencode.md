@@ -4821,9 +4821,10 @@ ignores stale or duplicate replies and checks current scope, approvals,
 roles, ownership and live work before continuing under supervision. No acknowledgment, automatic idle
 prompt, extra permission or change to child dispatch follows.
 
-Work only in an attended task worktree. A person reviews and merges the pull request; the one narrow case in which
-`aidrian pr auto-merge` stops refusing here for the host is the [guard receipt](#the-merge-gates-host-row) below, and
-it is evidence of one judged call, not a licence. The [hook table](#hooks)
+Work only in an attended task worktree. On a default install a person reviews and merges the pull request. On an
+install that asks for the session guards, the one narrow case in which `aidrian pr auto-merge` stops refusing here for
+the host is the [guard receipt](#the-merge-gates-host-row) below, and it is evidence of one judged call, not a licence:
+the gate's other rows still decide. The [hook table](#hooks)
 distinguishes installed routes from test routes. Scripted probes verify the calls and results
 named below, not independent model decisions, real tracker updates or publication on GitHub.
 
@@ -5318,9 +5319,14 @@ one consistent host version throughout each run.
   meet, such as a PTY probe that needs macOS or `python3 with termios.tcsetwinsize`
   ([what a run did not run](../test-processes.md#what-a-run-did-not-run)). Read a probe's claim from the cases that ran.
 - Tool checks require explicit opt-in. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks in a disposable project.
-  `aidrian check` detects configuration but cannot certify active callbacks. It warns about default coverage
-  and independent shells. Work only in a task worktree and never merge
-  from OpenCode. OpenCode is set up when its global
+  `aidrian check` detects configuration but cannot certify active callbacks. It names each blocking script of
+  `hooks.json` that the [route registry](#hooks) leaves unrun on the install it reads — `GUARDS` on a default install,
+  `SESSION_GUARDS` where an entry asks for `sessionGuards: true` — never the prompt hook or the compaction checklist,
+  which run through stand-ins that never refuse, and the paths no install covers: independent shells, later plugins and
+  a setup that registered nothing. On a default install it ends: work there only in a task worktree, and never merge
+  from it. Where the install asks for the guards, or its answer could not be read, it ends that a merge from it waits on
+  `aidrian pr auto-merge --check --json`, which refuses on this host unless a guard of a registered setup judged a call
+  of that session lately. OpenCode is set up when its global
   config, the file `OPENCODE_CONFIG` names, or a config in the project's root or a folder above it names this plugin
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.

@@ -12,7 +12,10 @@
 // from the same setup probe, in lib/agent-check.mjs: they sit apart because the merge gate loads this file, and what it
 // loads keeps auto-merge off (test/auto-merge-guard.test.mjs), which the inventory's own readers have no part in.
 
+import { readFileSync } from 'node:fs';
+
 import { nameMatches } from './agent-gates.mjs';
+import { canBlock } from './hook-result.mjs';
 import { detectHost, HOSTS, probedSetUp, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
 import { trackerOfEndpoint } from './tracker-guard.mjs';
 import { serversOn, TRACKERS, trackerById, trackerOfTools } from './trackers/index.mjs';
@@ -122,27 +125,97 @@ export function unwatchedLine(tracker, host, trackers = TRACKERS) {
 // and `unguarded.what` is where that path is named uncovered. 'unknown' says the read failed, never that the install
 // asks for none: the file that could not be read is one that could have carried the entry. A host with no such reader,
 // one that throws, or an answer this list does not hold adds no clause, and its warning stays the one sentence it was.
+// `state` is the answer the clause was read from, or null where there is no clause.
 function guardsAsked(host, ask) {
   let read;
   try {
     read = host.capabilities?.sessionGuardsOption?.(ask);
   } catch {
-    return '';
+    return { state: null, clause: '' };
   }
-  if (read?.sessionGuards === 'on') return ' This install asks for them, which no config file can show took effect.';
-  if (read?.sessionGuards === 'off') return ' This install asks for none of them.';
-  if (read?.sessionGuards !== 'unknown') return '';
+  if (read?.sessionGuards === 'on') return { state: 'on', clause: ' This install asks for them, which no config file can show took effect.' };
+  if (read?.sessionGuards === 'off') return { state: 'off', clause: ' This install asks for none of them.' };
+  if (read?.sessionGuards !== 'unknown') return { state: null, clause: '' };
   const files = (Array.isArray(read.unread) ? read.unread : []).map(({ file }) => file).filter((file) => typeof file === 'string');
-  return ` Its config ${files.length ? files.join(', ') : 'files'} could not be read, so whether this install asks for them is unknown.`;
+  return { state: 'unknown', clause: ` Its config ${files.length ? files.join(', ') : 'files'} could not be read, so whether this install asks for them is unknown.` };
+}
+
+// The blocking scripts of this plugin's hooks.json, as { event, script } in the order it lists them: each hook of an
+// event whose exit 2 refuses what it runs on (lib/hook-result.mjs canBlock). Null when the file cannot be read, so a
+// caller names no script rather than a list it did not read.
+function blockingScripts() {
+  try {
+    const { hooks } = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'));
+    return Object.entries(hooks).filter(([event]) => canBlock(event)).flatMap(([event, groups]) => groups.flatMap((group) =>
+      group.hooks.map((hook) => /\/scripts\/([\w-]+\.mjs)\b/u.exec(hook.command)?.[1]).filter(Boolean).map((script) => ({ event, script }))));
+  } catch {
+    return null;
+  }
+}
+
+// Each host's route registry (`capabilities.guardRoutes.registry`, a module URL), loaded once with this file: it exports
+// `GUARDS`, the rows a default install routes, and `SESSION_GUARDS`, the rows an install that asks for the session
+// guards routes once its setup registered, each `{ event, script }`. The adapter names the module and imports nothing
+// of it, since an adapter imports only leaf modules (test/host-coupling.test.mjs). A registry that cannot load is
+// null, and its host's warning names no script.
+const REGISTRIES = new Map();
+for (const href of new Set(HOSTS.map((host) => host.capabilities?.guardRoutes?.registry).filter((each) => typeof each === 'string'))) {
+  try {
+    REGISTRIES.set(href, await import(href));
+  } catch {
+    REGISTRIES.set(href, null);
+  }
+}
+
+// The blocking scripts of hooks.json no route of `host` runs on an install in `state`, in hooks.json's order, each
+// named once: a default install, and one whose option could not be read, against `GUARDS`; one that asks, against
+// `SESSION_GUARDS`, the most it can route. A script the adapter lists in `guardRoutes.standIns` runs through a stand-in
+// of its own, never refuses there, and is no guard that does not run. Null for a host with no registry, or one that
+// did not load, so its warning stays as it was.
+export function unroutedGuards(host, state, { scripts = blockingScripts() } = {}) {
+  const routes = host.capabilities?.guardRoutes;
+  const registry = typeof routes?.registry === 'string' ? REGISTRIES.get(routes.registry) : routes?.registry;
+  const rows = state === 'on' ? registry?.SESSION_GUARDS : registry?.GUARDS;
+  if (!Array.isArray(rows) || !Array.isArray(scripts)) return null;
+  const standIns = new Set(Array.isArray(routes.standIns) ? routes.standIns : []);
+  const routed = ({ event, script }) => rows.some((row) => row?.event === event && row?.script === script);
+  return [...new Set(scripts.filter((each) => !standIns.has(each.script) && !routed(each)).map(({ script }) => script))];
+}
+
+// The sentence naming those scripts, worded for what the install asks for: none names a script that runs.
+const UNROUTED_LEAD = {
+  off: 'The guards that do not run on it',
+  on: 'The guards that do not run on it even once its setup registered',
+  unknown: 'The guards that do not run on it without that option',
+};
+function unroutedSentence(host, state) {
+  const scripts = state ? unroutedGuards(host, state) : null;
+  return scripts?.length ? ` ${UNROUTED_LEAD[state]}: ${scripts.join(', ')}.` : '';
+}
+
+// How the warning ends, by what the install asks for (the product-manager ruling, docs/working-agreement.md § Where to
+// work). Every ending keeps the worktree half. An install that asks for the guards, or whose answer could not be read,
+// is told the merge gate decides, and what it refuses on this host; it is never told a merge is permitted or a guard
+// runs. A default install, a host with no reader, and one whose reader threw keep the ending it always had.
+function warningEnding(state, doc) {
+  if (state === 'on' || state === 'unknown') {
+    return 'Work there only in a task worktree, and merge from it only when `aidrian pr auto-merge --check --json` permits that pull request, ' +
+      `which it refuses on this host unless a guard of a registered setup judged a call of that session lately (${doc})`;
+  }
+  return `Work there only in a task worktree, and never merge from it (${doc})`;
 }
 
 // The warnings for each host its setup probe finds set up here whose adapter says no guard holds its sessions
 // (`capabilities.unguarded`, { what, doc }), whether a tracker is on or not. The probe reads files alone, so the check
-// gives one answer whichever host's shell runs it, and the clause between the two says what that install asks for.
+// gives one answer whichever host's shell runs it; the clause after `what` says what that install asks for, the next
+// sentence names each guard of hooks.json its routes leave unrun on such an install, and the ending follows from both.
 export function unguardedWarnings({ env = process.env, hosts = HOSTS, root } = {}) {
   return hosts.filter((host) => typeof host.capabilities?.unguarded?.what === 'string' && probedSetUp(host, { env, root }))
-    .map((host) => `${host.name} is set up here, and ${host.capabilities.unguarded.what}.${guardsAsked(host, { env, root })} ` +
-      `Work there only in a task worktree, and never merge from it (${host.capabilities.unguarded.doc})`);
+    .map((host) => {
+      const { state, clause } = guardsAsked(host, { env, root });
+      return `${host.name} is set up here, and ${host.capabilities.unguarded.what}.${clause}${unroutedSentence(host, state)} ` +
+        warningEnding(state, host.capabilities.unguarded.doc);
+    });
 }
 
 // The warnings naming the plugin entries a host's own config files order after this plugin's, for each host its setup

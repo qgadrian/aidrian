@@ -65,18 +65,20 @@
 //      command in its refusal while full autonomy is on, once the bot passed the head, and waiting for the bot while its
 //      pass is pending (round-cap-filed.mjs BOT_WAIT), never for a bot unset or a review of the head that did not pass;
 //      neither while an acceptance on record is held against the body at the head, read under the trail's policies.
-//      Under full autonomy too, a table acceptance above low that holds the merge on a `received` or `round_limit` head
-//      passes once the residuals `aidrian pr file-residuals` recorded for that head stand, read again
+//      Under full autonomy, or with it off under the team's github.autoMerge.allow on both branches (full-autonomy.mjs
+//      residualConsent, which only these two stand-ins read), a table acceptance above low that holds the merge on a
+//      `received` or `round_limit` head passes once the residuals `aidrian pr file-residuals` recorded for that head stand, read again
 //      (lib/review/residual-filed.mjs residualStands): each medium at its peak and no security finding, the bot's pass
 //      of the head, no decision record or ADR changed, the fresh product-manager judge's acceptance proven from the
 //      dispatch log and its final report, every other acceptance, the follow-up issue, its label, and the comment. It names them for every
 //      reader after it (`covered`), the round cap's stand-in included, and `substitutes` lists it. With none recorded
-//      and full autonomy on, the refusal names `aidrian pr file-residuals <PR> --brief` (residualRoute), only while no
+//      and that consent on, the refusal names `aidrian pr file-residuals <PR> --brief` (residualRoute), only while no
 //      brief was issued for the head and what the writer checks first holds, and waits for the bot while its pass is
 //      pending (residualWait).
 //      A security finding of medium or lower at its peak passes the same way on an entry of its own, `security-filed`,
 //      recorded with `--security` and routed first: a security-engineer judge, a citation found in the head's tree, no
-//      file of a security flow, and the issue's `security` label too.
+//      file of a security flow, and the issue's `security` label too; a security finding held only for being open at the
+//      round cap takes full autonomy itself, as the cap's own stand-in does. A high or critical finding never passes.
 //      A `none_needed` outcome on exactly that head counts only by pr-auto-merge-docs.mjs noneNeededProblems: its plan
 //      reasons are exactly "only files that cannot change behaviour", at depth `none`; `github.autoMerge.unreviewedPaths` is a non-empty
 //      list with no error on both the default branch and the base, and names every changed file on each, as the whole path
@@ -164,7 +166,7 @@ import { countedFor, humanMerge } from './review/settled-bot.mjs';
 import { foreignRecordWhy, owed, sameCommit, withOwnRecords } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
-import { resolveFullAutonomy } from './full-autonomy.mjs';
+import { residualConsent, resolveFullAutonomy } from './full-autonomy.mjs';
 import { capIssue, fileableAtCap, fileCommand, filedFor, filedStands, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
 import { issueAsk } from './review/security-filed.mjs';
 import { briefTaken, heldAt, residualFor, residualRoute, residualsAt, residualWait, STAND_INS, standInsCover, standProblem } from './review/residual-filed.mjs';
@@ -1552,6 +1554,13 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // fails never turns the capped refusal into an error, and a recorded filing leaves the judge's waiver its turn.
       let autonomy = null;
       const autonomyOn = () => (autonomy ??= resolveFullAutonomy({ project, policies, base: pr.base })).on;
+      // The consent the residual and security stand-ins rest on (full-autonomy.mjs residualConsent): full autonomy, or the
+      // team's github.autoMerge.allow on both branches as the policies above read it. Only those two stand-ins read it.
+      let residualOk = null;
+      const consentOn = () => {
+        autonomyOn();
+        return (residualOk ??= residualConsent({ autonomy, policies, base: pr.base })).on;
+      };
       // What the stand-in decides on: the review trail, and the branch policies that trail gives, as the merge guard
       // reads them (review/round-cap-filed.mjs readMerge), read afresh when it gives none, never the policies read before
       // it, so a policy the team changed on the same base in between, full autonomy turned off or a sign-off required,
@@ -1587,7 +1596,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           fallen = true;
           return `${before}, and the ${noun} filed for it cannot stand in for the Human: ${why}`;
         };
-        if (!autonomyOn()) problem = cannot(`full autonomy is off (${autonomy.why})`);
+        if (!consentOn()) problem = cannot(residualOk.why);
         else {
           const at = standInReads();
           if (at.error) return fail(at.error);
@@ -1606,7 +1615,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         }
       }
       const unfiled = fallen ? undefined : kinds.find((kind) => !standing.includes(kind));
-      if (unfiled && !briefTaken(state, pr.head, session, unfiled) && residualsAt(state, pr.head, unfiled).ok && autonomyOn()) {
+      if (unfiled && !briefTaken(state, pr.head, session, unfiled) && residualsAt(state, pr.head, unfiled).ok && consentOn()) {
         // No brief issued for findings the stand-in may take: the refusal names the route, so a run files them instead of
         // parking the merge, but only once what the writer checks first holds, under the trail's policies (standProblem):
         // while the review bot's pass of the head is pending, the route waits for it, and a filing the writer would refuse

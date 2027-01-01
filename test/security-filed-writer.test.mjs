@@ -13,7 +13,7 @@ import { SUBSTITUTE_LABEL } from '../plugins/aidrian/lib/review/round-cap-filed.
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { fileResiduals, gitReads, received, refuseAll, standIn, tableAccepted } from './residual-filed-fixture.mjs';
-import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
+import { BOT, capped, finding, optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
 import { answerHead, answering, CITATION, fixedText, ISSUE, lateLow, secure, SECURITY_JUDGE } from './security-filed-fixture.mjs';
 
 const BRIEF = ['--security', '--brief'];
@@ -85,7 +85,7 @@ test('no brief is spent where the stand-in could not be recorded: no bot, full a
   const r = repo(t, team());
   for (const [name, { text = r.text, enabled = true, findings = [lateLow()] }, pattern] of [
     ['no review bot', { text: unbotted }, /no review bot is set/u],
-    ['full autonomy off', { enabled: false }, /full autonomy is off/u],
+    ['full autonomy off and the team\'s auto-merge off', { enabled: false, text: JSON.stringify(team({ github: { ...CHECKS, autoMerge: { ...TEAM, allow: false }, reviewer: BOT } })) }, /full autonomy is off \(.*\), and the team does not allow auto-merge/u],
     ['a security flow`s file, by the policies the trail gives, which this checkout lacks', { text: flowed }, /finding R2-1 is in a file of security flow data-security/u],
     ['a file gone at the head', { findings: [lateLow('R2-1', { file: 'src/gone.js' })] }, /the file of finding R2-1 is no regular file at this head/u],
     ['a high finding', { findings: [lateLow('R2-1', { severity: 'high' })] }, /R2-1 was high at its peak/u],
@@ -139,4 +139,34 @@ test('two kinds reserved in the same second on one head are two entries when two
   const base = { residualBriefs: [{ head: HEAD, at }] };
   keepStandIns(base, { residualBriefs: [{ kind: 'security-filed', head: HEAD, at, session: 's' }] });
   assert.deepEqual(base.residualBriefs, [{ head: HEAD, at }, { kind: 'security-filed', head: HEAD, at, session: 's' }]);
+});
+
+// The ruling of the merge-gate quorum (lesson 036115f1): with full autonomy off, the team's github.autoMerge.allow is the
+// consent the security stand-in rests on, and every other floor of it holds as before.
+test('with full autonomy off, the team`s auto-merge consent backs the security stand-in, and no other floor moves', async (t) => {
+  answerHead(t);
+  const unautonomous = () => team({ autonomy: { full: { allow: false } } });
+  // A late low marked security: the brief is issued, to one fresh security-engineer.
+  const r = repo(t, unautonomous());
+  r.record(received([lateLow()]));
+  const { out } = await fileResiduals(t, optIn(r, false), BRIEF, { trail: passedTrail(r) });
+  assert.equal(out.status, 'brief');
+  assert.match(out.next, /dispatch one fresh `security-engineer`/u);
+  const flows = { 'data-security': { files: ['src/a.js'], invariants: [{ id: 'd1', text: 'no row of another tenant' }] } };
+  for (const [name, { config = unautonomous(), record }, pattern] of [
+    // A finding in a file a security flow selects stays with the Human.
+    ['a security flow`s file', { config: team({ autonomy: { full: { allow: false } }, review: { record: 'local', flows } }), record: received([lateLow()]) }, /finding R2-1 is in a file of security flow data-security/u],
+    // A security finding held only for being open at the round cap is the cap stand-in's, which full autonomy alone backs.
+    ['a security finding open at the round cap', { record: capped([finding('R2-1', 'medium', { security: true, body: 'What it breaks.' })]) }, /R2-1 was left open at the round cap, which only full autonomy's stand-in files, and full autonomy is off/u],
+  ]) {
+    const s = repo(t, config);
+    s.record(record);
+    await assert.rejects(fileResiduals(t, optIn(s, false), BRIEF, { trail: trailOf(s.text) }), pattern, name);
+    assert.equal(recordOf(s).residualBriefs, undefined, `${name}: no brief recorded`);
+  }
+  // The same cap finding under full autonomy takes the route it always did.
+  const capOn = repo(t, team());
+  capOn.record(capped([finding('R2-1', 'medium', { security: true, body: 'What it breaks.' })]));
+  const { out: capped_ } = await fileResiduals(t, optIn(capOn, true), BRIEF, { trail: passedTrail(capOn) });
+  assert.equal(capped_.status, 'brief');
 });

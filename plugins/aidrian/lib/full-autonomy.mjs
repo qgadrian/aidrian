@@ -3,7 +3,8 @@
 // waiver's `allow` is (review/waiver.mjs waiverGate); and this machine's `autonomy.full` in the main checkout's local
 // file (project.mjs localFullAutonomy), which, left unset, follows the team's `solo` (config-local.mjs machineSwitch).
 // With both on, a recorded check stands in for the Human at a floor that reads it: the round cap's
-// (review/round-cap-filed.mjs), residuals above low and security findings (review/residual-filed.mjs), and a decision
+// (review/round-cap-filed.mjs), residuals above low and security findings (review/residual-filed.mjs), which the team's
+// github.autoMerge.allow also backs with full autonomy off (residualConsent), and a decision
 // domain's pause (decisions-cli.mjs pastPause). It also lets a background continuation start a project run
 // (project-unattended-start.mjs). Later releases cover the other floors (docs/config.md#full-autonomy).
 // Deterministic: the verdict comes from config and git, no model.
@@ -11,7 +12,7 @@
 import { machineSwitch } from './config-local.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { knownPrefix } from './git.mjs';
-import { branchPolicies, pointerProblem, soloOn } from './pr-auto-merge.mjs';
+import { branchPolicies, pointerProblem, refusingBranches, soloOn } from './pr-auto-merge.mjs';
 import { localRefSolo, originOf } from './solo.mjs';
 
 // The branches whose config does not commit `autonomy.full.allow` true, the default branch first, each once: empty when
@@ -56,6 +57,26 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
   const how = local === 'on' ? `this machine's autonomy.full is on in ${file}` : 'this machine leaves autonomy.full unset, and the team runs the project solo';
   const where = branch === read.main ? read.main : `${read.main} and ${branch}`;
   return { on: true, reason: null, why: `the team allows it (autonomy.full.allow on ${where}), and ${how}` };
+}
+
+// The consent the residual and security stand-ins (review/residual-filed.mjs) rest on, docs/config.md#the-residual-floor:
+// { on, by, why }. Full autonomy on (`autonomy`, resolveFullAutonomy's answer) is one, `by` "autonomy". With it off, the
+// team's `github.autoMerge.allow`, committed true on the default branch and on `base` as `policies` (branchPolicies' or
+// the trail's) read them, with both branches' pointer files reading strictly (pointerProblem), is the other, `by`
+// "auto-merge": the same switch the gate's own `allow` reads, so no new opt-in and no machine file. Only these two stand-ins
+// read it; the round cap's stand-in, the unattended waiver, and a decision domain's pause still ask for full autonomy.
+// `why` says which consent holds, or why neither does.
+export function residualConsent({ autonomy, policies, base = null }) {
+  if (autonomy?.on) return { on: true, by: 'autonomy', why: autonomy.why };
+  const off = `full autonomy is off (${autonomy?.why ?? 'it was not read'})`;
+  if (!policies?.policy || !policies?.basePolicy) return { on: false, by: null, why: `${off}, and the team's github.autoMerge.allow was not read` };
+  const branch = base ?? policies.main;
+  const pointer = pointerProblem(policies, branch);
+  if (pointer) return { on: false, by: null, why: `${off}, and the team's github.autoMerge.allow could not be read (${pointer})` };
+  const refusing = refusingBranches(policies, branch, 'autoMerge');
+  if (refusing.length) return { on: false, by: null, why: `${off}, and the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')})` };
+  const where = branch === policies.main ? policies.main : `${policies.main} and ${branch}`;
+  return { on: true, by: 'auto-merge', why: `the team allows auto-merge (github.autoMerge.allow on ${where}), which stands in for full autonomy on this route` };
 }
 
 // The line `aidrian project preflight` prints while full autonomy is on for `project` (resolveFullAutonomy, with the

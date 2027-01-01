@@ -728,8 +728,8 @@ no further read of GitHub. A check that refuses several things gives each its ow
 - `closes` and `trust`: each other issue the merge would close, and, in a session no Human attends, each flow whose sign-off is still owed.
   In every session, `trust` also names a [settled bot answer](review.md#rounds) the record holds for the head.
 
-On a refusal of the review check that full autonomy may answer in the Human's place, `--json` adds `route`, what a run
-does next: `{ "kind", "command" }`, with `kind` one of `file-residuals` ([The residual floor](#the-residual-floor), and with
+On a refusal of the review check that full autonomy, or for `file-residuals` [its consent](#the-consent-of-the-residual-and-security-floors),
+may answer in the Human's place, `--json` adds `route`, what a run does next: `{ "kind", "command" }`, with `kind` one of `file-residuals` ([The residual floor](#the-residual-floor), and with
 `--security` in its command [the security floor](#the-security-floor)),
 `file-findings` ([The round cap floor](#the-round-cap-floor)), and `await-bot`, while the review bot's pass of the head is
 pending. `command` is the command to run, with `--repo` when a remote of the checkout names another repository; the one of
@@ -1095,6 +1095,9 @@ Full autonomy is one opt-in, with two switches, for a project that runs with no 
 With both on, a recorded check stands in for the Human at each floor in the table below that reads it, each
 substitute recorded and decided by code from records, never by a model's word alone.
 The table says which floors read it; every other floor waits on the Human as it does with full autonomy off.
+Two of them, [the residual floor](#the-residual-floor) and [the security floor](#the-security-floor), also take the
+team's `github.autoMerge.allow` as their consent while full autonomy is off
+([The consent of the residual and security floors](#the-consent-of-the-residual-and-security-floors)).
 
 ### Turn on full autonomy
 
@@ -1138,8 +1141,8 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 
 | Floor | What stands in for the Human |
 | --- | --- |
-| A security finding at the merge gate or the round cap, in this release | Each `medium` or lower at its peak and in no file of a security flow, filed as a follow-up issue labelled `security`, and a fresh `security-engineer` judge's word that it is acceptable, with a citation the command finds in the head's code, that `aidrian pr file-residuals --security` records, then the merge ([below](#the-security-floor)). No verdict calls a finding fixed, and a high or critical one still waits. |
-| A table acceptance above `low`, in this release | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high or critical finding still waits, and a security finding is the row above's. |
+| A security finding at the merge gate or the round cap, in this release; at the merge gate, also with full autonomy off under the team's `github.autoMerge.allow` | Each `medium` or lower at its peak and in no file of a security flow, filed as a follow-up issue labelled `security`, and a fresh `security-engineer` judge's word that it is acceptable, with a citation the command finds in the head's code, that `aidrian pr file-residuals --security` records, then the merge ([below](#the-security-floor)). No verdict calls a finding fixed, and a high or critical one still waits. |
+| A table acceptance above `low`, in this release; also with full autonomy off under the team's `github.autoMerge.allow` | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high or critical finding still waits, and a security finding is the row above's. |
 | The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high or critical finding still waits, and so does a security finding the row of security findings does not cover. |
 | A fix pushed past the round cap, in this release | None: one closing round reviews it, with no question ([below](#the-closing-round)). What that round leaves open meets the rows above. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
@@ -1299,7 +1302,8 @@ and [the round cap floor](#the-round-cap-floor), [the residual floor](#the-resid
 ### The residual floor
 
 A finding above `low` that the review step's disposition table accepted on its reviewer's own axes holds the merge for
-the Human ([Findings one by one](review.md#findings-one-by-one)). With full autonomy on, `lib/review/residual-filed.mjs`
+the Human ([Findings one by one](review.md#findings-one-by-one)). With full autonomy on, or with it off under the team's
+`github.autoMerge.allow` ([its consent](#the-consent-of-the-residual-and-security-floors)), `lib/review/residual-filed.mjs`
 stands in for that answer when the session that owns the pull request files those residuals as one follow-up issue and
 a fresh `product-manager` judge accepts each of them. Two runs of `aidrian pr file-residuals <PR>` record it:
 
@@ -1347,7 +1351,8 @@ The second run records the stand-in only when all of these hold on the pull requ
   the merge, security findings aside, is a table acceptance with an id, a title, a file, and a description, `medium` at
   its peak. Every `high` or `critical` stays the Human's. A security finding, marked, of a security pass, the security
   reviewer's, or a late `low` marked security, is [the security floor](#the-security-floor)'s;
-- full autonomy is on, the review bot is set on both branches and passed the exact head on GitHub, the Human owes
+- full autonomy is on, or [its consent](#the-consent-of-the-residual-and-security-floors) holds, the review bot is set
+  on both branches and passed the exact head on GitHub, the Human owes
   no sign-off on the head, as for [the round cap](#the-round-cap-floor), and no other acceptance holds the merge, one
   the security floor may stand for aside;
 - the pull request changes no decision record: none of the base commit's, and none that holds a marker at the head, so
@@ -1375,13 +1380,13 @@ verdict_sha256, judge, comment, by, session, at }` entry in the review record's 
 comment that fails records nothing. A subagent never runs either form ([Bash rules](hooks.md#bash-rules)).
 
 `aidrian pr auto-merge --check` takes the entry only for its head, and only after reading all of it again: the
-residuals and the record's hash, recomputed; full autonomy, the bot's pass, the sign-offs, and every other acceptance
+residuals and the record's hash, recomputed; the consent, full autonomy or the team's auto-merge, the bot's pass, the sign-offs, and every other acceptance
 under both branches' policies as the review trail gives them; the brief; the base's decision records when the base
 moved; the judge's recorded answer; the dispatch log with the verdict the entry holds; the issue and its label; and the comment. Its line names
 `residual-filed` and `--json` gives it in `substitutes`. The merge guard reads it the same way at the round cap, where
 it covers the table acceptances it names so [the round cap's stand-in](#the-round-cap-floor) may file the rest, and on
 a `received` head for a session no Human attends, which waits for the Human while the step holds any finding for them
-that no standing entry covers, a missing or stale one included. A new head voids it. With full autonomy off it stands
+that no standing entry covers, a missing or stale one included. A new head voids it. With neither consent on it stands
 for nothing. With none recorded, no brief of the head printed or reserved by another session, and the residuals qualifying, the gate's refusal names
 `aidrian pr file-residuals <PR> --brief` only once what the writer checks first holds, as the `route` `file-residuals`,
 and while the bot's pass of the head is pending the `route` is `await-bot` instead, on a `received` head as at the cap.
@@ -1390,10 +1395,32 @@ A project run takes at most 3 merges on it, counted under the ledger's lock from
 `residual-filed`, a budget of its own beside the waiver's 3 waived merges; a merge past it refuses. At the round cap,
 its row and the cap's are written in one locked write, so a ledger with room for one writes neither.
 
+### The consent of the residual and security floors
+
+[The residual floor](#the-residual-floor) and [the security floor](#the-security-floor) stand in for the Human's answer
+on a finding the review already accepted or a security engineer will rule on, filed as a follow-up issue, so a merge of
+a clean pull request does not wait on the Human for it. Either of two consents backs them:
+
+- full autonomy, on as [above](#turn-on-full-autonomy); or
+- with full autonomy off, the team's `github.autoMerge.allow`, committed true on the default branch and on the pull
+  request's base, read on GitHub as the gate's own `allow` is, with each branch's pointer file reading strictly. It is
+  the switch a team already sets to let the gate merge at all, so no other opt-in is read, and no machine file.
+
+`residualConsent` in `lib/full-autonomy.mjs` is the one reader, `{ on, by, why }`, `by` `autonomy` or `auto-merge`.
+Under either, every check of both floors holds as written: every `high` or `critical` finding stays the Human's, and no
+setting moves that line; no finding in a file of a security flow; one fresh judge, a `product-manager` or a
+`security-engineer`, never an agent that reviewed or wrote the change; the review bot's pass of the exact head; the
+follow-up issue; and a security finding no security engineer ruled on still holds. Nothing else full autonomy backs
+reads this consent: [the round cap floor](#the-round-cap-floor), a security finding open at the round cap, the
+[unattended waiver](#unattended-waiver), the [closing round](#the-closing-round), and a decision domain's pause still
+ask for full autonomy. The comment the stand-in posts names no consent; one posted by an earlier release, which named
+full autonomy, still stands for the entry recorded then.
+
 ### The security floor
 
-A security finding no fix closed holds the merge for the Human whatever its severity. With full autonomy on, the same
-command with `--security` stands in for that answer: `aidrian pr file-residuals <PR> --security --brief`, then
+A security finding no fix closed holds the merge for the Human whatever its severity. With full autonomy on, or with it
+off under the team's `github.autoMerge.allow` ([its consent](#the-consent-of-the-residual-and-security-floors)), the
+same command with `--security` stands in for that answer: `aidrian pr file-residuals <PR> --security --brief`, then
 `aidrian pr file-residuals <PR> --security --issue <issue> --judge <agent id> --verdict-file <file>`. It works as
 [the residual floor](#the-residual-floor) does, each step, check, and refusal of it, with these differences:
 
@@ -1402,7 +1429,8 @@ command with `--security` stands in for that answer: `aidrian pr file-residuals 
   line of the body that was marked security since, on a review that received its result; and one still open at the round
   cap. A finding rated `high` or `critical` in any round, or with a severity of no known word, stays the Human's. So does
   a body acceptance marked since on a head at the round cap. At the cap it spends no judge while [the round
-  cap's stand-in](#the-round-cap-floor) could not file the rest.
+  cap's stand-in](#the-round-cap-floor) could not file the rest, and a finding held only for being open at the cap,
+  which nothing accepted, takes full autonomy itself: the team's auto-merge consent never files it.
 - It takes none in a file a security flow selects, under the config of the default branch or of the pull request's base,
   each read on GitHub, never the branch's copy: a flow whose sign-off class is security, whoever signs it. Where the
   files alone cannot tell, because a flow selects by added lines, a plan command may select one, or the pull request

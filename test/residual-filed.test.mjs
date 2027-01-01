@@ -25,7 +25,7 @@ import { check as findingsFiled, RESIDUAL_REASON } from '../plugins/aidrian/lib/
 import { CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { runFixture } from './project-start-fixture.mjs';
 import { acceptAll, BASE_OID, ENV, fileResiduals, IDS, ISSUE, judged, JUDGE, received, RESIDUALS, SESSION, sha256, standIn, T0, tableAccepted } from './residual-filed-fixture.mjs';
-import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
+import { BOT, optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
 
 const stateOf = (edit) => {
   const state = emptyState(7, 'acme/notes');
@@ -236,9 +236,11 @@ test('the judge brief`s row carries main_thread as the owed row stamps it: the m
 test('aidrian pr file-residuals refuses, and records nothing, wherever the Human still decides', async (t) => {
   const r = repo(t, team());
   const unbotted = JSON.stringify(team({ github: { ...CHECKS, autoMerge: TEAM, reviewer: null } }));
+  // Neither consent: full autonomy off on this machine, and the team's auto-merge off on the branches the trail gives.
+  const unmerged = JSON.stringify(team({ github: { ...CHECKS, autoMerge: { ...TEAM, allow: false }, reviewer: BOT } }));
   const changes = (file, changeType = 'MODIFIED') => trailOf(r.text, { files: [{ path: file, changeType }, { path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 2 });
   for (const [name, { enabled = true, findings = RESIDUALS, trail = null, host } = {}, pattern] of [
-    ['full autonomy off', { enabled: false }, /full autonomy is off/u],
+    ['full autonomy off and the team\'s auto-merge off', { enabled: false, trail: trailOf(unmerged, { comments: [] }) }, /full autonomy is off \(.*\), and the team does not allow auto-merge \(github\.autoMerge\.allow on main\)/u],
     ['no review bot set', { trail: trailOf(unbotted, { comments: [] }) }, /no review bot is set/u],
     ['a high residual', { findings: [tableAccepted('R2-1', 'high')] }, /finding R2-1 is a security finding|was high/u],
     ['a residual whose description a copy withheld', { findings: [tableAccepted('R2-1', 'medium', { body: undefined })] }, /holds no body of finding R2-1, so no judge can weigh it/u],
@@ -287,4 +289,30 @@ test('a project run takes at most RESIDUAL_MERGES pull requests on the residual 
   assert.equal(fx.rows().filter((row) => row.event === 'substituted').length, 4);
   // The round cap's stand-in keeps no budget of its own.
   assert.equal(substitutedRow({ home: fx.project, run: 'launch', pr: 5, head: HEAD, substitute: { ...substitute(5), kind: 'round-cap-filed' } }), null);
+});
+
+// The ruling of the merge-gate quorum (lesson 036115f1): with full autonomy off, the team's github.autoMerge.allow on both
+// branches is the consent this route rests on, and nothing else of the stand-in changes.
+test('with full autonomy off, the team\'s auto-merge consent lets the residual stand-in issue its brief and record, and nothing else', async (t) => {
+  const r = repo(t, team({ autonomy: { full: { allow: false } } }));
+  r.record(received());
+  const off = optIn(r, false);
+  const { out } = await fileResiduals(t, off, ['--brief'], { trail: passedTrail(r) });
+  assert.equal(out.status, 'brief');
+  assert.match(out.next, /dispatch one fresh `product-manager`/u, 'the judge is still one fresh product-manager');
+  assert.ok(briefFor(readLocalState(r.project, 7), HEAD), 'the brief is reserved as under full autonomy');
+  // The same floors still hold with that consent: a high residual, and no bot pass of the head.
+  // High and critical stay the Human's under either kind of the stand-in: no setting moves that floor.
+  for (const [name, { findings = RESIDUALS, passed = true, args = ['--brief'] }, pattern] of [
+    ['a high residual', { findings: [tableAccepted('R2-1', 'high')] }, /is a security finding|was high/u],
+    ['a high residual, as a security finding', { findings: [tableAccepted('R2-1', 'high')], args: ['--security', '--brief'] }, /R2-1 was high at its peak/u],
+    ['a critical residual', { findings: [tableAccepted('R2-1', 'critical')] }, /is a security finding|was critical/u],
+    ['a critical residual, as a security finding', { findings: [tableAccepted('R2-1', 'critical')], args: ['--security', '--brief'] }, /R2-1 was critical at its peak/u],
+    ['no pass of the review bot', { passed: false }, /never stands in for the review bot/u],
+  ]) {
+    const s = repo(t, team({ autonomy: { full: { allow: false } } }));
+    s.record(received(findings));
+    await assert.rejects(fileResiduals(t, optIn(s, false), args, { trail: passed ? passedTrail(s) : trailOf(s.text, { comments: [] }) }), pattern, name);
+    assert.equal(readLocalState(s.project, 7).residualBriefs, undefined, `${name}: no brief recorded`);
+  }
 });

@@ -1901,10 +1901,13 @@ test('items prints for each open item a question and labels that record on the f
       if (command.includes("'<why>'")) {
         const reason = 'it\'s "fine"; $HOME & `x` | *';
         const quoted = `'${reason.replaceAll("'", "'\\''")}'`;
+        // process-proof: only a real POSIX shell shows how the Human's pasted line splits into the CLI's arguments.
         const argv = (line) => execFileSync('sh', ['-c', `set -- ${line}; printf '%s\\0' "$@"`], { cwd: r.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').slice(3, -1);
+        // process-proof: the shell splits the line with the whole quoted placeholder replaced into one reason argument.
         const whole = argv(command.replace("'<why>'", quoted));
         assert.equal(whole[whole.indexOf('--reason') + 1], reason, `the whole quoted placeholder replaced: ${command}`);
         let inner;
+        // process-proof: the shell splits the line with a value put inside the printed quotes some other way, or fails.
         try { inner = argv(command.replace('<why>', quoted)); } catch { inner = null; }
         assert.notDeepEqual(inner, whole, 'a value put inside the printed quotes is not the same argument');
         const answered = run(t, r, whole, {}, { env: {} });

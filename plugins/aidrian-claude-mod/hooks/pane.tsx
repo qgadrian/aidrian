@@ -4,8 +4,8 @@ import type { EngineInterface, On, PluginOptions, SessionMeasureInput } from 'cl
 import type { AgentRow, Effort, Issue, Repo, SharedLimit, SnapshotResult, Usage } from '../types'
 import { bandSegments, changeRows, changesHeading, COLORS, displayText, noticeOf, ticketRows, ticketsOf, ticketsSummary } from '../lib/format.mjs'
 import type { Part, Row, Segment } from '../lib/format.mjs'
-import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
-import { cacheTone, cacheWords } from '../lib/cache-clock.mjs'
+import { agentRowParts, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
+import { cacheTone, cacheTtlOf, cacheWords } from '../lib/cache-clock.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
 import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot, publishable, sharesNow, usableLimits } from '../lib/snapshot-client.mjs'
 

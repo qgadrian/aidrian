@@ -5,7 +5,6 @@ export type Issue = { key: string; title: string; status: string; url: string }
 export type Repo = { label: string; isWorktree: boolean; isDirty: boolean }
 
 export function issueOf(key: string, content: unknown): Issue | null
-export function cacheTtlOf(tail: unknown): number | null
 export function passResponse<C extends { kind: string }, R extends { usage: unknown }>(
   stream: AsyncIterable<C> & { readonly result: Promise<R> },
   onResponse: () => Promise<unknown>,

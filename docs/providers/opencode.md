@@ -2001,7 +2001,7 @@ Knowledge ━─────────────── 4%
 Work      ━━━━━━━━━━────── 64%
 Chat      ━━━━──────────── 23%
 230.3K / 1M tokens · 769.7K free
-99.7% cached · TTL unknown
+99.7% cached · 42m left
 ```
 
 Each row groups OpenCode's own context buckets, in that fixed order: `System` is the model system
@@ -2071,16 +2071,53 @@ is on, the scrollable cockpit (**Aidrian: Open cockpit**, `/cockpit`) opens with
 then lists every bucket on its own, largest first, with its tokens and share, such as
 `Compaction summary 67.3K · 60%`. A bucket no release of this plugin names is listed by its own id.
 
-OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
-rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. The reading
-shares a row with the cache percentage, as `99.7% cached · TTL unknown`, and with the context
-gauge in a running agent row. If the
-provider's policy is known, set `cacheTtlSeconds` alongside `binary`, with separate `root` and
-`child` maps keyed by OpenCode provider ID. For example, `"cacheTtlSeconds": {"root": {"anthropic":
-3600}, "child": {"anthropic": 300}}` sets estimates for a setup confirmed to use those lifetimes.
-These settings do not change provider caching. Use them only when the policy is consistent for
-that provider and session type. The countdown is estimated from the request start of the latest
-measured cache hit or write; it warns at 25%, turns red at 10% and shows cold at expiry.
+OpenCode reports cache hits and writes without their lifetime: the `claude-agent` provider keeps
+only `tokens.cache: {read, write}` and drops Claude's one-hour and five-minute split. The sidebar and
+running agent rows show the countdown to the end of the latest measured cache hit or write, on the row
+with the cache percentage, as `99.7% cached · 42m left`, and beside the context gauge in a running
+agent row. It warns at 25%, turns red at 10% and shows cold at expiry.
+
+On Claude the lifetime is measured, with no model call. The provider stores each reply's Claude
+session and transcript row on the reply's text, tool and reasoning parts as `native`. The TUI's live
+copy of a reply keeps it on tool and reasoning parts only: in OpenCode 2.7.0 its handler for a finished
+text part returns before it copies `native`, and the reply's own `native` holds only the rate limit.
+So a reply whose live copy names no row, such as a text-only answer, is read back once from the server
+with the plugin client's `session.message.get`, whose stored copy names the row on its text part too.
+Every clock showing that reply, such as the sidebar and the detailed cockpit, shares the one read in
+flight, so they never disagree; a failed read is dropped and tried again at the next ask.
+A failed read says `stored reply unreadable`, and a stored copy that still names none
+`reply names no transcript row`. The cockpit then finds that session's `<session>.jsonl` under
+`projects/` of each Claude config folder:
+`$CLAUDE_CONFIG_DIR`, then `~/.claude`, then any listed in `claudeConfigDirs` alongside `binary`, such
+as `"claudeConfigDirs": ["~/.claude-work"]`, for a provider that rotates accounts through
+`CLAUDE_CONFIG_DIR`. The lifetime is the bucket that request wrote tokens to, which is what the server
+did, else the `promptCacheRequested` it asked for, read from the rows of that reply's own request and
+never from the last row. Each read, once per new measured reply and on **Refresh cockpit** and never on
+the five-second clock, searches every copy of the session's transcript in that folder order, and
+remembers no path between reads; of each copy only the last 64 KB is read. When those 64 KB hold no
+written bucket for the request, because the reply is further back or the row with the write was cut,
+one read of the last megabyte comes before the requested value is taken.
+A subagent's row reads its own session's transcript. OpenCode subagents on Claude are separate SDK
+conversations and ask for one hour, like the root: the five-minute lifetime belongs to Claude Code's
+own internal subagents.
+
+Without a measured lifetime, the cockpit falls back to `cacheTtlSeconds` alongside `binary`, with
+separate `root` and `child` maps keyed by OpenCode provider ID, and marks it `est. 42m left`. For
+example, `"cacheTtlSeconds": {"root": {"anthropic": 3600}, "child": {"anthropic": 3600}}` sets
+estimates for the direct `anthropic` provider, which has no transcript. These settings do not change
+provider caching. With neither, the row says `TTL unknown`, and names the read that failed when one
+did: `TTL unknown · transcript not found`, `· reply not in transcript`, `· transcript unreadable`, or
+`· lifetime not recorded`, or `· transcript reader unavailable` when the reader itself could not load.
+The first copy that holds the server's written bucket for the reply answers. A copy that cannot be listed,
+examined or opened, such as one denied permission, that lacks the row, such as a backup that fell behind,
+or that holds only the requested lifetime or none, hands the search to the next. Once every copy was
+tried, the first requested lifetime is shown, else the most specific failure: `lifetime not recorded`
+when a copy had the row with no lifetime, then `reply not in transcript` when a readable copy lacked the
+row, then `transcript unreadable` when a copy could not be read, then `transcript not found` when every
+config folder answered that it holds no copy.
+A failed read is never shown as a lifetime, and a reply still being read never shows the lifetime of
+the reply before it. The countdown runs from the request start and the server can evict early, so
+`left` is a maximum.
 
 Provider usage counts loaded assistant replies before each session's revert boundary, including
 children in family mode. A provider's row says what the session spent there, as `$0.0060 spent`,

@@ -35,6 +35,8 @@ import { knownPrefix, runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle (pr-auto-merge.mjs → … → this file), benign while neither uses the other's exports as it loads.
 import { branchPolicies } from '../pr-auto-merge.mjs';
+// A cycle too (round-cap-filed.mjs → … → this file), benign for the same reason.
+import { NO_BOT_SET, noBotSet } from './round-cap-filed.mjs';
 import { givenRepo, hostOf, repoFlag, repoName } from '../remotes.mjs';
 import { readGate, asLanded } from './waiver-stand.mjs';
 import { appendVerdict, JUDGE_ID, unreadRepo, urlRef, USAGE, VERDICT_UNREAD, verdictNext, waiverGate } from './waiver.mjs';
@@ -94,20 +96,28 @@ export function closingSwitch({ project, committed, forge, repo, url, base }) {
 }
 
 // The proportion stop's consent (proportion.mjs, docs/config.md#the-proportion-stop), read once a step asks it and
-// then kept: the residual floor's (full-autonomy.mjs residualConsent), full autonomy on, or the team's
-// github.autoMerge.allow committed true on the default branch and on `base`, both read from the forge, never the
-// working copy. A read that fails is no consent.
+// then kept: { on, why, unfiled }. `on` is the residual floor's consent (full-autonomy.mjs residualConsent), full
+// autonomy on, or the team's github.autoMerge.allow committed true on the default branch and on `base`, both read from
+// the forge, never the working copy, with a review bot set on both, since no filing stands without its pass
+// (round-cap-filed.mjs botOf). `unfiled` says why the stop is off where the team did not decline it: a read that failed,
+// or no review bot set. The stop then keeps the fix route and names that reason (run.mjs proportionStop); a team
+// that declined gets no `unfiled`, and § Proportion's scope decision stands as before.
 export function stopConsent({ project, forge, repo, url, base }) {
   let on = null;
+  const unread = (why) => ({ on: false, why, unfiled: `the stop's consent could not be read (${why}), so nothing is filed; a later step may read it` });
   return () => (on ??= (() => {
     try {
       const host = hostOf(url);
       const prefix = knownPrefix(project.root);
-      if (!repo || !host || prefix === null) return false;
+      if (!repo || !host) return unread('the pull request\'s repository or host is not known');
+      if (prefix === null) return unread('the project\'s folder in the repository is not known');
       const policies = branchPolicies(forge, { repo, host, base }, prefix);
-      return residualConsent({ autonomy: resolveFullAutonomy({ project, policies, base }), policies, base }).on;
-    } catch {
-      return false;
+      const consent = residualConsent({ autonomy: resolveFullAutonomy({ project, policies, base }), policies, base });
+      if (!consent.on) return consent.unread ? unread(consent.why) : { on: false, why: consent.why };
+      if (noBotSet(policies)) return { on: false, why: NO_BOT_SET, unfiled: `${NO_BOT_SET}, so the overflow cannot be filed` };
+      return { on: true, why: consent.why };
+    } catch (error) {
+      return unread(String(error?.message ?? error).split('\n')[0]);
     }
   })());
 }

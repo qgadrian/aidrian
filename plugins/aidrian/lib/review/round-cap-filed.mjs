@@ -146,15 +146,16 @@ export function filedFor(state, head) {
   return !Number.isNaN(since) && !Number.isNaN(at) && at >= since ? last : null;
 }
 
-// Whether no review bot counts for the stand-in on either branch.
-const unsetBot = (policies) => [policies.policy, policies.basePolicy].some((config) => {
+// Whether no review bot counts for the stand-in on either branch. The proportion stop reads it before it stops
+// (extension.mjs stopConsent), so it never stops on overflow no filing could take.
+export const noBotSet = (policies) => [policies.policy, policies.basePolicy].some((config) => {
   const reviewer = config?.github?.reviewer;
   return typeof reviewer !== 'string' || reviewer === '' || reviewer.toLowerCase() === 'none';
 });
-const NO_BOT_SET = 'no review bot is set (github.reviewer) on the default branch or the base, and no stand-in counts without one';
+export const NO_BOT_SET = 'no review bot is set (github.reviewer) on the default branch or the base, and no stand-in counts without one';
 // Why the review bot did not pass `head` for the stand-in, with its kind (merge-trust.mjs botVerdict), or null: `unset`
 // when either branch sets none, `pending` while its pass may still come, `failed` when no wait brings it.
-export const botOf = (policies, trail, head) => (unsetBot(policies) ? { kind: 'unset', why: NO_BOT_SET } : botVerdict(trail, head, policies.policy.github.reviewer));
+export const botOf = (policies, trail, head) => (noBotSet(policies) ? { kind: 'unset', why: NO_BOT_SET } : botVerdict(trail, head, policies.policy.github.reviewer));
 
 // Why the stand-in may not be recorded or stand for `head`, whatever its issue says: { problem, bot? }, or null. The
 // review trail reads another base than `base`, the one `policies` were read for (merge-trust.mjs baseMovedProblem); full

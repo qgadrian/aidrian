@@ -87,7 +87,8 @@ crosses them.
   back at a spot an earlier round found fixed, which `evidence.returned` lists with its two rounds, file, and line.
   When `raised` is not empty, act on § Proportion before the next fix pass. Under full autonomy or the team's
   auto-merge consent, `stop` is there: fix its `fix` ids and `unnamed` findings, leave its `overflow` ids unfixed, and
-  push, with no question. With `stop.unfiled`, every finding is in `fix`: the filing could not take the overflow.
+  push, with no question. With `stop.unfiled`, every finding is in `fix`: the filing could not take the overflow, for
+  the reason it gives; fix them all.
   Without `stop`, make § Proportion's `scope` decision.
 - `findings_merged[]` (split reviews): each mistake once, with the passes that reported it in `sources`.
 - `open[]`: passes with findings still open: `findings` lists them for a local model; the bot's are on the pull request.
@@ -321,8 +322,9 @@ such an answer, and never change its words or add an option to it.
 ## At the cap: full autonomy files the findings
 
 Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-findings` or `await-bot`. Its
-`command` files while full autonomy is on, the review bot passed the head, the Human owes no sign-off on it, and every
-open finding of the head is medium or lower at its peak, none a security finding no stand-in covers, with no filing recorded or one whose
+`command` files while full autonomy is on, and at a `round_limit` with `proportion_stop` also under the team's
+auto-merge consent alone: take the route under either. It files only once the review bot passed the head, the Human
+owes no sign-off on it, and every open finding of the head is medium or lower at its peak, none a security finding no stand-in covers, with no filing recorded or one whose
 issue or comment no longer stands. Ask the Human nothing. On `await-bot`, file nothing yet, and neither park the merge
 nor take a judge's waiver: run `route.command`, which asks the review bot when no request covers the head and waits
 for it, then ask the gate again. Only a wait that ends without the bot's pass of the

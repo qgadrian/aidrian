@@ -12,7 +12,7 @@ import { homeInbox, lessons } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { buildHistory } from '../plugins/aidrian/lib/review/extension.mjs';
 import { fileableAtCap } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { overflowBase } from '../plugins/aidrian/lib/review/proportion.mjs';
-import { proportionStop } from '../plugins/aidrian/lib/review/run.mjs';
+import { proportionStop, TAKEN_OVER } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { baseConfig, grown, inside, outside, src, stopRepo, twoRounds } from './review-proportion-fixture.mjs';
 import { finding, found, scripted } from './review-run-fixture.mjs';
@@ -107,17 +107,19 @@ test('a later stage that blocks on a finding and a flow rebuilds the split, so i
   const entry = (finding) => ({ pass: `p-${finding.id}`, reviewer: 'codex', open: 1, findings: [finding] });
   const at = (round, fix) => ({ round, head: `h${round}`, open: 1, findings: [{ title: 'x', file: 'src/app.js', line: 1 }], fix });
   const s = {
-    head: 'h2', map: {}, consent: () => true,
+    head: 'h2', map: {}, consent: () => ({ on: true }),
     state: { rounds: [{ head: 'h1' }, { head: 'h2' }], passes: {}, index: {} },
     planHistory: () => ({ rounds: [at(1, { added: 30, code_added: 30, removed: 0, files: ['src/app.js'] }), at(2, null)], originalFiles: ['src/app.js'], originalCodeAdded: 40, stopFiles: () => ({ firstAll: ['src/app.js'], nowAll: ['src/app.js', 'src/other.js'], moved: [] }) }),
   };
   assert.equal(await proportionStop(s, { open: [entry(f('R2-1', 'src/other.js'))] }), true, 'the first stage is all overflow');
   assert.equal(await proportionStop(s, { open: [entry(f('R2-2', 'src/app.js'))], flows: [{ flow: 'booking' }] }), false);
   assert.deepEqual(s.proportionSplit, { overflow: ['R2-1'], fix: ['R2-2'], unnamed: 0 });
-  assert.equal(await proportionStop({ ...s, overflow: null }, { open: [entry(f('R2-3', 'src/other.js'))] }, { advance: false }), false, 'a stage the Human took over is never passed on');
+  const taken = { ...s, overflow: null };
+  assert.equal(await proportionStop(taken, { open: [entry(f('R2-3', 'src/other.js'))] }, { advance: false }), false, 'a stage the Human took over is never passed on');
+  assert.deepEqual(taken.proportionSplit, { overflow: [], fix: ['R2-3'], unnamed: 0, unfiled: TAKEN_OVER }, 'and its overflow is fixed');
 });
 
-test('a stage the Human took over from an out-of-quota reviewer is never passed on, whatever its open findings', async (t) => {
+test('a stage the Human took over from an out-of-quota reviewer is never passed on, and its overflow is fixed', async (t) => {
   // process-proof: two reviewers in one stage over two pushed heads, the second out of quota on the second head.
   const planner = "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>console.log(JSON.stringify({depth:'single',stages:[{name:'independent',passes:[{id:'extra:lint',reviewer:'lint',kind:'exec',files:null}]}]})))";
   const config = { ...baseConfig, review: { planCommand: 'node scripts/plan.mjs', reviewers: { lint: { kind: 'exec', command: ['node', 'scripts/lint.mjs'], stage: 'independent' } } } };
@@ -135,7 +137,8 @@ test('a stage the Human took over from an out-of-quota reviewer is never passed 
   assert.equal((await r.step({ exec })).status, 'blocked_quota');
   const taken = await r.step({ exec }, { quotaFallback: 'human' });
   assert.equal(taken.status, 'fix_required', JSON.stringify({ stage: taken.stage, stop: taken.proportion_stop }));
-  assert.equal(taken.proportion.stop.overflow.length, 1, 'the split is still named');
+  // No sign-off command is printed while a finding is open there, so the overflow is fixed, as before the stop.
+  assert.deepEqual([taken.proportion.stop.overflow, taken.proportion.stop.fix.length, taken.proportion.stop.unfiled], [[], 1, TAKEN_OVER]);
 });
 
 test('a push after the stop opens the next round as before the cap', async (t) => {

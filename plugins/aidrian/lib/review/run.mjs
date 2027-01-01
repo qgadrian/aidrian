@@ -294,7 +294,9 @@ function capReached(s, extra) {
 // (round-cap-filed.mjs ceilingProblem), as the round cap's floor reads it. When it holds, `s.overflow` takes the
 // stage's open work and `s.proportionRead` the reading. Under the consent, `s.proportionSplit` keeps the split of every
 // finding open so far, rebuilt on each call, so a `fix_required` result names both halves for the session (withStop);
-// with no consent, or no raised reading, it keeps none. Exported for its tests.
+// with a declined consent, or no raised reading, it keeps none. Where the stop cannot prove a filing would take the
+// overflow, a consent read that failed, no review bot set, or a stage the Human took over, the split puts every finding
+// in `fix` and says why as `unfiled`: the fix route, never a stop. Exported for its tests.
 export async function proportionStop(s, extra, { advance = true } = {}) {
   const { state, map } = s;
   s.proportionSplit = null;
@@ -313,15 +315,30 @@ export async function proportionStop(s, extra, { advance = true } = {}) {
   const { ceilingProblem } = await import('./round-cap-filed.mjs');
   const peaked = split.overflow.filter((id) => ceilingProblem(state, id));
   const splitNow = { overflow: split.overflow.filter((id) => !peaked.includes(id)), fix: [...split.fix, ...peaked], unnamed: split.unnamed };
-  // The consent is read last, as it reads the forge: with none, the stop files nothing, reports no split, and
-  // § Proportion's scope decision stands as before.
-  if (typeof s.consent !== 'function' || !s.consent()) return false;
+  // The consent is read last, as it reads the forge (extension.mjs stopConsent): a team that declined it files
+  // nothing, reports no split, and § Proportion's scope decision stands as before. A read that failed, or a review bot
+  // that is not set, keeps the fix route and says why (`unfiled`).
+  const consent = typeof s.consent === 'function' ? s.consent() : null;
+  if (!consent?.on && !consent?.unfiled) return false;
+  if (consent.unfiled) return unfiledSplit(s, splitNow, consent.unfiled);
+  // A stage the Human took over is never passed on, and no step prints its sign-off while a finding is open there: the
+  // stop cannot file, so every finding is to fix, as before the stop.
+  if (!advance) return unfiledSplit(s, splitNow, TAKEN_OVER);
   s.proportionSplit = splitNow;
-  if (!advance || (extra.flows ?? []).length) return false;
+  if ((extra.flows ?? []).length) return false;
   if (!splitNow.overflow.length || splitNow.fix.length || splitNow.unnamed) return false;
   s.overflow = open;
   s.proportionRead = reading;
   return true;
+}
+
+// Why the stop files nothing where a stage the Human took over from an out-of-quota reviewer is still unsigned.
+export const TAKEN_OVER = 'a stage the Human took over from an out-of-quota reviewer is not signed off, so the stop cannot pass it on';
+
+// The stop's split where it cannot file: every finding to fix, the fix route as before the stop, with `why` as `unfiled`.
+function unfiledSplit(s, split, why) {
+  s.proportionSplit = { overflow: [], fix: [...split.overflow, ...split.fix], unnamed: split.unnamed, unfiled: why };
+  return false;
 }
 
 // The proportion stop's end: every stage passed but the overflow it passed on, so the review stops on this head as at
@@ -338,6 +355,9 @@ async function proportionCap(s, extra) {
   const round = state.rounds.at(-1);
   const kept = round && Object.hasOwn(round, 'cap') ? { cap: round.cap } : null;
   const cause = { ...capCause(s, extra), proportion: true };
+  // The bot reviews the Human asked for that this step's answers close are closed first, as finish closes them, so
+  // the trial reads the record the step leaves, never one that still owes them.
+  answerRequests(s);
   const { fileableAtCap } = await import('./round-cap-filed.mjs');
   const trial = fileableAtCap({ ...state, outcome: { ...(state.outcome ?? {}), status: 'round_limit', head, cap: cause } }, head);
   if (!trial.ok) {
@@ -345,8 +365,7 @@ async function proportionCap(s, extra) {
       if (kept) round.cap = kept.cap;
       else delete round.cap;
     }
-    const split = s.proportionSplit ?? { overflow: [], fix: [], unnamed: 0 };
-    s.proportionSplit = { overflow: [], fix: [...split.overflow, ...split.fix], unnamed: split.unnamed, unfiled: trial.why };
+    unfiledSplit(s, s.proportionSplit ?? { overflow: [], fix: [], unnamed: 0 }, trial.why);
     return finish(s, 'fix_required', extra);
   }
   const reading = s.proportionRead;

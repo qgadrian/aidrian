@@ -26,10 +26,16 @@ export function changedFiles(root, from, to) {
   return fileList(words.slice(at).join('\0'), [...names, ''].join('\0'));
 }
 
-// The renames git finds from `from` to `to`, as [old, new] path pairs, for the proportion stop (proportion.mjs
-// overflowBase), which keeps a file the pull request first changed in its first files under its new path too.
+// The renames and copies git finds from `from` to `to`, as [source, destination] path pairs, for the proportion stop
+// (proportion.mjs overflowBase), which keeps a file the pull request first changed in its first files under its new
+// path too. `-C` finds a copy of a file the same diff modifies, so code moved out of a first file that keeps a stub at
+// its old path, which `-M` reads as a modified file and an added one, is a pair too. A diff too large for git to pair
+// every file throws, as any failed read, so the stop files nothing.
 export function renamedPaths(root, from, to) {
-  const words = git(root, ['diff', '--relative', '--name-status', '-z', '-M', '--no-ext-diff', '--no-textconv', from, to]).split('\0');
+  const args = ['diff', '--relative', '--name-status', '-z', '-M', '-C', '--no-ext-diff', '--no-textconv', from, to];
+  const result = runGit(args, root, TIMEOUT);
+  if (result.status !== 0 || /detection was skipped/u.test(result.stderr ?? '')) throw new Error(`git ${args.join(' ')} could not pair every move: ${(result.stderr || '').trim() || 'no output'}`);
+  const words = result.stdout.split('\0');
   const pairs = [];
   for (let at = 0; at < words.length && words[at] !== '';) {
     const status = words[at];

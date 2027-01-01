@@ -71,16 +71,16 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
 // read it, and the round cap's stand-in at the proportion stop alone (review/round-cap-filed.mjs capConsent), as the
 // review step's stop does (review/extension.mjs stopConsent); the round cap's stand-in at the round cap, the unattended
 // waiver, the closing round, and a decision domain's pause still ask for full autonomy.
-// `why` says which consent holds, or why neither does.
+// `why` says which consent holds, or why neither does, and `unread` marks a refusal whose read failed, never the team's.
 export function residualConsent({ autonomy, policies, base = null }) {
   if (autonomy?.on) return { on: true, by: 'autonomy', why: autonomy.why };
   const off = `full autonomy is off (${autonomy?.why ?? 'it was not read'})`;
-  if (!policies?.policy || !policies?.basePolicy) return { on: false, by: null, why: `${off}, and the team's github.autoMerge.allow was not read` };
+  if (!policies?.policy || !policies?.basePolicy) return { on: false, by: null, unread: true, why: `${off}, and the team's github.autoMerge.allow was not read` };
   const branch = base ?? policies.main;
   const pointer = pointerProblem(policies, branch);
-  if (pointer) return { on: false, by: null, why: `${off}, and the team's github.autoMerge.allow could not be read (${pointer})` };
+  if (pointer) return { on: false, by: null, unread: true, why: `${off}, and the team's github.autoMerge.allow could not be read (${pointer})` };
   // A config.json that does not parse reads as the defaults (branchPolicies' `unread`): the read failed, the team opted out of nothing.
-  if (policies.unread) return { on: false, by: null, why: `${off}, and the team's github.autoMerge.allow could not be read (${policies.unread})` };
+  if (policies.unread) return { on: false, by: null, unread: true, why: `${off}, and the team's github.autoMerge.allow could not be read (${policies.unread})` };
   const refusing = refusingBranches(policies, branch, 'autoMerge');
   if (refusing.length) return { on: false, by: null, why: `${off}, and the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')})` };
   const where = branch === policies.main ? policies.main : `${policies.main} and ${branch}`;

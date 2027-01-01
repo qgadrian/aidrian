@@ -1524,8 +1524,8 @@ cap, which, with its extra rounds, is unchanged. Under full autonomy or the team
 Three pull requests stopped at § Proportion and asked the Human for a scope call that nobody was there to answer. A
 decide quorum ruled that the stop files its overflow instead, and the pull request finishes. Its consent is the
 residual floor's ([config.md](config.md#the-consent-of-the-residual-and-security-floors)): full autonomy, or the team's
-`github.autoMerge.allow` committed true on the default branch and the base, read from GitHub, a failed read being no
-consent. Under it, a `fix_required` round from round 2 on that raised `bloating` or `looping` carries
+`github.autoMerge.allow` committed true on the default branch and the base, read from GitHub. A team that declined it
+gets no stop. Under it, a `fix_required` round from round 2 on that raised `bloating` or `looping` carries
 `proportion.stop`. It splits the round's open work (`lib/review/proportion.mjs` `overflowSplit`):
 
 - **`overflow`**: the ids of findings the stop may file. Each is listed with its id and sits in a file outside the
@@ -1538,16 +1538,26 @@ consent. Under it, a `fix_required` round from round 2 on that raised `bloating`
   threads open, and of a pass counted and not listed. This line is fixed: no setting moves it.
 
 The first files are every file the pull request changed at its first reviewed head, the files `review.ignore` lists
-included, with both paths of every rename git finds from that head to the current one, so a first file a fix moved
-stays a first file (`overflowBase`). When round 1 reviewed only part of the change, the rest pushed after it is no
-overflow: if the files the pull request changes now outside the first files outnumber the first files, nothing is
-overflow. A git read that fails splits nothing either.
+included, with both paths of every rename or copy git finds from that head to the current one (`git diff -M -C`), so
+a first file a fix moved stays a first file, and so does code moved out of one that keeps a stub at its old path
+(`overflowBase`). A diff too large for git to pair every file splits nothing. When round 1 reviewed only part of the
+change, the rest pushed after it is no overflow: if the files the pull request changes now outside the first files
+outnumber the first files, nothing is overflow. A git read that fails splits nothing either.
 
 The session fixes `fix` and `unnamed`, leaves `overflow`, and pushes. A stage whose every open finding is overflow is
 passed on to the next, so every pass reviews the head, the review bot's included. A stage the Human chose to review in
-place of an [out-of-quota](#out-of-quota) reviewer is never passed on before their sign-off. Each later stage that
-stops rebuilds the split over every finding open so far. When every stage passed but the overflow, the step first
-reads the record it would leave as `aidrian pr file-findings` reads it. Where that command could not file it, as when
+place of an [out-of-quota](#out-of-quota) reviewer is never passed on before their sign-off.
+
+Where the stop cannot show that the filing would take the overflow, the round keeps the fix route: `fix_required`,
+every finding in `fix`, and `proportion.stop.unfiled` saying why. That covers a consent read that failed, such as a
+timeout or a committed `config.json` that does not parse, whose reason says a later step may read it; a review bot
+that is not set (`github.reviewer` `null` or `"none"`) on either branch, since no filing stands without its pass; and
+an open finding in a stage the Human took over and has not signed off, since no step prints that sign-off while a
+finding is open there.
+
+Each later stage that stops rebuilds the split over every finding open so far. When every stage passed but the
+overflow, the step first closes the bot reviews the Human asked for that this step's bot answer covers, then reads the
+record it would leave as `aidrian pr file-findings` reads it. Where that command could not file it, as when
 a slice and the cross-cutting pass name one mistake by two ids, or the cause cannot list every finding, the round stays
 `fix_required` with every finding in `fix` and `proportion.stop.unfiled` saying why. Otherwise the step ends with
 `round_limit` on that head before `github.maxReviewRounds`. Its result carries

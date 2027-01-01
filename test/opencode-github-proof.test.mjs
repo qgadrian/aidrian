@@ -16,9 +16,10 @@ const script = 'hook-mcp-github.mjs';
 const namespaces = ['github', 'plugin_github'];
 // Every trace this probe reads opens with the rows the bridge writes at setup, so these fixtures take them from a real
 // setup of plugins/aidrian/opencode/bridge.mjs instead of repeating the probe's expectation back to it: a row the
-// bridge adds, drops or reorders there fails the probe's own comparison here. Each of these setups routes the GitHub
-// guard on the blocking tool hook, which is what it publishes a guard receipt for (test/opencode-setup-rows.mjs).
-const setup = await observedSetupRows(2, 'registered');
+// bridge adds, drops or reorders there fails the probe's own comparison here. The root and child setups route the
+// PreToolUse guards on the blocking tool hook and no session start, so they publish no receipt and write `start`; the
+// combined one installs the plugin with session guards, start included, and publishes it (test/opencode-setup-rows.mjs).
+const setup = await observedSetupRows(2, 'start');
 const combinedSetup = await observedSetupRows(6, 'registered');
 const refusals = namespaces.flatMap(() => [
   { step: 'run', script, status: 2 }, { step: 'refuse', status: 'hook' }, { step: 'run', script, status: 0 },

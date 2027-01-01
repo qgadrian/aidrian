@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { helperStep } from './opencode-setup-trace.mjs';
+import { helperStep, setupSteps } from './opencode-setup-trace.mjs';
 
 export const traceStage = 'Session tracker guard trace failed.';
 
 export function verifyTrackerTrace(trace, statuses) {
   const steps = trace.map(row => [row.step, row.script, row.status]);
-  assert.deepEqual(steps.shift(), ['setup', undefined, 6], traceStage);
+  // The session guards route the blocking tool hook and the start, so the setup publishes its receipt.
+  assert.deepEqual(steps.splice(0, 2), setupSteps(6, 'registered'), traceStage);
   assert.deepEqual(steps.shift(), ['run', 'hook-session-start.mjs', 0], traceStage);
   // The prompt runs the advisory prompt helper once the start has run.
   assert.deepEqual(steps.shift(), helperStep, traceStage);

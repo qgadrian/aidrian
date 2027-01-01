@@ -5,8 +5,10 @@
 //
 // Only the hook count is substituted, because it belongs to the install the probe runs against and not to this setup.
 // Which setup to observe follows from what the probed install asked for: `registered` for the optional session guards,
-// whose blocking tool hook is what the bridge publishes a guard receipt for, and `unregistered` for a default install,
-// which routes no tool guard at all. test/hosts.test.mjs reads both statuses off a real OpenCode.
+// whose blocking tool hook is what the bridge publishes a guard receipt for, `unregistered` for a default install,
+// which routes no tool guard at all, and `start` for a probe that routes only the tool guards it proves and no session
+// start, as the bash, GitHub, tracker, write and agent-gates probes do. test/hosts.test.mjs reads the first two
+// statuses off a real OpenCode, and those probes the third.
 
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -21,10 +23,11 @@ import { setup as bridgeSetup } from '../plugins/aidrian/opencode/bridge.mjs';
 // A publishing setup takes every half the bridge requires - the blocking tool hook that judges the calls, the shell
 // callback it registers unconditionally, and the context hook the session's start line arrives on - so the observed
 // setup routes the start too, as the real route table does on every install. Routing the blocking hook alone observes
-// a setup that publishes nothing, and the fixture would then carry a `start` receipt the probed install never writes.
+// a setup that publishes nothing, with a `start` receipt, which is what the probes that route a guard alone write.
 const EVENTS = Object.freeze({
   registered: { PreToolUse: 'execute.before', SessionStart: 'context' },
   unregistered: { PostToolUse: 'execute.after' },
+  start: { PreToolUse: 'execute.before' },
 });
 
 const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-setup-rows-')));

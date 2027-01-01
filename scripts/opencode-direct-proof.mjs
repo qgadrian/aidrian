@@ -1,4 +1,5 @@
-// Opt in with node scripts/opencode-direct-proof.mjs [--child|--nested|--resumed|--ambiguous|--combined].
+// Opt in with node scripts/opencode-direct-proof.mjs [--child|--nested|--resumed|--ambiguous|--combined], or
+// `--capture` alone, which writes the root run's two calls as the `tracker` pair.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -14,6 +15,8 @@ import { isolateProject } from './opencode-mcp-proof.mjs';
 import { traceStage, verifyTrackerTrace } from './opencode-tracker-trace.mjs';
 
 import { proofVersion } from './opencode-proof-version.mjs';
+import { capturePair } from './opencode-proof-stage.mjs';
+import { setupSteps } from './opencode-setup-trace.mjs';
 
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const script = 'hook-tracker-pre.mjs';
@@ -25,6 +28,22 @@ export function directProject(dir) {
   return isolateProject(dir, {
     enabled: true, workspace: { field: 'workspace', expect: 'probe' }, workspaceInput: 'workspace',
     writeTools: ['mcp__linear__save_issue'], readTools: [],
+  });
+}
+
+// The tracker pair as the fixtures hold it, from a root run's two calls: each in the shape the bridge sends a direct MCP
+// call, with its folder and session replaced. A call of any other shape throws.
+export function trackerPair(calls, dir) {
+  assert.equal(calls.length, 2);
+  const session = calls[0].session_id;
+  assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
+  const version = proofVersion(calls[0].opencode?.version);
+  return ['wrong', 'probe'].map((workspace, i) => {
+    const { cwd, session_id: id, ...payload } = calls[i];
+    assert.ok(cwd === dir && id === session);
+    assert.deepEqual(payload, { hook_event_name: 'PreToolUse', opencode: { version, info: { name: 'save_issue', namespace: 'linear' } },
+      tool_name: tool, tool_input: { workspace }, tool_use_id: `call_${i}` });
+    return { ...payload, session_id: 'ses_0a1b2c3d4e5fAbCdEfGhIjKlMn', cwd: '<cwd>' };
   });
 }
 
@@ -52,8 +71,9 @@ export function verifyDirect({ events, received, trace, results }, combined = fa
   })));
   assert.deepEqual(received, ['probe']);
   if (combined) verifyTrackerTrace(trace, [2, 0]);
+  // This setup routes the PreToolUse guards and no session start, so it publishes no receipt, and says why: `start`.
   else assert.deepEqual(trace.map(row => [row.step, row.script, row.status]), [
-    ['setup', undefined, 2], ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],
+    ...setupSteps(2, 'start'), ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],
   ]);
   assert.deepEqual(results.map(row => row.tool_call_id), ['call_0', 'call_1']);
   assert.match(JSON.parse(results[0].content).error.message, /workspace is "wrong", and tracker\.workspace\.expect is "probe"/u);
@@ -61,13 +81,13 @@ export function verifyDirect({ events, received, trace, results }, combined = fa
 }
 
 export function verifyAmbiguous({ events, received, trace, results }) {
-  verifyDirect({ events: events.slice(0, 2), received, trace: trace.slice(0, 4), results: results.slice(0, 2) });
+  verifyDirect({ events: events.slice(0, 2), received, trace: trace.slice(0, 5), results: results.slice(0, 2) });
   const expected = ambiguousServers.map(namespace => ({
     tool: `${namespace}_save_issue`, name: 'save_issue', namespace, codemode: false, workspace: 'probe',
   }));
   expected.push({ tool: renamed, name: 'save_issue', namespace: 'linear', codemode: false, workspace: 'rename' });
   assert.deepEqual(events.slice(2), expected);
-  assert.deepEqual(trace.slice(4).map(row => [row.step, row.status]), expected.map(() => ['refuse', 'unknown']));
+  assert.deepEqual(trace.slice(5).map(row => [row.step, row.status]), expected.map(() => ['refuse', 'unknown']));
   assert.deepEqual(results.slice(2).map(row => [row.tool_call_id, JSON.parse(row.content).error.message]),
     expected.map((_, i) => [`call_${i + 2}`, 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.']));
 }
@@ -170,6 +190,8 @@ function model(results, kind, ambiguous) {
 }
 
 async function run(mode) {
+  const capturing = mode === '--capture';
+  if (capturing) mode = undefined;
   const ambiguous = mode === '--ambiguous';
   const combined = mode === '--combined';
   const kind = ambiguous || combined ? undefined : mode;
@@ -195,6 +217,14 @@ async function run(mode) {
     const proof = { events: lines('events'), results, received: lines('received'), trace: lines('trace') };
     if (ambiguous) verifyAmbiguous(proof);
     else verifyDirect(proof, combined);
+    if (capturing) {
+      const outcomes = { refusal: 'Exit 2; the model received the workspace refusal and the server received no write for this call.',
+        control: 'Exit 0; only this call reached the server and the model received its result.' };
+      const pair = trackerPair(lines('calls'), dir);
+      capturePair('tracker', script, pair, 'scripts/opencode-direct-proof.mjs --capture', (verdict) =>
+        'Standalone root session, scripted loopback model and inert direct MCP server. Captured on hook stdin, cwd and ' +
+        `session id replaced. ${outcomes[verdict]}`);
+    }
     if (!combined) verifyCalls(lines('calls'), dir, kind ? lines('sessions') : null, kind);
     if (kind) console.log(`${kind}: both tracker calls carried the dispatch root and the calling agent.`);
     if (ambiguous) console.log('Both ambiguous namespaces and a plugin rename were refused before dispatch.');

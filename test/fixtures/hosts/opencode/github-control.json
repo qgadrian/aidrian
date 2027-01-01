@@ -2,11 +2,11 @@
   "live": true,
   "script": "hook-mcp-github.mjs",
   "verdict": "control",
-  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone root session with a scripted loopback model and direct local stdio MCP. Captured on hook stdin, cwd and session id replaced. Exit 0; the local recorder received the comment and the model saw its result.",
+  "provenance": "OpenCode 2.7.0, 2027-01-01, `node scripts/opencode-github-proof.mjs --capture`. Standalone root session with a scripted loopback model and direct local stdio MCP. Captured on hook stdin, cwd and session id replaced. Exit 0; the local recorder received the comment and the model saw its result.",
   "pre": {
     "hook_event_name": "PreToolUse",
     "opencode": {
-      "version": "2.6.4",
+      "version": "2.7.0",
       "info": {
         "name": "add_issue_comment",
         "namespace": "github"

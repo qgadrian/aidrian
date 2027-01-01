@@ -2,21 +2,21 @@
   "live": true,
   "script": "hook-agent-gates.mjs",
   "verdict": "refusal",
-  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone child write with scripted loopback model. Bridge hook stdin with cwd and session ids replaced. Exit 2, strictest agent rule delivered and refused.md absent.",
+  "provenance": "OpenCode 2.7.0, 2027-01-01, `node scripts/opencode-agent-gates-proof.mjs --capture`. Standalone child write. Exit 2, the strictest agent rule delivered and refused.md absent. Scripted loopback model; bridge hook stdin with cwd and session ids replaced.",
   "pre": {
     "hook_event_name": "PreToolUse",
     "opencode": {
-      "version": "2.6.4",
+      "version": "2.7.0",
       "info": {}
     },
-    "session_id": "<session>",
-    "cwd": "<cwd>",
     "tool_name": "write",
     "tool_input": {
       "path": "refused.md",
       "content": "probe\n"
     },
     "tool_use_id": "call_child_0",
+    "session_id": "<session>",
+    "cwd": "<cwd>",
     "agent_id": "<agent>"
   }
 }

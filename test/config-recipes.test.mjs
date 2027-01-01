@@ -391,14 +391,18 @@ test('the offer promises no check a default project never gets, and the keys it 
 // project with its folder written, as step 4 has it, and one isolated OpenCode config varied in memory per row, so the
 // case fails if that diagnostic stops emitting the clause the question branches on. `shape` is what the offer's table
 // calls the output, and `clause` the words it tells the session to read.
+// How the warning ends in each state that prints it (lib/tracker-check.mjs warningEnding): the default install keeps
+// the ending it always had, and an opt-in, or an install whose answer could not be read, is told the merge gate decides.
+const NEVER_MERGE = 'Work there only in a task worktree, and never merge from it';
+const GATE_MERGE = 'Work there only in a task worktree, and merge from it only when `aidrian pr auto-merge --check --json` permits that pull request, which it refuses on this host unless a guard of a registered setup judged a call of that session lately';
 const INSTALL_STATES = {
-  off: { config: () => JSON.stringify({ plugins: [PLUGIN_SPEC] }), warning: true, clause: 'This install asks for none of them.' },
-  'opted in': { config: () => JSON.stringify({ plugins: [{ package: PLUGIN_SPEC, options: { sessionGuards: true } }] }), warning: true, clause: 'This install asks for them, which no config file can show took effect.' },
+  off: { config: () => JSON.stringify({ plugins: [PLUGIN_SPEC] }), warning: true, clause: 'This install asks for none of them.', ending: NEVER_MERGE },
+  'opted in': { config: () => JSON.stringify({ plugins: [{ package: PLUGIN_SPEC, options: { sessionGuards: true } }] }), warning: true, clause: 'This install asks for them, which no config file can show took effect.', ending: GATE_MERGE },
   // The host config names the plugin and the project's own config, which OpenCode reads too, cannot be parsed: the
   // install is named, and what its entries ask for is not known from every file.
   'unread, install named': {
     config: () => JSON.stringify({ plugins: [PLUGIN_SPEC] }), project: '{ not json', warning: true,
-    clause: 'could not be read, so whether this install asks for them is unknown',
+    clause: 'could not be read, so whether this install asks for them is unknown', ending: GATE_MERGE,
   },
   'unread, install unnamed': { config: () => '{ not json', warning: false, clause: 'could not be read whole' },
   'no install named': { config: () => JSON.stringify({ plugins: ['oh-my-opencode'] }), warning: false, clause: null },
@@ -431,7 +435,7 @@ function postSetup(t) {
 test('the step 4 check names each install state the question branches on, and the offer reads the words it prints', async (t) => {
   const { dir, check } = postSetup(t);
   const offer = section(SETUP, GUARD_QUESTION);
-  for (const [state, { config, project = null, warning, clause }] of Object.entries(INSTALL_STATES)) {
+  for (const [state, { config, project = null, warning, clause, ending }] of Object.entries(INSTALL_STATES)) {
     const printed = await check(config(dir), project);
     const line = printed.split('\n').find((each) => each.includes(OPENCODE_WARNING)) ?? null;
     assert.equal(line !== null, warning, `${state}: the OpenCode warning ${warning ? 'is absent' : 'is printed'}:\n${printed}`);
@@ -444,8 +448,8 @@ test('the step 4 check names each install state the question branches on, and th
     // install among them, and a session reading it literally would skip the very question the state calls for.
     if (line !== null && clause) {
       const after = line.slice(line.indexOf(clause) + clause.length);
-      assert.match(after, /Work there only in a task worktree, and never merge from it/u,
-        `${state}: the clause is no longer followed by the warning's closing guidance:\n${line}`);
+      assert.ok(after.includes(` ${ending} (`), `${state}: the clause is no longer followed by the warning's closing guidance for this state:\n${line}`);
+      for (const other of [NEVER_MERGE, GATE_MERGE].filter((each) => each !== ending)) assert.ok(!after.includes(other), `${state}: the warning ends as another state does:\n${line}`);
     }
     assert.ok(offer.includes(state), `the offer's table names no "${state}" state`);
     // And the table may not describe a mid-warning clause as the warning's end.

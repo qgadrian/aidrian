@@ -44,8 +44,11 @@ greenfield run that is not on OpenCode. The question writes nothing and nothing 
 ask it last, before the report.
 
 That check names one of four install states, in the five shapes its output takes, and the question branches on which.
-Read each quoted sentence as a clause inside the warning, never as its end: the warning puts the same closing
-guidance after every clause, to work only in a task worktree and never merge from it.
+Read each quoted sentence as a clause inside the warning, never as its end: after every clause the warning names the
+guards the check's own plugin copy leaves unrouted there, then closes with guidance to work only in a task worktree. The off state adds "and
+never merge from it". The opted-in and unread states add that a merge from it waits on
+`aidrian pr auto-merge --check --json`, which refuses on this host unless a guard of a registered setup judged a call
+of that session lately.
 Report the decision apart from the state: a decision nobody made is not a setting that is off, so neither line stands
 for the other.
 

@@ -723,4 +723,10 @@ test('a piped run that states a nonzero exit is no pass, and a stated zero prove
   assert.equal(status('aidrian test changed: exit 0\nℹ pass 1\nℹ fail 0\naidrian test changed: exit 1\n'), 'failed', 'the last one counts');
   assert.equal(status('aidrian test changed: exit 0\n'), 'unjudged');
   assert.equal(status('ℹ pass 1\nℹ fail 0\naidrian test changed: exit 1\n', { command: 'aidrian test changed' }), 'passed', 'the host saw the real status');
+  // Codex tells no exit status: a run that printed no counts still failed by its own last line.
+  for (const [command, own] of [['aidrian test changed', 'changed'], ['aidrian test run -- npm test', 'run']]) {
+    assert.equal(status(`aidrian test ${own}: exit 1\n`, { command, exitZero: undefined }), 'failed', `${command} with no counts`);
+  }
+  const rows = checkRows({ command: 'npm test; aidrian test run -- npm test', cwd: '/', output: 'ℹ pass 1\nℹ fail 0\naidrian test run: exit 1\n', exitZero: undefined, tree: () => ({ tree: 't', trackedTree: 't' }) });
+  assert.deepEqual(rows.map((row) => row.status), ['unjudged', 'failed'], 'the end line is the wrapper row\'s, not its sibling\'s');
 });

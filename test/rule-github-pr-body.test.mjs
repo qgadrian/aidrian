@@ -621,7 +621,6 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
     [[run({ pass: 0 })], `passed, 0 pass, 0 fail; at commit ${head}; it recorded zero passes, which supports no pass.`],
     [[run({ status: 'failed', pass: 0 })], `failed, 0 pass, 0 fail; at commit ${head}; it recorded zero passes, which supports no pass.`],
     [[run({ status: 'failed', pass: 11, fail: 1 })], `failed, 11 pass, 1 fail; at commit ${head}.`],
-    [[run({ status: 'unjudged', pass: null, fail: null })], `unjudged, no counts; at commit ${head}; no counts or confirmed successful exit establish a pass.`],
     [[run({ status: 'unjudged', pass: 7, fail: 0 })], `unjudged, 7 pass, 0 fail; at commit ${head}; the command exited nonzero despite passing counts.`],
   ]) {
     const reason = judge('- `npm test`: 12 pass', runs);
@@ -629,4 +628,45 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
     assert.ok(reason.includes(`${said} ${noCite}`), reason);
     assert.ok(!reason.includes(cite), reason);
   }
+
+  // A call that came back before its run ended, as one the host moved to the background at its time limit, leaves a row
+  // at HEAD's tree with no counts and no exit 0: the deny says that run may still be going, and names the wait for a run
+  // that records its own end beside the usual steps. The same gh command passes once that run's own passing row lands.
+  const noResult = "no counts or exit 0 establish a pass, and its call may have come back before its run ended, as one does when the host moves a run to the background at the call's time limit";
+  const wait = 'If the host says that run is still going, wait until the host reports it finished, then write the claim from the result it recorded, or report that it recorded none. ' +
+    'Otherwise: Report that outcome, or get a passing run.';
+  // The usual steps stay, for a run the host did not say is going: the record cannot tell.
+  const lead = 'To get a result, run the command in the foreground to its end';
+  const outlasts = 'start `aidrian test run -- <command>`, with any `NAME=value` setting before `aidrian`, as `CI=1 aidrian test run -- npm test`, in the background';
+  for (const command of ['npm test', 'aidrian test changed']) {
+    const line = `- \`${command}\`: 12 pass`;
+    const going = [run({ command, status: 'unjudged', pass: null, fail: null })];
+    const reason = judge(line, going) ?? '';
+    assert.match(reason, new RegExp(`^Blocked: the \`## Tests run\` section says \`${command}\` passed, but no run of it`, 'u'), 'the first sentence the dispatch log keys on stays');
+    assert.ok(reason.includes(`unjudged, no counts; at commit ${head}; ${noResult}. ${wait}`), reason);
+    assert.ok(!reason.includes(cite), reason);
+    assert.ok(reason.includes(lead) && reason.includes(outlasts), `${command}: the usual steps stay: ${reason}`);
+    assert.equal(judge(line, [...going, run({ command })]), null, `${command}: the same gh command passes once the run's passing row lands`);
+  }
+  // No older row of the claimed command, at any tree, and no pass of other words at HEAD's hides its newest row at HEAD.
+  const pending = run({ status: 'unjudged', pass: null, fail: null });
+  for (const other of [older, run({ command: 'npm test -- smoke' }), run({ pass: 11 }), run({ pass: null, fail: null })]) {
+    const reason = judge('- `npm test`: 12 pass', [other, pending]) ?? '';
+    // An older pass at HEAD's files is named after it, as the earlier run below.
+    assert.ok(reason.includes(`the nearest recorded run is of \`npm test\`: unjudged, no counts; at commit ${head}; `) && reason.includes(`; ${noResult}. ${wait}`), reason);
+  }
+  // A newer row that supports no pass still names the pass of the same command at HEAD's files before it, whose counts a
+  // claim may cite: after a failed rerun, and after a wrapped run whose hook row, with no exit status, came after its own.
+  for (const [line, runs, said, fixed] of [
+    ['- `npm test`: 13 pass', [run({}), run({ status: 'failed', pass: 11, fail: 1 })], `failed, 11 pass, 1 fail; at commit ${head}; an earlier run of it at the same files passed, 12 pass, 0 fail`, '- `npm test`: 12 pass'],
+    ['- `npm test`: 12 pass', [run({ pass: null, fail: null }), pending], `unjudged, no counts; at commit ${head}; an earlier run of it at the same files passed, no counts`, '- `npm test`: pass'],
+  ]) {
+    const reason = judge(line, runs) ?? '';
+    assert.ok(reason.includes(said), reason);
+    assert.equal(judge(fixed, runs), null, `a claim of what the earlier pass recorded clears it: ${fixed}`);
+  }
+  // A run at another tree is told no wait: its end clears no claim at HEAD.
+  const elsewhere = judge('- `npm test`: 12 pass', [run({ status: 'unjudged', pass: null, fail: null, tree: firstTree, trackedTree: firstTree })]) ?? '';
+  assert.ok(elsewhere.includes(`unjudged, no counts; at commit ${first}; no counts or confirmed successful exit establish a pass. ${noCite}`), elsewhere);
+  assert.ok(!elsewhere.includes('still going'), elsewhere);
 });

@@ -597,10 +597,11 @@ export function checkRows({
     // A failed command line may have failed outside the test run. Its counts alone cannot certify a pass.
     const verdict = runStatus(own, exitZero && carries);
     // `aidrian test changed` and `aidrian test run`, whose own words the key leaves out, state the exit last: a nonzero
-    // one rules a pass out where a pipe hid the real status. A zero proves nothing, since a test can print the line too.
-    const states = /\baidrian test changed\b/u.test(key) || /\btest\s+run\s+--/u.test(shellPlain(command));
+    // one rules a pass out where a pipe or the host hid the real status, counts or none. A zero proves nothing, since a
+    // test can print the line too. Only the row whose own words run aidrian reads it, never a sibling on the same line.
+    const states = /\baidrian test changed\b/u.test(key) || /\btest\s+run\s+--/u.test(parsed.segments[index].map((token) => token.text).join(' '));
     const hidden = !(exitZero && carries) && states && Number([...text.matchAll(/^aidrian test (?:changed|run): exit (\d+)/gmu)].at(-1)?.[1] ?? 0) !== 0;
-    const status = verdict !== 'passed' ? verdict : hidden ? 'failed' : exitNonzero ? 'unjudged' : verdict;
+    const status = hidden ? 'failed' : verdict !== 'passed' ? verdict : exitNonzero ? 'unjudged' : verdict;
     const row = { at, agentId, command: key, tree: full, trackedTree, untrackedCode, status, pass: own.pass, fail: own.fail };
     if (typeof agentId === 'string' && agentId.trim() && validTurnId(turnId)) row.turnId = turnId;
     return [folder === null ? { ...row, folder: UNKNOWN_FOLDER } : row];
@@ -1149,9 +1150,12 @@ export function unsupportedClaims(claims, runs, { tree = null } = {}) {
   return claims.filter((claim) => claim.unresolved || !runs.some((run) => supports(run, claim, tree)));
 }
 
+// The wrapper runs its words with no shell, so a setting the command was written with goes before `aidrian`, whose
+// environment the command inherits; the record key leaves the setting out either way.
+const WRAPPED = '`aidrian test run -- <command>`, with any `NAME=value` setting before `aidrian`, as `CI=1 aidrian test run -- npm test`';
 // What a pull request body is told of a run no foreground call can hold. A subagent's own report is not told it: the row
 // that command writes names no agent, so it does not support that report.
-const OUTLASTS = 'For a run that outlasts the host\'s limit on one call, start `aidrian test run -- <command>` in the background: it records its own result as it ends.';
+const OUTLASTS = `For a run that outlasts the host's limit on one call, start ${WRAPPED}, in the background: it records its own result as it ends.`;
 
 // What a report is told about `missing` claims: what was looked for and what the record holds. `byTree` says the claims
 // are held to a tree, so a run whose folder is unknown is one to run again.
@@ -1207,6 +1211,11 @@ const CITE = 'Cite one finished run: its command as written in the call that ran
 const CITE_UNCOUNTED = 'Cite it with no count: its command as written in the call that ran it, and its commit.';
 const NO_COMMIT = 'Commit the files it ran on and cite that commit, or run it at the commit you cite.';
 const NO_CITE = 'Report that outcome, or get a passing run.';
+// A run at the claim's tree with no verdict and no counts may be one whose call came back before it ended. The record
+// cannot tell whether it ended, so the wait is a step only the agent, who saw the host's word, can choose.
+const NO_RESULT = "no counts or exit 0 establish a pass, and its call may have come back before its run ended, as one does when the host moves a run to the background at the call's time limit";
+const WAIT = 'If the host says that run is still going, wait until the host reports it finished, then write the claim from the result it recorded, or report that it recorded none. ' +
+  `Otherwise: ${NO_CITE}`;
 // Why a run is at no commit whatever git holds, and what to do about it, or null for any other run.
 function placeless(run) {
   if (unplaced(run)) return { fact: 'its folder could not be told from its command', advice: RUN_PLACED };
@@ -1218,8 +1227,9 @@ export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => n
   const passed = (run) => run.status === 'passed' && run.pass !== 0;
   const runner = key.split(' ')[0];
   const others = runs.filter((run) => run.command !== key && run.command.split(' ')[0] === runner);
-  const passedHere = (run) => passed(run) && atTree(run, tree);
-  const nearest = own.findLast(passedHere) ?? others.findLast(passedHere) ?? own.findLast((run) => passed(run) && !placeless(run)) ?? own.at(-1);
+  // The claimed command's newest row at the claim's tree, whatever it recorded, comes before any other row.
+  const nearest = own.findLast((run) => atTree(run, tree)) ?? others.findLast((run) => passed(run) && atTree(run, tree))
+    ?? own.findLast((run) => passed(run) && !placeless(run)) ?? own.at(-1);
   if (!nearest) {
     return 'the record holds no finished run of it: a run in the background with no `aidrian test run --` before it, inside ' +
       `\`sh -c\` or \`$( )\`, or in another session leaves no row. ${NO_CITE}`;
@@ -1227,14 +1237,18 @@ export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => n
   const commit = (atTree(nearest, tree) ? named() : null)
     ?? commitOf(nearest.tree) ?? (nearest.untrackedCode?.length ? null : commitOf(nearest.trackedTree));
   const held = typeof nearest.pass === 'number' || typeof nearest.fail === 'number';
-  const counts = held ? `${nearest.pass ?? 'unknown'} pass, ${nearest.fail ?? 'unknown'} fail` : 'no counts';
+  const countsOf = (run) => (typeof run.pass === 'number' || typeof run.fail === 'number' ? `${run.pass ?? 'unknown'} pass, ${run.fail ?? 'unknown'} fail` : 'no counts');
+  // A pass of the same command at the claim's files that a newer row hides, which a claim of its counts may cite.
+  const earlier = passed(nearest) ? undefined : own.findLast((run) => passed(run) && atTree(run, tree) && !placeless(run));
   const unfound = placeless(nearest)?.fact
     ?? "its files' commit not found among HEAD's last 100, or git could not list them";
   const facts = [
-    `the nearest recorded run is of \`${nearest.command}\`: ${nearest.status}, ${counts}`,
+    `the nearest recorded run is of \`${nearest.command}\`: ${nearest.status}, ${countsOf(nearest)}`,
     commit ? `at commit ${commit}` : unfound,
     ...(nearest.pass === 0 ? ['it recorded zero passes, which supports no pass'] : []),
+    ...(earlier ? [`an earlier run of it at the same files passed, ${countsOf(earlier)}, and a claim of what it recorded may cite it`] : []),
   ];
+  if (nearest.status === 'unjudged' && !held && !placeless(nearest) && atTree(nearest, tree)) return `${[...facts, NO_RESULT].join('; ')}. ${WAIT}`;
   if (nearest.status === 'unjudged') {
     facts.push(held ? 'the command exited nonzero despite passing counts' : 'no counts or confirmed successful exit establish a pass');
   }

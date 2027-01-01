@@ -161,7 +161,7 @@ export async function runTest(args, { execArgv = process.execArgv, ...seams } = 
   const config = project ? commandConfig(project) : null;
   const line = ['aidrian', 'test', 'run', '--', ...words].map((text) => shellWord({ text, dynamic: false })).join(' ');
   const [run, ...more] = testRuns(line, cwd, config?.testing ?? DEFAULTS.testing);
-  if (!run || more.length) return refuse('the words after `--` are not one test command, as a suite of config.json `testing.fullSuite` or a runner such as `npm test` is; they run with no shell, so no `&&`, `sh -c`, or `VAR=value` works here');
+  if (!run || more.length) return refuse('the words after `--` are not one test command, as a suite of config.json `testing.fullSuite` or a runner such as `npm test` is; they run with no shell, so no `&&`, `sh -c`, or `VAR=value` works here: set a variable before `aidrian`, as `CI=1 aidrian test run -- npm test`');
   if (run.folder !== cwd) return refuse('the command moves to another folder: start aidrian there instead, as `env -C <folder> aidrian test run -- <command>`');
   return recordedRun({ file: words[0], args: words.slice(1), line, label: 'aidrian test run', cwd, project, config }, { env, ...seams });
 }

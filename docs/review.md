@@ -2095,14 +2095,11 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   an override, is cut at 300 characters, and the summary lists at most 25 plan reasons.
 - **Held.** When a summary with its record would still pass 60,000 characters, the comment keeps the visible summary
   and holds the record back: the line "Record kept locally; too large for a comment" and a
-  `<!-- aidrian-review-state-held:<revision> -->` marker with the record's revision, and above the line a
-  `<!-- aidrian-review-state-holder:<id> -->` marker naming the record file that held it: an id that file keeps from its
-  first write, in no posted copy. This is the one case where the comment carries no record on purpose. On every other
-  machine, whatever revision its own writes took its record to, `aidrian pr review` returns `incomplete` with `retry_recommended: false`; `aidrian pr extend`, `aidrian pr attest
+  `<!-- aidrian-review-state-held:<revision> -->` marker with the record's revision. This is the one case where the
+  comment carries no record on purpose. On a machine whose record is missing or older than that revision,
+  `aidrian pr review` returns `incomplete` with `retry_recommended: false`; `aidrian pr extend`, `aidrian pr attest
   --pass`, `aidrian pr signoff`, and, when `github.extraRounds` is not off, `aidrian pr await-review --request` fail
-  with the same reason, and the step saves that stop on the record it already has, so its merge guard refuses the head whatever it
-  recorded before. A hold an earlier release posted names no holder, and stops only a machine whose record is
-  missing or older than its revision, or one whose final reread already found that hold. None of them starts a new record over the held one. The machine that wrote it goes on, and
+  with the same reason. None of them starts a new record over the held one. The machine that wrote it goes on, and
   its next write that fits puts the record back in the comment, without the held line. If that machine is gone, the
   Human deletes the review summary comment: the review then restarts from the record of the machine that runs it next,
   or from round 1 when it has none.
@@ -2705,13 +2702,9 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
 - *Two writers.* A step writes the record whole under local cooperative locks, and each write keeps what a write it did not read made in
   the index, as it merges `pending`: before every write, from this machine's record on disk, and, whatever
   `review.publish.inline` says, from the pull request's posted record, read again just before a finished step or a clean
-  merge's carry posts anything or saves its outcome. When that read fails, or finds the record held by another machine,
-  or, on a copy that is not private, an open, blocking finding the step holds no text for, as the step's opening read
-  refuses each, the step posts no inline review and answers no
-  thread (the delete sweep still runs), publishes no summary, so the posted record stays as it was, and saves whatever
-  it decided, a `round_limit` or `extension_check` included, as the retry (`incomplete` with `retry_recommended`, the
-  reason naming the failed read), and the next step's opening read still refuses that hold by its holder, whatever
-  revision this machine's writes reach; `summary_error` says so. For an id
+  merge's carry posts anything or saves its outcome. When that read fails, the step publishes no summary, so the posted
+  record stays as it was, a `received` is saved as the retry (`incomplete` with `retry_recommended`, the reason naming
+  the failed read), and `summary_error` says so. For an id
   both hold as one finding (no two different mint marks), the security mark, which only widens, is kept, a `fixed` or
   `not_reported` state, with its `closed_in`, wins over one that is not, and a post another write mapped (`reviewId`,
   `commentId`, or `fallbackId`) is kept where this write maps none, and so is each reply another write set aside in
@@ -2865,8 +2858,7 @@ which the review step alone writes, are kept from the comment.
     own plan still names (`planNote.current`) that this machine's record does not hold by id and mint mark, the
     machine holds, as for a held record: the review step returns `incomplete` with `retry_recommended: false`, notes
     the stop on its own record so its merge guard keeps refusing the head, and every record command refuses, each
-    naming the finding and the machine that wrote the copy's revision. This hold applies even when this machine's own
-    record is the newer one, so local writes past the copy's revision never hide it. If that machine is gone, the Human deletes the
+    naming the finding and the machine that wrote the copy's revision. If that machine is gone, the Human deletes the
     review summary comment, and the review restarts from this machine's record, or from round 1 with none. Otherwise
     the machine restarts from its own record, or an empty one, with three floors from the copy: the round count, as the
     copy's later rounds by head and time alone, so the round cap counts every round either machine spent, the id

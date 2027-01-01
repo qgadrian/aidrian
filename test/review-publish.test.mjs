@@ -17,7 +17,7 @@ import { attributionLine, engineLists, fillThreads, fitBody, leadingMarkers, mar
 import { deleteOwn, handledKeys, mergeDeletes } from '../plugins/aidrian/lib/review/delete.mjs';
 import { answerThreads, noteReopened as noteReopenedFor } from '../plugins/aidrian/lib/review/replies.mjs';
 import { MAX_BODY } from '../plugins/aidrian/lib/forges/index.mjs';
-import { BODY_LIMIT, CHECK_HELD_LINE, emptyState, HELD_LINE, heldMessage, heldRevision, heldWhy, mergeIndex, newer, readLocalState, readRecord, refreshSummary, restartFrom, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { BODY_LIMIT, CHECK_HELD_LINE, emptyState, HELD_LINE, heldMessage, heldRevision, heldWhy, mergeIndex, readLocalState, readRecord, refreshSummary, restartFrom, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 
 const NO_TERMS = { hosts: [], accounts: [], variables: [] };
 // The always-on check's context with nothing named but this machine's home.
@@ -543,27 +543,6 @@ test('a second machine holds on a public copy with an open, blocking finding of 
   const restarted = readRecord(project, 7, posted(obsolete), 'o/r', PUBLIC);
   assert.equal(restarted.held, undefined);
   assert.deepEqual(restarted.state.passes, {});
-});
-
-test('a second machine whose own writes reach and pass a public copy`s revision still holds on the copy`s untexted blocking finding', (t) => {
-  const project = machine(t);
-  const theirs = firstMachine({ list: [blocking('R2-1', '00000001')] });
-  // This machine's record reaches the copy's revision, then passes it, with no text for R2-1.
-  writeLocalState(project, { ...emptyState(7, 'o/r'), revision: theirs.revision - 1 });
-  for (const step of ['reaches', 'passes']) {
-    const mine = readLocalState(project, 7);
-    assert.equal(newer(mine, stateFromComment(posted(theirs)[0].body, 7)), mine, `this machine's record ${step} the copy's revision and is the newer one`);
-    let reads = 0;
-    const record = readRecord(project, 7, posted(theirs), 'o/r', () => (reads += 1, PUBLIC));
-    assert.deepEqual([record.held, record.why, record.finding, record.state], [theirs.revision, 'findings', 'R2-1', undefined], `the hold returns when the local record ${step} the copy`);
-    assert.equal(reads, 1, 'the reading is read on the hold');
-    assert.equal(record.own.revision, mine.revision, 'the delete gets this machine`s own record');
-    writeLocalState(project, mine);
-  }
-  // A private copy is built on by its newer record alone, and a copy with no untexted blocking finding reads no reading.
-  assert.equal(readRecord(project, 7, posted(theirs, PRIVATE), 'o/r', PRIVATE).held, undefined);
-  const quiet = firstMachine({ list: [closed('R2-1', '00000001')] });
-  assert.equal(readRecord(project, 7, posted(quiet), 'o/r', () => assert.fail('no untexted blocking finding: no reading')).held, undefined);
 });
 
 test('a second machine with its own record on the same head keeps it on a public copy: its own text, the copy`s floors, and the copy`s security marks', (t) => {

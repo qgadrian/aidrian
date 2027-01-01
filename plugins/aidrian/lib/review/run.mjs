@@ -40,7 +40,7 @@ import { lastBotRoundOpen } from '../pr-await-review.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
 import { blocks, isFindingId, isOutside, LATE_ACCEPTED, normalizeFindings, notedPlan, recordingId, TABLE_ACCEPTED } from './findings.mjs';
-import { isPrivate, residualRows, untextedBlocking } from './publish.mjs';
+import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
 import { answerThreads } from './replies.mjs';
@@ -51,7 +51,7 @@ import { where } from './settled.mjs';
 import { countedFor, humanMerge, noteAnswers } from './settled-bot.mjs';
 import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
-import { answerPending, CAPPED, emptyState, foreignHold, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
+import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
@@ -302,11 +302,10 @@ function settle(s, result) {
   // takeRecorded), or kept in a record a clean merge carries, can make a finding it accepted block, and raise its pass's
   // `open` count. Both merge gates trust a finished outcome, so the step saves the retry, whose next step decides on
   // the marked record.
-  // A step whose tail could not read the posted record again, or found another machine's hold (closeOut), decided on a
-  // copy that may be stale: whatever it decided, a cap included, is saved as the retry, and the next step's opening read
-  // refuses that hold by whose it is, whatever revision this write reaches (state.mjs foreignHold).
+  // A `received` whose tail could not read the posted record again (closeOut) may stand on a copy another machine's mark
+  // made stale: it is saved as the retry too.
   const decide = (taken) => {
-    if (s.rereadError && !UNDECIDED.has(result.status)) retryInstead(result, [], `${s.rereadError}: run the step again`);
+    if (s.rereadError && result.status === 'received') retryInstead(result, [], `${s.rereadError}: run the step again`);
     else if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
     else if (result.status === 'received') {
       const holding = blockingPasses(s, state);
@@ -402,9 +401,8 @@ export const preExisting = (passes, resultFor) => passes.flatMap((pass) => {
 // lost, and no security mark is lost to a publish of this step's older copy. A copy that is not private by the step's
 // reading is never built on (readRecord): from it the merge takes only what a restart from it would, the security marks
 // of this machine's own findings, by id and mint mark, and the forge's ids of their posts, which hold no text; never a
-// closed state. A read that fails, or finds another machine's hold (`s.readAs`, state.mjs foreignHold), merges nothing
-// and sets `s.rereadError`: the step then posts nothing (closeOut) and publishes no summary, which keeps the posted
-// record, and saves only the retry (settle).
+// closed state. A read that fails merges nothing and sets `s.rereadError`: the step then publishes no summary, which
+// keeps the posted record, and saves no `received` (settle).
 function mergePosted(s) {
   if (!s.onPr) return;
   const own = isPrivate(s.post().reading);
@@ -415,24 +413,7 @@ function mergePosted(s) {
     s.rereadError = `the posted review record could not be read again before the publish (${error.message}): the summary comment was left as it was`;
     return;
   }
-  const body = summaryComment(comments)?.body;
-  const posted = stateFromComment(body, s.n);
-  // Another machine's hold, as the opening read refuses one (state.mjs readRecord), is a failed read.
-  const held = posted ? null : foreignHold(body, s.readAs);
-  if (held !== null) {
-    // Kept on this machine's record, so the retry's write, whatever revision it reaches, never hides a hold that names
-    // no holder from the next opening read (state.mjs foreignHold).
-    s.state.heldSeen = Math.max(s.state.heldSeen ?? 0, held);
-    s.rereadError = `the posted review record is held at revision ${held} by another machine: the summary comment was left as it was`;
-    return;
-  }
-  // A copy that is not private and holds an open, blocking finding this step has no text for holds, as the opening
-  // read refuses one (state.mjs readRecord): the step never replaces the summary that would have stopped it.
-  const untexted = posted && !own ? untextedBlocking(posted, s.state, Array.isArray(posted.planNote?.current) ? posted.planNote.current : null) : null;
-  if (untexted) {
-    s.rereadError = `the posted review record holds the open finding ${untexted}, whose text is on the machine that recorded it: the summary comment was left as it was`;
-    return;
-  }
+  const posted = stateFromComment(summaryComment(comments)?.body, s.n);
   if (posted) mergeIndex(s.state, posted, removedPosts(s.deletes), { closed: own, strict: !own });
 }
 
@@ -440,7 +421,7 @@ function mergePosted(s) {
 // the posted index read again (mergePosted), the delete sweep over the record that read gives, for a security mark it
 // or the step set after the first sweep (step.mjs sweep), skipping every comment the first one dealt with, and the
 // record normalized as the write will (findings.mjs normalizeFindings), so a finding a mark opened again is answered as
-// open, never as accepted. Then, on the pull request, unless that read failed, a step that hands findings back posts its new blocking ones as one
+// open, never as accepted. Then, on the pull request, a step that hands findings back posts its new blocking ones as one
 // review on the head (`open`, review.publish.inline), and every step answers each closed finding's thread that still
 // lacks its reply or its resolve (review.publish.replies), whatever its status, so one a step could not answer is tried
 // again by the next; `replies.unanswered` names those.
@@ -448,8 +429,7 @@ function closeOut(s, result, open = null) {
   mergePosted(s);
   if (typeof s.sweep === 'function') s.deletes = mergeDeletes(s.deletes, s.sweep(s.state, s.onPr ? 'posted' : 'local', s.deletes));
   normalizeFindings(s.state);
-  // A failed reread posts nothing from the opening snapshot: the next step posts and answers from a fresh one.
-  if (!s.onPr || s.rereadError) return result;
+  if (!s.onPr) return result;
   const inline = Array.isArray(open) ? postInline(s, open) : null;
   if (inline) result.inline_review = inline;
   const replies = answerThreads(s);

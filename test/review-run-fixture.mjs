@@ -106,9 +106,7 @@ export const holdsAll = (pass, evidence) => JSON.stringify(pass.flows.flatMap((f
 
 // The summary comment as the machine that wrote it leaves it when its record is too large: the held marker in place
 // of the record.
-// `holder`, when given, names the record file that posted the hold, as this release's holds do; without it, an earlier release's.
-export const holdComment = (body, revision, holder = null) => body.replace(/<!-- aidrian-review-state-br:[^>]*-->/u,
-  `${holder ? `<!-- aidrian-review-state-holder:${holder} -->\n` : ''}${HELD_LINE}\n<!-- aidrian-review-state-held:${revision} -->`);
+export const holdComment = (body, revision) => body.replace(/<!-- aidrian-review-state-br:[^>]*-->/u, `${HELD_LINE}\n<!-- aidrian-review-state-held:${revision} -->`);
 
 // Two rounds to the cap of 2 on a booking flow: round 1 leaves `first` findings open, round 2 leaves `second`. Returns
 // the repository and the step at the cap. With `fixFirst`, a fix is pushed after round 2 and before the step, so the

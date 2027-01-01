@@ -1023,24 +1023,6 @@ test('readRecord: a held comment stops a machine whose record is missing or olde
   assert.deepEqual(readRecord(project, 7, [], 'o/r').state, emptyState(7, 'o/r'), 'no record anywhere: an empty one');
 });
 
-test('readRecord: a hold names the record file that posted it, so it stops another machine at any revision, and the machine that wrote it goes on', (t) => {
-  const [writer, other] = [lockingProject(t), lockingProject(t)];
-  const next = rng(3);
-  const big = { ...emptyState(7, 'o/r'), passes: { 'engine:codex-local': { head: 'h', files: null, findings: 1, open: 1, list: [{ body: noise(next, 120_000) }] } } };
-  writeLocalState(writer, big);
-  const comments = [{ id: 1, body: summaryBody(big, null, 'fix_required', OPEN), author_association: 'MEMBER' }];
-  assert.equal(heldRevision(comments[0].body), big.revision);
-  assert.equal(readRecord(writer, 7, comments, 'o/r').state.revision, big.revision, 'the machine that held it builds on its own record');
-  // The other machine's own writes took its record to the hold's revision and past it.
-  for (const revision of [big.revision, big.revision + 3]) {
-    writeLocalState(other, { ...emptyState(7, 'o/r'), revision: revision - 1 });
-    assert.equal(readLocalState(other, 7, 'o/r').revision, revision);
-    assert.deepEqual(readRecord(other, 7, comments, 'o/r'), { held: big.revision, why: 'size' }, `another machine at revision ${revision}`);
-  }
-  const small = summaryBody({ ...readLocalState(writer, 7, 'o/r'), passes: {} }, null, 'received', OPEN);
-  assert.equal(stateFromComment(small, 7).writer, undefined, 'the posted copy carries no record file`s id');
-});
-
 test('the visible summary is bounded: a 100,000-character visual reason is clipped, with the record or held', () => {
   const next = rng(2);
   const plan = { head: 'abcdef1234', depth: 'single', reasons: [`rule 1: ${'r'.repeat(5000)}`], engine: { name: 'codex-local', reason: 'e'.repeat(5000) }, flows: [] };

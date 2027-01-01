@@ -15,8 +15,8 @@
 // still read. A write by this release leaves one record; a write by an older one keeps the compressed marker and adds a
 // plain one, so a reader takes the newer of every record a body holds. When even the compressed record would push the comment past
 // BODY_LIMIT (GitHub refuses a comment over 65,536 characters), the comment holds `aidrian-review-state-held:<revision>`
-// instead, with the id of the record file that held it: the record stays on the machine that wrote it, and every other
-// machine waits for it (readRecord, foreignHold) rather than start over.
+// instead: the record stays on the machine that wrote it, and another machine with an older record waits for it
+// (readRecord) rather than start over.
 //
 // Anyone can comment on a pull request, so a summary comment counts only when GitHub says its author belongs to the
 // repository (isTrustedCommenter, summaryComment): a stranger's comment never supplies a record.
@@ -45,8 +45,6 @@ export const SUMMARY_MARKER = '<!-- aidrian-review-summary -->';
 const STATE = /<!--\s*aidrian-review-state:([A-Za-z0-9+/=]+)\s*-->/u;
 const STATE_BR = /<!--\s*aidrian-review-state-br:([A-Za-z0-9+/=]+)\s*-->/u;
 const HELD = /<!--\s*aidrian-review-state-held:(\d+)\s*-->/u;
-// The record file that held it (`writer`), on the line above a hold's held line: an earlier release reads past it.
-const HOLDER = /<!--\s*aidrian-review-state-holder:([\w-]{1,64})\s*-->/u;
 // The longest summary comment written with its record; past it the record is held. Under GitHub's 65,536.
 export const BODY_LIMIT = 60_000;
 export const HELD_LINE = '_Record kept locally; too large for a comment. Another machine waits for the one that wrote it._';
@@ -712,7 +710,7 @@ export function withReviewLocks(project, pr, repo, fn, companions = []) {
 // A sign-off audit on an unrelated flow and persistence stamps are not eligibility evidence.
 const eligibilityEvidence = (state) => {
   if (!state) return state;
-  return Object.fromEntries(Object.entries(state).filter(([key]) => !['revision', 'updatedAt', 'pluginVersion', 'writer', 'signoffs', 'overrides'].includes(key)));
+  return Object.fromEntries(Object.entries(state).filter(([key]) => !['revision', 'updatedAt', 'pluginVersion', 'signoffs', 'overrides'].includes(key)));
 };
 export const unchangedReview = (pr, select = eligibilityEvidence, message = null) => (_taken, moved, latest) => {
   if (latest) moved = !isDeepStrictEqual(select(latest.read), select(latest.disk));
@@ -747,8 +745,6 @@ function writeState(project, state, { repo = null, removed = new Set(), decide =
   }
   const legacy = target !== plain && legacyFor(project, old, state.repo);
   stampVersion(state, [disk, old]);
-  // The record file's own id, which a hold it posts names (foreignHold): minted once, never taken from a posted copy.
-  state.writer = typeof disk?.writer === 'string' ? disk.writer : entryId();
   const serialized = `${JSON.stringify(state, null, 2)}\n`;
   const movedRecords = marks.map(({ other, record, ours, target: destination }) => {
     for (const entry of ours) entry.moved = destination;
@@ -975,19 +971,6 @@ export function heldRevision(body) {
   return match ? Number(match[1]) : null;
 }
 
-// The revision of the hold a summary comment carries when another machine posted it, else null. A hold names the record
-// file that posted it, so it is this machine's only when `local`, this machine's record ({ writer, revision }), is that
-// file: no local write, however far it raises the revision, makes another machine's hold its own. A hold an earlier
-// release posted names none, and stops a record at a lower revision, as that release read it, or at any revision up to
-// one a final reread on this machine already found held (`heldSeen`, run.mjs mergePosted).
-export function foreignHold(body, local) {
-  const revision = heldRevision(body);
-  if (revision === null) return null;
-  const holder = whole(HOLDER).exec(endLines(body)[2] ?? '')?.[1] ?? null;
-  if (holder !== null) return holder === local?.writer ? null : revision;
-  return (local?.revision ?? 0) < revision || revision <= (local?.heldSeen ?? -1) ? revision : null;
-}
-
 // Why a held summary comment holds its record: `check` when its held line says a text check could not run, else `size`.
 export const heldWhy = (body) => (typeof body === 'string' && endLines(body)[1] === CHECK_HELD_LINE ? 'check' : 'size');
 
@@ -1022,14 +1005,13 @@ export const otherRecordMessage = (pr, recorded, repo, what) =>
   `Run \`aidrian pr review ${pr} --repo ${repo}\` so ${repo} has its own`;
 
 // The record to build on: { state }, the newer of this machine's and the one the pull request's summary comment
-// carries (an empty one when neither exists), or { held: revision, why } when the comment holds another machine's record
-// (foreignHold), `why` its cause (heldWhy). `comments` are the pull request's comments as read; [] under `review.record: "local"`.
+// carries (an empty one when neither exists), or { held: revision, why } when the comment holds a record this machine's
+// is older than, `why` its cause (heldWhy). `comments` are the pull request's comments as read; [] under `review.record: "local"`.
 // `reading` is the forge's reading of the pull request (dispatch.mjs readReading), or a function that reads it, called
 // only when the comment's copy is the newer record. On a reading that is not private (publish.mjs isPrivate), that copy
 // is never built on: it gives this machine's record, or an empty one, its round count and its id counter as floors
 // (restartFrom), or, when it holds an open, blocking finding of its own plan that this machine holds no text for, a hold:
-// { held, why: 'findings', finding }, with `own`, this machine's record and the copy's security marks, for the delete;
-// that hold stands even when this machine's record is the newer one.
+// { held, why: 'findings', finding }, with `own`, this machine's record and the copy's security marks, for the delete.
 // A caller that read no reading, such as a test of the record alone, builds on the copy as on a private one.
 // With `ignoreOther`, this machine's record is left out when it names another repository than `repo` (otherRecordRepo).
 // Every { state } also carries `local`, this machine's record file of that one read (or null), so a writer compares the
@@ -1041,22 +1023,16 @@ export function readRecord(project, pr, comments, repo, reading = undefined, { i
   // The local baseline is the exact read, even when a remote copy is selected.
   const written = local ? readOf(local) : null;
   const remote = ownCopy(stateFromComment(body, pr), repo);
-  const held = remote ? null : foreignHold(body, local);
-  if (held !== null) return { held, why: heldWhy(body) };
+  const held = remote ? null : heldRevision(body);
+  if (held !== null && (local?.revision ?? 0) < held) return { held, why: heldWhy(body) };
   const chosen = newer(local, remote);
-  const isPublic = () => reading !== undefined && !isPrivate(typeof reading === 'function' ? reading() : reading);
   if (!chosen || chosen !== remote) {
-    // Another machine's open, blocking finding whose text this machine lacks holds whatever the local revision, so
-    // local writes past the copy never hide it. The reading is read only when the copy holds one.
-    const current = Array.isArray(remote?.planNote?.current) ? remote.planNote.current : null;
-    const finding = remote && local ? untextedBlocking(remote, local, current) : null;
-    if (finding && isPublic()) return { held: remote.revision ?? 0, why: 'findings', finding, own: widenMarks(local, remote) };
     // This machine's record is the newer one, and still takes the heads the copy says a residual judge's brief was
     // issued for, so a head takes one whatever machine asks (residual-filed.mjs).
     if (remote && chosen) keepStandIns(chosen, { residualBriefs: remote.residualBriefs });
     return { state: noteRead(project, chosen ?? emptyState(pr, repo), written, sources), local: read };
   }
-  if (isPublic()) {
+  if (reading !== undefined && !isPrivate(typeof reading === 'function' ? reading() : reading)) {
     const own = widenMarks(local ?? emptyState(pr, repo), remote);
     const current = Array.isArray(remote.planNote?.current) ? remote.planNote.current : null;
     const finding = untextedBlocking(remote, local, current);
@@ -1236,8 +1212,7 @@ function withRecord(lines, copy, withheld, post, state) {
   const shown = checked.filter((each) => each.allowed && (wrapped || !tag(each))).map((each) => each.line);
   if (hidden) shown.push('', `_${WITHHELD}: ${hidden} ${hidden === 1 ? 'value' : 'values'} of the review record are not shown on the pull request._`);
   const escaped = [SUMMARY_MARKER, ...escapeLines(shown)];
-  const holder = typeof state.writer === 'string' ? [`<!-- aidrian-review-state-holder:${state.writer} -->`] : [];
-  const holdWith = (line) => [...escaped, ...holder, line, `<!-- aidrian-review-state-held:${state.revision ?? 0} -->`].join('\n');
+  const holdWith = (line) => [...escaped, line, `<!-- aidrian-review-state-held:${state.revision ?? 0} -->`].join('\n');
   const held = holdWith(HELD_LINE);
   // A check the copy or its lines needed that could not run, or a copy that lost what makes it a record, holds the
   // record on this machine rather than post one another machine would read as the review starting over.

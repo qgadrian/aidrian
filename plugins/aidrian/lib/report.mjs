@@ -103,6 +103,7 @@ export const commands = {
         const { formatHealth, summarizeHealth } = await import('./report-health.mjs');
         const { reviewRounds } = await import('./report-reviews.mjs');
         const { inboxPath, lessons, pluginInboxPath } = await import('./lesson-inbox.mjs');
+        const { definedAgents } = await import('./lesson-signals.mjs');
         const own = inboxPath(project, config);
         const plugin = pluginInboxPath() ?? own;
         const health = summarizeHealth({
@@ -113,6 +114,8 @@ export const commands = {
           lessons: lessons(own),
           pluginLessons: plugin === own ? null : lessons(plugin),
           pluginRepository: isPluginRepository(project),
+          // The project's own agent IDs: a packaged one it defines is its agent, whose lesson is its own (agentOwner).
+          definedAgents: definedAgents(project.root),
           config,
         });
         const notes = coverageLines(cover, { hookDenies: true, sendBacks: true });

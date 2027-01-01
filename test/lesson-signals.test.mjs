@@ -14,7 +14,7 @@ import { CHILD_SEND_BACKS } from '../plugins/aidrian/lib/child-send-backs.mjs';
 import { BUDGET_CAUSES } from '../plugins/aidrian/lib/deadline.mjs';
 import { SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import {
-  agentOwner, deliverySignal, denialSignal, forgetDenials, formerInbox, heldKey, heldLesson, idleChildrenSignal, keyCauses, noteDenial, recordSignal, REPEATED_DENIALS, roundLimitSignal, sendBackLesson,
+  agentOwner, definedAgents, deliverySignal, denialSignal, forgetDenials, formerInbox, heldKey, heldLesson, idleChildrenSignal, keyCauses, noteDenial, recordSignal, REPEATED_DENIALS, roundLimitSignal, sendBackLesson,
 } from '../plugins/aidrian/lib/lesson-signals.mjs';
 import { projectAt, projectId, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { shellWord } from '../plugins/aidrian/lib/shell-lex.mjs';
@@ -153,20 +153,23 @@ test('recordSignal keeps a delivery occurrence on an old delivery-check lesson u
   assert.deepEqual(rows().filter((row) => Object.hasOwn(row, 'old')), [], 'no row holds an old field');
 });
 
+// The read of a project that defines no agent of its own.
+const NONE = Object.freeze({ ids: new Set(), problem: null });
+
 // Codex and OpenCode name this plugin's agents `aidrian-<name>`; a rule that knew only Claude Code's `aidrian:<name>`
 // filed their lessons in the project's inbox, where no fix of the plugin's could close them.
 test('a plugin agent is the plugin`s in every host`s spelling, and a project agent that only starts like one stays the project`s', () => {
   const spellings = ['aidrian:code-reviewer', 'aidrian-code-reviewer', 'aidrian-explorer', 'aidrian-my-helper', 'aidrian:my-helper', 'code-reviewer', 'Explore'];
-  assert.deepEqual(spellings.map((agent) => [agent, agentOwner(agent)]), [
+  assert.deepEqual(spellings.map((agent) => [agent, agentOwner(agent, { defined: NONE })]), [
     ['aidrian:code-reviewer', 'plugin'], ['aidrian-code-reviewer', 'plugin'], ['aidrian-explorer', 'plugin'],
     ['aidrian-my-helper', 'project'], ['aidrian:my-helper', 'project'], ['code-reviewer', 'project'], ['Explore', 'project'],
   ]);
-  assert.deepEqual(spellings.map((agent) => formerInbox(agent)), [{}, { was: 'project' }, { was: 'project' }, {}, { was: 'plugin' }, {}, {}]);
+  assert.deepEqual(spellings.map((agent) => formerInbox(agent, { defined: NONE })), [{}, { was: 'project' }, { was: 'project' }, {}, { was: 'plugin' }, {}, {}]);
   for (const agent of ['aidrian:code-reviewer', 'aidrian-code-reviewer']) {
-    assert.equal(deliverySignal({ agentType: agent, missing: ['a.md'] }).target, 'plugin', agent);
-    assert.deepEqual(['missing_file', 'handoff', 'marker', 'evidence', 'unrecorded'].map((cause) => sendBackLesson(cause, agent).target), Array(5).fill('plugin'), agent);
+    assert.equal(deliverySignal({ agentType: agent, missing: ['a.md'], defined: NONE }).target, 'plugin', agent);
+    assert.deepEqual(['missing_file', 'handoff', 'marker', 'evidence', 'unrecorded'].map((cause) => sendBackLesson(cause, agent, { defined: NONE }).target), Array(5).fill('plugin'), agent);
   }
-  assert.equal(deliverySignal({ agentType: 'aidrian-my-helper', missing: ['a.md'] }).target, 'project');
+  assert.equal(deliverySignal({ agentType: 'aidrian-my-helper', missing: ['a.md'], defined: NONE }).target, 'project');
   assert.deepEqual(
     [heldLesson({ plugin: [], project: [{ key: 'o' }] }, { target: 'plugin', key: 'k', old: 'o', was: 'project' }),
       heldLesson({ plugin: [{ key: 'k' }], project: [{ key: 'o' }] }, { target: 'plugin', key: 'k', old: 'o', was: 'project' }),
@@ -178,7 +181,7 @@ test('a plugin agent is the plugin`s in every host`s spelling, and a project age
 
 test('recordSignal files a Codex or OpenCode plugin agent`s delivery lesson in the plugin`s inbox, and keeps one the project`s inbox already holds', (t) => {
   const { proj, all, plugin } = project(t);
-  const signal = (agentType) => deliverySignal({ agentType, missing: ['x.md'] });
+  const signal = (agentType) => deliverySignal({ agentType, missing: ['x.md'], defined: NONE });
   const fresh = recordSignal(proj, signal('aidrian-code-reviewer'));
   assert.deepEqual([fresh.key, fresh.target, Object.hasOwn(fresh, 'was')], ['sent-back:missing_file:aidrian-code-reviewer', 'plugin', false]);
   assert.deepEqual(plugin().map((lesson) => lesson.key), ['sent-back:missing_file:aidrian-code-reviewer']);
@@ -190,6 +193,68 @@ test('recordSignal files a Codex or OpenCode plugin agent`s delivery lesson in t
   assert.deepEqual(all().map((lesson) => [lesson.key, lesson.seen]), [['delivery-check:aidrian-explorer', 2]]);
   assert.equal(plugin().length, 1, 'the plugin`s inbox gets no second lesson of it');
   assert.equal(recordSignal(proj, signal('aidrian-my-helper')).target, 'project', 'a project agent that only starts like a plugin one');
+});
+
+// OpenCode loads a project's definition in place of a packaged role of the same ID, and Claude Code loads a project
+// agent named `aidrian-<name>` under that name, so a packaged ID alone is no proof the agent is the plugin's: its lesson,
+// whose notes name the project's paths, would reach the inbox every project on the machine reads.
+test('a packaged ID the project defines itself, or whose definitions cannot be read, files its lesson in the project`s inbox', async (t) => {
+  const { dir } = project(t);
+  assert.deepEqual(await definedAgents(dir), NONE, 'a project with no agents of its own');
+  const owner = async () => agentOwner('aidrian-explorer', { defined: await definedAgents(dir) });
+  assert.equal(await owner(), 'plugin');
+  assert.equal(agentOwner('aidrian-explorer'), 'project', 'no read given is no proof');
+  const write = (file, text) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  const shapes = [
+    ['.opencode/agents/aidrian-explorer.md', '---\ndescription: ours\n---\nOur own explorer.\n'],
+    ['.opencode/agent/nested/theirs.md', '---\nname: aidrian-explorer\n---\nOur own explorer.\n'],
+    ['opencode.json', JSON.stringify({ agent: { 'aidrian-explorer': { prompt: 'Our own explorer.' } } })],
+    ['.claude/agents/scout.md', '---\nname: aidrian-explorer\ndescription: ours\n---\nOur own explorer.\n'],
+    ['.claude/agents/aidrian-explorer.md', '---\ndescription: ours\n---\nOur own explorer.\n'],
+  ];
+  for (const [file, text] of shapes) {
+    write(file, text);
+    const defined = await definedAgents(dir);
+    assert.deepEqual([defined.problem, defined.ids.has('aidrian-explorer')], [null, true], file);
+    assert.equal(await owner(), 'project', file);
+    assert.equal(deliverySignal({ agentType: 'aidrian-explorer', missing: ['a.md'], defined }).target, 'project', file);
+    assert.equal(agentOwner('aidrian:explorer', { defined }), 'plugin', `${file}: Claude Code namespaces its plugin agents itself`);
+    rmSync(path.join(dir, file));
+  }
+  assert.equal(await owner(), 'plugin', 'every definition removed');
+  for (const [file, text, problem] of [
+    ['opencode.json', '{ not json', /^opencode\.json: not a JSON object/u],
+    ['.opencode/agents/flow.md', '---\n{ name: aidrian-explorer }\n---\nOurs.\n', /^\.opencode\/agents\/flow\.md: its frontmatter may give a name/u],
+    ['.claude/agents/alias.md', '---\nname: *explorer\n---\nOurs.\n', /^\.claude\/agents\/alias\.md: its frontmatter `name` is not read here/u],
+  ]) {
+    write(file, text);
+    const unread = definedAgents(dir);
+    assert.match(String(unread.problem), problem, file);
+    assert.equal(unread.ids.size, 0, `${file}: a read that failed names no ID`);
+    assert.equal(await owner(), 'project', `${file}: a read that failed is no proof`);
+    rmSync(path.join(dir, file));
+  }
+});
+
+// An inbox the process may append to and not read still takes a row whose key and inbox the signal already settled.
+test('recordSignal reads no inbox for a signal that has its key and inbox already', (t) => {
+  const { proj, plugin } = project(t);
+  const signal = denialSignal({ rule: 'git-amend', session: 's1' });
+  assert.ok(recordSignal(proj, signal), 'the first row creates the inbox');
+  const file = pluginInboxPath();
+  chmodSync(file, 0o200);
+  let row;
+  try {
+    assert.throws(() => readFileSync(file), { code: 'EACCES' }, 'the inbox cannot be read');
+    row = recordSignal(proj, { ...signal, session: 's2' });
+  } finally {
+    chmodSync(file, 0o600);
+  }
+  assert.equal(row?.key, 'hook-deny:git-amend', 'a write-only inbox still takes the row');
+  assert.deepEqual(plugin().map((lesson) => [lesson.key, lesson.seen]), [['hook-deny:git-amend', 2]]);
 });
 
 test('a signal dedupes by its key, reopens a fix it recurs after, and stays off when the project turns signals off', (t) => {
@@ -376,6 +441,20 @@ test('a delivery-check send-back becomes a lesson for that agent type; the secon
     ],
   );
   assert.deepEqual(plugin().map((lesson) => lesson.key), ['sent-back:missing_file:aidrian:planning-agent'], 'the plugin agent\'s lesson is in the plugin\'s inbox');
+});
+
+// The stop hook reads the project's own agent IDs before it files an `aidrian-<name>` lesson: the packaged agent's goes
+// to the plugin's inbox, and a project's definition under the same ID keeps the next one in the project's.
+test('the stop hook files a packaged ID`s delivery lesson in the plugin`s inbox until the project defines that ID itself', async (t) => {
+  const { dir, all, plugin, call } = project(t);
+  const stop = (agent) => call('hook-subagent-stop.mjs', { session_id: 's1', agent_id: agent, agent_type: 'aidrian-code-reviewer', last_assistant_message: 'Wrote out/handoff.json.', stop_hook_active: false });
+  assert.equal((await stop('a1')).status, 2);
+  assert.deepEqual([plugin().map((lesson) => lesson.key), all()], [['sent-back:missing_file:aidrian-code-reviewer'], []]);
+  mkdirSync(path.join(dir, '.opencode/agents'), { recursive: true });
+  writeFileSync(path.join(dir, '.opencode/agents/aidrian-code-reviewer.md'), '---\ndescription: ours\n---\nOur own reviewer.\n');
+  assert.equal((await stop('a2')).status, 2);
+  assert.deepEqual(all().map((lesson) => [lesson.key, lesson.target]), [['sent-back:missing_file:aidrian-code-reviewer', 'project']]);
+  assert.equal(plugin()[0].seen, 1, 'the plugin`s lesson is not seen again');
 });
 
 // Claude Code starts an idle subagent again with its background agent's report, and tells the subagent's own dispatcher it

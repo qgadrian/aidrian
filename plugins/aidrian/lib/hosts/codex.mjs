@@ -331,6 +331,8 @@ export default {
     return patchEdit(String(given.command ?? given.input ?? ''));
   },
   projectFolders: {},
+  // No projectAgentFiles: the Codex installer owns every `aidrian-*.toml` of a project's `.codex/agents`, writing and
+  // removing them (codex/install-agents.mjs), so no project definition of a packaged ID stands there.
   // No host file of a checkout is protected beyond what every host's are: its config is the user's, in CODEX_HOME.
   protectedPaths: [],
   // Its login, auth.json in CODEX_HOME and in the default ~/.codex, which a confined session of another host never

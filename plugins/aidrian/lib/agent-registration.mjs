@@ -18,6 +18,7 @@ import {
   definitionBytes, generatedByUs, grantsMoreThan, permissionsFor, renderDefinition, shownValue, systemPrompt,
 } from './hosts/opencode-agent-files.mjs';
 import { opencodeMcpServers } from './hosts/opencode-mcp.mjs';
+import { AGENT_CONFIG_FILES } from './hosts/opencode.mjs';
 import { mcpNamespace } from './hosts/opencode-names.mjs';
 import { jsoncValue } from './hosts/opencode-setup.mjs';
 import { projectSkillId } from '../opencode/skill-catalog.mjs';
@@ -28,8 +29,8 @@ import { projectSpecialistId, reservedSpecialist } from '../opencode/orchestrati
 export const SOURCE_FOLDER = PROJECT_AGENTS;
 
 // The keys that say which role a definition already there claims, which is all a discovery read needs of it.
-// Every config file whose `agents` map can claim a role's ID for the project.
-const CONFIG_FILES = Object.freeze(['opencode.json', 'opencode.jsonc', '.opencode/opencode.json', '.opencode/opencode.jsonc']);
+// Every config file whose `agents` map can claim a role's ID for the project, as the adapter declares them.
+const CONFIG_FILES = AGENT_CONFIG_FILES;
 
 // The agent definitions the project keeps: { sources: [{ id, file, text }], problem }. A subfolder and any entry that
 // is not a `.md` file is left out. `text` is null for a source that could not be read, which refuses that role alone;

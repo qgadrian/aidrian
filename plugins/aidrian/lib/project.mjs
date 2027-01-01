@@ -68,7 +68,7 @@ const GUARDED_LIB = [
   'agent-gates', 'agent-models', 'attempt-clone', 'attribution', 'attribution-value', 'audit-import', 'audits', 'banned-terms', 'bin-command', 'bounded-regexp', 'brief-markers', 'change-ended', 'check-names',
   'check-runs', 'child-send-backs', 'clean-text', 'cli', 'closing-words', 'code-words', 'command-args', 'config', 'config-committed', 'config-defaults', 'config-guard',
   'config-local', 'config-merge', 'config-schema', 'config-tracker', 'config-types', 'config-version', 'confine-guard', 'continuation', 'deadline', 'decisions',
-  'delivery-check', 'dispatch-log', 'dispatch-owed', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'fs', 'full-autonomy', 'gate-snapshot', 'git', 'git-answers',
+  'delivery-check', 'dispatch-log', 'dispatch-owed', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'frontmatter', 'fs', 'full-autonomy', 'gate-snapshot', 'git', 'git-answers',
   'git-push', 'glob-links', 'guard-receipt', 'handoff-continue', 'handoff-guard', 'handoff-markers', 'handoff-sections', 'hidden-text', 'hook-attempt-warning', 'hook-deny', 'hook-io', 'hook-manifest', 'hook-result', 'hooks-path', 'index-edits', 'issue-forge-guard', 'issue-push-checkout',
   'jsonl', 'knowledge', 'knowledge-cli', 'lesson-inbox', 'lesson-signals', 'linked-checkout', 'main-commits', 'markdown-prose', 'markdown-sections', 'markdown-wrap',
   'merge-consent', 'merge-narrowings', 'model-prices', 'names', 'names-reminder', 'override-guard', 'package-runner', 'personas', 'plugin-manifest', 'pr', 'pr-auto-merge', 'pr-auto-merge-docs', 'pr-auto-merge-verdicts', 'pr-await-review', 'pr-checks', 'pr-diff',

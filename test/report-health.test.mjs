@@ -275,8 +275,10 @@ const resolvedInbox = (hoursAgo, ...keys) => fold(keys.flatMap((key, i) => [
   { event: 'add', id: `cccc000${i}`, at: at(24 * 20), tier: 'P2', note: `Seen as ${key}`, key },
   { event: 'resolve', id: `cccc000${i}`, at: at(hoursAgo), outcome: 'mechanism', link: 'abc1234' },
 ])).lessons;
-const sentBackOf = (rows, lessons, { sinceMs = SINCE, pluginLessons } = {}) => summarizeHealth({
-  rows, sinceMs, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, lessons, pluginLessons, config: configWith(),
+// The read of a project that defines no agent of its own (lesson-signals.mjs definedAgents).
+const NONE = Object.freeze({ ids: new Set(), problem: null });
+const sentBackOf = (rows, lessons, { sinceMs = SINCE, pluginLessons, definedAgents = NONE } = {}) => summarizeHealth({
+  rows, sinceMs, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, lessons, pluginLessons, definedAgents, config: configWith(),
 }).problems.filter((item) => item.kind === 'sent-back');
 const byKey = (problems) => Object.fromEntries(problems.map((item) => [item.lesson.key, item]));
 const RESOLVED = 24 * 5;
@@ -314,6 +316,38 @@ test('summarizeHealth gives a plugin agent`s problems the plugin`s inbox in ever
   assert.deepEqual(kept.since_resolution, { n: 5, status: 'problem' });
   const [claude] = sentBackOf(rows('aidrian:code-reviewer'), resolvedInbox(RESOLVED, 'delivery-check:aidrian:code-reviewer'), { pluginLessons: [] });
   assert.deepEqual([claude.lesson.target, claude.resolved], ['plugin', null], 'a Claude Code plugin agent`s lesson was always the plugin`s');
+});
+
+// A project may define an agent under a packaged ID, which its host then loads in place of the plugin's: its problems'
+// lessons stay in the project's inbox, as they do when the project's definitions could not be read or none were given.
+test('summarizeHealth keeps the lessons of a packaged ID the project defines itself in the project`s inbox', () => {
+  const rows = [...runsAt('aidrian-explorer', AFTER, ['missing_file', 'missing_file', false, false, false]),
+    ...['r1', 'r1', 'r1', 'r1', 'r2', 'r2', 'r2', 'r2', 'r3', 'r4'].flatMap((task) => run('aidrian-explorer', 'rd', task))];
+  const targets = (definedAgents) => summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, definedAgents, config: configWith() })
+    .problems.filter((item) => ['sent-back', 'redispatch'].includes(item.kind)).map((item) => [item.kind, item.lesson.target]);
+  assert.deepEqual(targets(NONE), [['redispatch', 'plugin'], ['sent-back', 'plugin']]);
+  const own = [['redispatch', 'project'], ['sent-back', 'project']];
+  assert.deepEqual(targets({ ids: new Set(['aidrian-explorer']), problem: null }), own, 'the project defines it');
+  assert.deepEqual(targets({ ids: new Set(), problem: 'opencode.json: invalid JSON' }), own, 'a read that failed');
+  assert.deepEqual(targets(undefined), own, 'no read given');
+});
+
+// Two rates that round to the same display value still rank by what they are: 7 of 23 is over 3 of 10.
+test('summarizeHealth ranks problems by their unrounded rates and shows them rounded', () => {
+  const window = (agent, sent, clean) => runsAt(agent, AFTER, [...Array(sent).fill('missing_file'), ...Array(clean).fill(false)]);
+  const ranked = (problems) => problems.map((item) => [item.subject, item.value, Object.hasOwn(item, 'rank')]);
+  assert.deepEqual(ranked(sentBackOf([...window('alpha', 3, 7), ...window('zeta', 7, 16)], [])), [['zeta', 30, false], ['alpha', 30, false]]);
+  // The same two rates, judged since each agent's resolved lesson, when the window itself is too small to judge.
+  const lessons = resolvedInbox(RESOLVED, 'sent-back:missing_file:alpha', 'sent-back:missing_file:zeta');
+  const late = (agent) => runsAt(agent, 12, [false]);
+  const since = sentBackOf([...window('alpha', 3, 6), ...late('alpha'), ...window('zeta', 7, 15), ...late('zeta')], lessons, { sinceMs: Date.parse(at(24)) });
+  assert.deepEqual(ranked(since), [['zeta', 30, false], ['alpha', 30, false]]);
+  // Repeated tasks: 7 of 23 dispatches over 3 of 10.
+  const repeats = (agent, distinct, again) => [...Array(distinct).keys()].flatMap((i) => run(agent, `rd-${agent}`, `t${i}`))
+    .concat([...Array(again).keys()].flatMap((i) => run(agent, `rd-${agent}`, `t${i}`)));
+  const redispatch = summarizeHealth({ rows: [...repeats('alpha', 7, 3), ...repeats('zeta', 16, 7)], sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() })
+    .problems.filter((item) => item.kind === 'redispatch');
+  assert.deepEqual(ranked(redispatch), [['zeta', 30, false], ['alpha', 30, false]]);
 });
 
 test('summarizeHealth judges a resolved send-back lesson by its own cause alone', () => {

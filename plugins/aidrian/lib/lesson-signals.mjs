@@ -12,7 +12,7 @@ import path from 'node:path';
 import { loadConfig } from './config.mjs';
 import { BUDGET_CAUSES } from './deadline.mjs';
 import { SEND_BACK_CAUSES } from './dispatch-log.mjs';
-import { pluginAgentName, sessionIdentity } from './hosts/index.mjs';
+import { namespacedPluginAgent, pluginAgentName, projectAgentIds, sessionIdentity } from './hosts/index.mjs';
 import { appendRow, withLocks } from './jsonl.mjs';
 import { addRow, homeInbox, lessons } from './lesson-inbox.mjs';
 import { openOwnFile, ownFolderSync } from './fs.mjs';
@@ -32,7 +32,8 @@ export const REPEATED_DENIALS = 3;
 // A signal with an `old` key (sendBackLesson) is written under that key while the inbox holds a lesson of it and none
 // of its own key, so a lesson filed before its cause had a key of its own keeps its occurrences; `old` never reaches the row.
 // A signal with a `was` inbox (formerInbox) is written there while that inbox alone holds its lesson (heldLesson);
-// `was` never reaches the row either.
+// `was` never reaches the row either. A signal with neither has its key and inbox already, so no inbox is read: an
+// inbox the process may append to and not read, such as one of mode 0200, still takes its row (jsonl.mjs appendRow).
 export function recordSignal(project, signal, { config, now = new Date(), unsure = () => false } = {}) {
   try {
     const settings = config ?? loadConfig(project).config;
@@ -43,8 +44,8 @@ export function recordSignal(project, signal, { config, now = new Date(), unsure
     if (unsure()) return null;
     const files = [...new Set(Object.values(homes).map((home) => home.file))];
     return withLocks(files, () => {
-      const held = Object.fromEntries(Object.entries(homes).map(([target, home]) => [target, lessons(home.file)]));
-      const { target, key } = heldLesson(held, { ...fields, old, was });
+      const held = old || was ? Object.fromEntries(Object.entries(homes).map(([target, home]) => [target, lessons(home.file)])) : null;
+      const { target, key } = held ? heldLesson(held, { ...fields, old, was }) : fields;
       const { file, project: from } = homes[target];
       const row = addRow({ ...fields, target, key, source: 'auto', now, ...(from ? { project: from } : {}) });
       appendRow(file, row);
@@ -57,18 +58,35 @@ export function recordSignal(project, signal, { config, now = new Date(), unsure
 
 // The inbox a lesson about an agent type lands in: the plugin's for one of its own agents in any host's spelling
 // (`aidrian:<name>` in Claude Code, `aidrian-<name>` in Codex and OpenCode), else the project's. A project agent whose
-// name only starts with a host's prefix is no agent this plugin ships, so it stays the project's.
+// name only starts with a host's prefix is no agent this plugin ships, so it stays the project's. Nor is a packaged ID
+// proof on a host that lets a project define an agent under it: `defined`, the project's own agent IDs
+// (definedAgents), must succeed and name it not, or the lesson, whose
+// notes name the project's paths, stays in the project's inbox rather than the one every project on the machine reads.
+// A read that failed, or none given, is that too. Only a host that namespaces a plugin's agents itself
+// (hosts/index.mjs namespacedPluginAgent) needs no read.
 let ownAgents;
-export function agentOwner(agentType, own = (ownAgents ??= pluginAgentNames())) {
+export function agentOwner(agentType, { own = (ownAgents ??= pluginAgentNames()), defined = null } = {}) {
   const name = pluginAgentName(agentType);
-  return name !== agentType && own.has(name) ? 'plugin' : 'project';
+  if (name === agentType || !own.has(name)) return 'project';
+  if (namespacedPluginAgent(agentType)) return 'plugin';
+  return defined && !defined.problem && !defined.ids.has(agentType) ? 'plugin' : 'project';
+}
+
+// The project's own agent IDs at `root` (hosts/index.mjs projectAgentIds); one read that throws is a read that failed.
+export function definedAgents(root) {
+  try {
+    return projectAgentIds(root);
+  } catch (error) {
+    return { ids: new Set(), problem: `the project's agent definitions could not be read (${error?.message ?? error})` };
+  }
 }
 
 // { was: 'project' } for an agent whose lessons an earlier plugin filed in another inbox than agentOwner gives, else {}:
 // that rule knew only `aidrian:<name>`, so a Codex or OpenCode plugin agent's lessons went to the project's inbox.
-export function formerInbox(agentType, own) {
+// `owners` is agentOwner's options.
+export function formerInbox(agentType, owners) {
   const was = agentType.startsWith('aidrian:') ? 'plugin' : 'project';
-  return was === agentOwner(agentType, own) ? {} : { was };
+  return was === agentOwner(agentType, owners) ? {} : { was };
 }
 
 // The lesson of one send-back cause (dispatch-log.mjs SEND_BACK_CAUSES) for one agent type, the one rule every caller
@@ -76,11 +94,12 @@ export function formerInbox(agentType, own) {
 // own key, so a fix for one is never judged by another. `background` keeps `idle-with-children:<agent>`, which named it
 // alone, and the plugin's inbox, whose rule and hook it is. `unrecorded` keeps `delivery-check:<agent>`, the key every
 // send-back had before causes were recorded; that key is the `old` one of the four other causes, whose lessons it held.
-export function sendBackLesson(cause, agentType) {
+// `owners` is agentOwner's options.
+export function sendBackLesson(cause, agentType, owners) {
   if (!Object.hasOwn(SEND_BACK_CAUSES, cause)) return null;
   const old = `delivery-check:${agentType}`;
   if (cause === 'background') return { tier: 'P2', kind: 'gap', target: 'plugin', key: `idle-with-children:${agentType}`, old: null };
-  const owner = { target: agentOwner(agentType), ...formerInbox(agentType) };
+  const owner = { target: agentOwner(agentType, owners), ...formerInbox(agentType, owners) };
   if (cause === 'unrecorded') return { tier: 'P2', kind: 'bug', ...owner, key: old, old: null };
   return { tier: 'P2', kind: 'bug', ...owner, key: `sent-back:${cause}:${agentType}`, old };
 }
@@ -114,8 +133,9 @@ export function heldLesson(held, { target, key, old = null, was = null }) {
 // a handoff file its brief named is still unwritten, with no report the hook could write there or a write that failed
 // (`unwritten`). The note tells
 // the two apart: a lesson that called an unwritten handoff "presented as written" sent its triage looking for a claim
-// the agent never made. A plugin agent, in any host's spelling (agentOwner), is the plugin's to fix; any other is the project's.
-export function deliverySignal({ agentType, agentId = null, session = null, missing, unwritten = [] }) {
+// the agent never made. A plugin agent, in any host's spelling (agentOwner), is the plugin's to fix; any other is the
+// project's, and so is a packaged ID that `defined`, the project's own agent IDs (definedAgents), names or could not read.
+export function deliverySignal({ agentType, agentId = null, session = null, missing, unwritten = [], defined = null }) {
   const claims = missing.filter((file) => !unwritten.includes(file));
   const notes = [];
   if (claims.length) notes.push(`${agentType} presented ${claims.join(', ')} as written, and ${claims.length === 1 ? 'it did' : 'they did'} not exist.`);
@@ -123,7 +143,7 @@ export function deliverySignal({ agentType, agentId = null, session = null, miss
   const cause = claims.length || !unwritten.length ? 'missing_file' : 'handoff';
   const title = cause === 'missing_file' ? 'its report named files that did not exist' : 'it left the handoff file its brief named unwritten';
   return {
-    ...sendBackLesson(cause, agentType),
+    ...sendBackLesson(cause, agentType, { defined }),
     title: `The delivery check sent ${agentType} back: ${title}`,
     note: notes.join(' '),
     evidence: agentId ? [`dispatch log: agent ${agentId}`] : [],

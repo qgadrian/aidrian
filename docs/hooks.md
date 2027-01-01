@@ -2766,7 +2766,15 @@ A send-back can have several causes, such as a missing file and a test claim at 
 Each cause's lesson has that one key, built by `sendBackLesson` in `lib/lesson-signals.mjs`, and one inbox: the plugin's
 for one of this plugin's own agents in any host's spelling, `aidrian:<name>` in Claude Code and `aidrian-<name>` in
 Codex and OpenCode, the project's for any other, such as a project agent whose name only starts with `aidrian-`, and
-the plugin's for `background` whatever the agent. Before that rule knew the `aidrian-<name>` spelling, the lessons of
+the plugin's for `background` whatever the agent. An `aidrian-<name>` ID is a plain ID a project may define itself, as
+an OpenCode definition or config entry that the host loads in place of the packaged role, or a Claude Code agent of that
+name, so its lesson is the plugin's only when the project's own agent IDs do not name it. They are read from the
+folders and config files each adapter's `projectAgentFiles` declares (`lib/hosts/agent-ids.mjs`), with a definition's
+path stem and its frontmatter `name`, read only where it is one plain or quoted `name:` line. A project that defines
+the ID, or whose definitions cannot be read that way, keeps the lesson, whose note names its paths, out of the inbox
+every project on the machine reads. The Codex installer owns every `aidrian-*.toml` of a project's `.codex/agents`, so
+Codex declares no such folder.
+Claude Code namespaces a plugin's agents itself, so `aidrian:<name>` needs no read. Before that rule knew the `aidrian-<name>` spelling, the lessons of
 those plugin agents went to the project's inbox; while that inbox alone holds one, its occurrences and its fix stay there.
 `delivery-check:<agent type>` is also the old key of `missing_file`, `handoff`, `marker`, and `evidence`, which shared it
 before each had its own: an inbox that holds a lesson under it, and none under the cause's own key, keeps that lesson.

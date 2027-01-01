@@ -368,6 +368,9 @@ export default {
   runEnv: (env) => (env.CLAUDE_CODE_REMOTE === 'true' ? 'cloud' : null),
   // `aidrian:<agent>` for this plugin's agents, and `<plugin>:<agent>` for another's.
   pluginAgentPrefix: 'aidrian:',
+  // The host names a plugin's agent `<plugin>:<agent>` itself, and a project agent's name takes lowercase letters and
+  // hyphens alone, so no project definition can answer to `aidrian:<agent>` (lesson-signals.mjs agentOwner).
+  pluginAgentsNamespaced: true,
   agentAliases: (type) => [type.slice(type.lastIndexOf(':') + 1)],
   toolName,
   serverSpelling: (server) => server,
@@ -437,6 +440,8 @@ export default {
     return { shape: 'notebook', file: given.notebook_path, targets };
   },
   projectFolders: { skills: '.claude/skills', agents: '.claude/agents' },
+  // Where a project defines an agent of its own, whose name a packaged ID may be (lib/hosts/agent-ids.mjs).
+  projectAgentFiles: { folders: [{ folder: PROJECT_AGENTS, recursive: false }] },
   // The host files of a checkout a session no Human attends never writes, from its root: the settings, skills, agents,
   // commands, hooks, scheduled work, and MCP servers a later session there would load (lib/unattended-write.mjs).
   protectedPaths: PROTECTED_PATHS,

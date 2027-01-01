@@ -1012,6 +1012,26 @@ test('the capture step edits the session`s own captures comment in any letter ca
   assert.match(readLocalState(lost.project, 7).visual.error, /^the captures comment was not written: gh: HTTP 502; only a member's captures comment could be edited, because the session's account login could not be read/u);
 });
 
+test('an upload error and a failed captures comment write are both recorded', async (t) => {
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const r = capturesRepo(t);
+  r.write('.aidrian.local.json', JSON.stringify({ review: { visual: { baseUrl: 'http://localhost:3000' } } }));
+  const captureSpawn = (_node, _args, { input }) => {
+    const job = JSON.parse(input);
+    const results = job.entries.map((entry) => {
+      const file = path.join(job.outDir, `${entry.key}.png`);
+      writeFileSync(file, Buffer.concat([PNG, Buffer.from(entry.key)]));
+      return { key: entry.key, file, facts: { status: 200, overflowX: null, clippedText: [], smallTargets: [] } };
+    });
+    return { status: 0, stdout: JSON.stringify({ results }), stderr: '' };
+  };
+  r.forge.uploadImages = () => { throw new Error('gh-image: HTTP 500'); };
+  r.forge.postComment = ((post) => (repoName, n, body) => (body.startsWith(MARKED) ? (() => { throw new Error('gh: HTTP 502'); })() : post(repoName, n, body)))(r.forge.postComment);
+  await r.step({ exec: clean, captureSpawn });
+  const error = readLocalState(r.project, 7).visual.error ?? '';
+  assert.match(error, /.; the captures comment was not written: gh: HTTP 502$/u, `the write failure follows the upload error: ${error}`);
+});
+
 // The late order: the images are ingested after the visual reviewer answered. The step dispatches no visual reviewer
 // again, so the session runs it by hand with the ingested files and records the pass again. This pins today's
 // behaviour: the re-recorded citation closes the invariant, while the summary's visual line and the record's captured

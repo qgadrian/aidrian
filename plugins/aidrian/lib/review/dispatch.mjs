@@ -68,7 +68,7 @@ export async function captureAndAttach(s) {
   }
   if (mode !== 'off' && onPr) {
     const { known, unread } = capturesComment(comments, forge);
-    // The failed login read is said beside any upload error, and beside a failed write, never in place of either.
+    // An upload error, a failed write, and a failed login read are each said, none in place of another.
     const noted = (...notes) => notes.filter(Boolean).join('; ') || null;
     const body = capturesBody(manifest, state.captures ?? {}, { mode, visibility, error: noted(uploadError, unread && unreadNote(unread)) });
     try {
@@ -76,7 +76,7 @@ export async function captureAndAttach(s) {
       else forge.postComment(repo, n, body);
       uploadError = noted(uploadError, unread && unreadNote(unread));
     } catch (error) {
-      uploadError = noted(uploadError ?? `the captures comment was not written: ${error.message}`, unread && unreadNote(unread));
+      uploadError = noted(uploadError, `the captures comment was not written: ${error.message}`, unread && unreadNote(unread));
     }
   }
   // `passes`: the visual passes the capture was taken for, whose result on this head ends a failure's ask

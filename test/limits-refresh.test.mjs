@@ -6,9 +6,9 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { chmod, lstat, lutimes, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
+import { isAbsolute, join, relative } from 'node:path';
 import test from 'node:test';
 
 import { decide, findChecked, findClaude, outcome, parseAge, refreshArgs, safePath } from '../plugins/aidrian/lib/limits-refresh.mjs';
@@ -20,6 +20,9 @@ import { cliCall } from './cli-call.mjs';
 // What a fixture's run reads: its own home and config folder, and no credential of the machine's, so a key exported
 // around the test cannot block a stubbed run or make a settings case pass without reading the settings.
 const only = (home, vars = {}) => ({ HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...vars });
+
+// A process id no process holds: above the highest one macOS and Linux hand out by default.
+const DEAD_PID = 4194304 + 7;
 
 const withEnv = async (vars, body) => {
   const before = Object.fromEntries(Object.keys(vars).map(name => [name, process.env[name]]));
@@ -48,10 +51,11 @@ test('parseAge takes seconds and a unit, and names the flag it refuses', () => {
 // Without the user settings the mod is not enabled for the turn, so it would publish nothing: the flag is the command.
 test('the turn asks for the user settings, prints nothing of the reply, and names a model', () => {
   const args = refreshArgs();
-  assert.deepEqual(args.slice(0, 6), ['-p', '--max-turns', '1', '--setting-sources', 'user', '--model']);
-  assert.equal(args.length, 8, 'the cap is what keeps a reading to one reply: print mode runs as many turns as asked');
-  assert.equal(refreshArgs({ model: 'sonnet' })[6], 'sonnet');
-  assert.equal(refreshArgs({ prompt: 'hello' })[7], 'hello');
+  assert.deepEqual(args.slice(0, 7), ['-p', '--max-turns', '1', '--setting-sources', 'user', '--no-session-persistence', '--model']);
+  assert.equal(args.length, 9, 'the cap is what keeps a reading to one reply: print mode runs as many turns as asked');
+  assert.equal(refreshArgs({ model: 'sonnet' })[7], 'sonnet');
+  assert.equal(refreshArgs({ prompt: 'hello' })[8], 'hello');
+  assert.ok(args.includes('--no-session-persistence'), 'a run keeps no session of its own in the projects folder');
 });
 
 // A turn costs tokens, so one that would say what the disk already says is not run. This is what lets a schedule run
@@ -112,8 +116,8 @@ test('limits refresh spends nothing on a reading inside the age asked for', asyn
 
 // The mod publishes through a runner that refuses any PATH entry inside the session's own folder, so a turn run in the
 // home folder cannot see a node installed under it, as a version manager installs one, and publishes nothing. The turn
-// therefore runs in a folder of its own, above nothing. Before this the command ran it in the home folder and answered
-// `unwritten` on a machine whose node lives there.
+// therefore runs in a folder of its own, above nothing, in the temporary folder and never under the home folder. Before
+// this the command ran it in the home folder and answered `unwritten` on a machine whose node lives there.
 test('the turn runs in a folder of its own, not the home folder, and the publication it makes is reported', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -123,6 +127,8 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
   // The mod publishes by running node, so the command looks for a checked one before it spends anything.
   await writeFile(join(bin, 'node'), '', { mode: 0o755 });
   await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, home);
+  const tmp = await mkdtemp(join(tmpdir(), 'limits-tmp-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
 
   const calls = [];
   const exec = async (file, args, options) => {
@@ -132,16 +138,322 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
     return { stdout: '', stderr: '' };
   };
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
-  const answer = await withEnv(only(home, { PATH: bin }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+  const answer = await withEnv(only(home, { PATH: bin, TMPDIR: tmp }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
 
   assert.equal(answer, 0);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].file, join(await realpath(bin), 'claude'), 'the checked executable, by its real path');
   assert.notEqual(calls[0].options.cwd, home, 'the home folder can hold the node the publication needs');
-  assert.ok(calls[0].options.cwd.startsWith(await realpath(tmpdir())) || calls[0].options.cwd.startsWith(tmpdir()), 'a folder of its own');
+  // One fixed folder rather than a new temporary one a run: Claude Code keeps a projects entry per folder it runs in.
+  assert.equal(calls[0].options.cwd, join(tmp, `aidrian-limits-run-${process.getuid()}`), 'a folder of its own in the temporary folder, the same every run');
+  assert.ok(!calls[0].options.cwd.startsWith(`${home}/`), 'and not under the home folder');
   assert.ok(calls[0].options.timeout > 0, 'a run that never answers does not hang the schedule');
   assert.equal(typeof calls[0].options.env.PATH, 'string', 'the run is given a PATH of its own, not the caller\'s');
-  assert.equal(existsSync(calls[0].options.cwd), false, 'and it is removed again');
+  assert.equal(existsSync(calls[0].options.cwd), true, 'and it stays for the next run');
+  assert.equal((await lstat(calls[0].options.cwd)).mode & 0o777, 0o700, 'owner-only');
+});
+
+// What a fixture of a stale reading and a runnable `claude` and `node` needs, and a run of the command in this process.
+async function staleFixture(t) {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = await mkdtemp(join(tmpdir(), 'limits-bin-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await writeFile(join(bin, 'claude'), '', { mode: 0o755 });
+  await writeFile(join(bin, 'node'), '', { mode: 0o755 });
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, home);
+  const cache = join(home, '.cache', 'aidrian');
+  const tmp = await mkdtemp(join(tmpdir(), 'limits-tmp-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const env = only(home, { PATH: bin, TMPDIR: tmp });
+  const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
+  // The answer printed on stdout and the exit code, with the command's console.log caught for this call alone.
+  const refresh = async (options, args = ['refresh', '--max-age', '1s']) => {
+    const printed = [];
+    const log = console.log;
+    console.log = (line) => printed.push(JSON.parse(line));
+    try {
+      const code = await withEnv(env, () => commands.limits.run(args, options));
+      return { code, answer: printed.at(-1) };
+    } finally {
+      console.log = log;
+    }
+  };
+  const newer = () => publish('anthropic', [{ kind: 'seven_day', percent: 21, resetsAt: Date.now() + 86400000 }], Date.now(), home);
+  return { home, bin, cache, env, runDir: join(tmp, `aidrian-limits-run-${process.getuid()}`), run: commands.limits.run, lock: join(cache, 'anthropic-refresh.lock'), reading: join(cache, 'anthropic-limits.json'), refresh, newer };
+}
+
+// One Claude refresh per machine at a time: five callers at once on one stale reading buy one reply, and the other four
+// say another holds it, spend nothing, and exit clean, so a cockpit reads them as nothing spent.
+test('five refreshes at once make one run, and the other four answer busy', async (t) => {
+  const f = await staleFixture(t);
+  let calls = 0;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const exec = async () => {
+    calls += 1;
+    await held;
+    await f.newer();
+    return { stdout: '', stderr: '' };
+  };
+  // The five share one environment and one stdout, set once around all of them, since each would put back the other's.
+  const printed = [];
+  const log = console.log;
+  console.log = (line) => printed.push(JSON.parse(line));
+  let codes;
+  try {
+    codes = await withEnv(f.env, async () => {
+      const runs = Array.from({ length: 5 }, () => f.run(['refresh', '--max-age', '1s'], { exec }));
+      // The four that found the lock held answer while the one run is still in flight.
+      for (let i = 0; printed.length < 4 && i < 1000; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(printed.map(({ status }) => status), ['busy', 'busy', 'busy', 'busy'], 'busy before the run answers');
+      release();
+      return Promise.all(runs);
+    });
+  } finally {
+    console.log = log;
+  }
+
+  assert.equal(calls, 1, 'one reply for five callers');
+  assert.deepEqual(printed.map(({ status }) => status), ['busy', 'busy', 'busy', 'busy', 'refreshed']);
+  assert.deepEqual(printed.slice(0, 4).map(({ spent }) => spent), [false, false, false, false]);
+  assert.deepEqual(codes, [0, 0, 0, 0, 0], 'busy exits clean, so a cockpit reads it as nothing spent');
+  assert.equal(existsSync(f.lock), false, 'the lock is gone once the run is done');
+
+  // The next caller takes the lock and reads the reading under it: what the run published is fresh, and buys nothing.
+  const after = await f.refresh({ exec }, ['refresh', '--max-age', '10m']);
+  assert.equal(after.answer.status, 'fresh');
+  assert.equal(calls, 1);
+});
+
+// A cache folder that is not this user's plain folder, or a lock that cannot be made for any reason but another holder,
+// is no other holder: busy would read as nothing wrong, and the cockpit would never say why no reading arrives.
+test('a cache folder that is a link, or a lock that cannot be made, answers unavailable rather than busy', async (t) => {
+  const f = await staleFixture(t);
+  let calls = 0;
+  const exec = async () => { calls += 1; return { stdout: '', stderr: '' }; };
+
+  const elsewhere = await mkdtemp(join(tmpdir(), 'limits-elsewhere-'));
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  const moved = join(f.home, '.cache', 'aidrian-real');
+  await rename(f.cache, moved);
+  await symlink(moved, f.cache);
+  const linked = await f.refresh({ exec });
+  assert.equal(linked.code, 1);
+  assert.equal(linked.answer.status, 'unavailable');
+  assert.match(linked.answer.reason, /cache folder is not this user's plain folder/u);
+  assert.equal(existsSync(join(moved, 'anthropic-refresh.lock')), false, 'no lock was made through the link');
+  await rm(f.cache);
+  await rename(moved, f.cache);
+
+  await chmod(f.cache, 0o500);
+  t.after(() => chmod(f.cache, 0o700).catch(() => {}));
+  const refused = await f.refresh({ exec });
+  await chmod(f.cache, 0o700);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.answer.status, 'unavailable');
+  assert.match(refused.answer.reason, /EACCES/u);
+  assert.equal(refused.answer.spent, false);
+  assert.equal(calls, 0);
+});
+
+// The lock is held for up to the run's timeout, so one a dead process left, or one far older than any run, is taken
+// over; a live one of this host, and a young one of another host sharing this home, are honoured.
+test('a lock is taken over when its process is gone or it is older than 180 s, and honoured otherwise', async (t) => {
+  const f = await staleFixture(t);
+  let calls = 0;
+  const exec = async () => { calls += 1; await f.newer(); return { stdout: '', stderr: '' }; };
+  await mkdir(f.cache, { recursive: true });
+  const lockAt = (holder) => writeFile(f.lock, JSON.stringify({ token: 'theirs', ...holder }), { mode: 0o600 });
+  const stale = async () => {
+    await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, f.home);
+  };
+
+  await lockAt({ pid: process.pid, host: hostname(), at: Date.now() });
+  assert.equal((await f.refresh({ exec })).answer.status, 'busy', 'a live lock of this host');
+  await lockAt({ pid: 1, host: 'another-host', at: Date.now() - 170000 });
+  assert.equal((await f.refresh({ exec })).answer.status, 'busy', 'another host\'s lock younger than 180 s');
+  assert.equal(calls, 0);
+  assert.equal(JSON.parse(await readFile(f.lock, 'utf8')).token, 'theirs', 'an honoured lock is left as it is');
+
+  await lockAt({ pid: DEAD_PID, host: hostname(), at: Date.now() });
+  assert.equal((await f.refresh({ exec })).answer.status, 'refreshed', 'a dead process of this host holds nothing');
+  assert.equal(calls, 1);
+  await stale();
+  await lockAt({ pid: 1, host: 'another-host', at: Date.now() - 180000 });
+  assert.equal((await f.refresh({ exec })).answer.status, 'refreshed', 'any lock 180 s old holds nothing');
+  assert.equal(calls, 2);
+  await stale();
+  await lockAt({ pid: process.pid, host: hostname(), at: Date.now() - 181000 });
+  assert.equal((await f.refresh({ exec })).answer.status, 'refreshed', 'a live holder past 180 s is past any run it could make');
+  assert.equal(existsSync(f.lock), false);
+});
+
+// A clock on the lock that lies, and a lock that cannot be read, are judged by the file's own mtime, read without
+// following a link: neither can hold the lock for ever, and neither leads the check anywhere else.
+test('a lock dated in the future, not JSON, or a link is judged by its lstat mtime', async (t) => {
+  const f = await staleFixture(t);
+  let calls = 0;
+  const exec = async () => { calls += 1; await f.newer(); return { stdout: '', stderr: '' }; };
+  await mkdir(f.cache, { recursive: true });
+  const aged = (file, ms) => lutimes(file, new Date(Date.now() - ms), new Date(Date.now() - ms));
+  const stale = () => publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, f.home);
+
+  await writeFile(f.lock, JSON.stringify({ pid: 1, host: 'another-host', token: 'theirs', at: Date.now() + 3600000 }));
+  assert.equal((await f.refresh({ exec })).answer.status, 'busy', 'a future date and a fresh mtime');
+  await aged(f.lock, 180000);
+  assert.equal((await f.refresh({ exec })).answer.status, 'refreshed', 'a future date and an mtime 180 s old');
+
+  await stale();
+  await writeFile(f.lock, '{ not json');
+  assert.equal((await f.refresh({ exec })).answer.status, 'busy', 'unreadable, with a fresh mtime');
+  await aged(f.lock, 180000);
+  assert.equal((await f.refresh({ exec })).answer.status, 'refreshed', 'unreadable, with an mtime 180 s old');
+
+  // A link at the lock path: its target says the lock is long dead, and is never read. The link itself is fresh.
+  await stale();
+  const target = join(f.home, 'target.json');
+  await writeFile(target, JSON.stringify({ pid: DEAD_PID, host: hostname(), token: 'theirs', at: Date.now() - 3600000 }));
+  await symlink(target, f.lock);
+  assert.equal((await f.refresh({ exec })).answer.status, 'busy', 'a fresh link is judged by its own mtime');
+  await aged(f.lock, 180000);
+  assert.equal((await f.refresh({ exec })).answer.status, 'refreshed', 'and taken over once that is 180 s old');
+  assert.equal(await readFile(target, 'utf8').then((text) => JSON.parse(text).token), 'theirs', 'the link\'s target is untouched');
+  assert.equal(calls, 3);
+});
+
+// The lock is released however the run ends, and only by its own holder: a lock another process took over meanwhile
+// is that process's, and removing it would let a third run beside it.
+test('the lock is released after a run that succeeded, failed or timed out, and never when it is another\'s', async (t) => {
+  const f = await staleFixture(t);
+  const stale = () => publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, f.home);
+  const clock = (() => { let offset = 0; const now = () => Date.now() + offset; now.skip = (ms) => { offset += ms; }; return now; })();
+
+  assert.equal((await f.refresh({ exec: async () => { await f.newer(); return {}; }, clock })).answer.status, 'refreshed');
+  assert.equal(existsSync(f.lock), false, 'after a success');
+  await stale();
+  assert.equal((await f.refresh({ exec: async () => { throw new Error('exit 1'); }, clock })).answer.status, 'failed');
+  assert.equal(existsSync(f.lock), false, 'after a failure');
+  clock.skip(1800000);
+  await stale();
+  const timedOut = await f.refresh({ exec: async () => { throw Object.assign(new Error('killed'), { killed: true }); }, clock });
+  assert.equal(timedOut.answer.status, 'failed');
+  assert.match(timedOut.answer.reason, /no reply within/u);
+  assert.equal(existsSync(f.lock), false, 'after a timeout');
+
+  clock.skip(1800000);
+  await stale();
+  const theirs = JSON.stringify({ pid: process.pid, host: hostname(), token: 'theirs', at: Date.now() });
+  const taken = await f.refresh({ exec: async () => { await writeFile(f.lock, theirs); await f.newer(); return {}; }, clock });
+  assert.equal(taken.answer.status, 'refreshed');
+  assert.equal(await readFile(f.lock, 'utf8'), theirs, 'a lock whose token is another\'s is left in place');
+});
+
+// A reply that wrote nothing is one every process on the machine would buy again at its next poll: it buys half an
+// hour's quiet for all of them, read from a state file under the lock, whatever the cause was.
+test('a run that wrote nothing, or left the reading unreadable, buys every caller half an hour of quiet', async (t) => {
+  for (const [name, exec, status] of [
+    ['unwritten', async () => ({}), 'unwritten'],
+    ['unreadable', null, 'unreadable'],
+  ]) {
+    const f = await staleFixture(t);
+    let calls = 0;
+    let offset = 0;
+    const clock = () => Date.now() + offset;
+    const run = exec ?? (async () => { await writeFile(f.reading, '{ not json'); return {}; });
+    const counted = async (...args) => { calls += 1; return run(...args); };
+
+    const first = await f.refresh({ exec: counted, clock });
+    assert.equal(first.answer.status, status, name);
+    assert.equal(first.answer.spent, true, name);
+    assert.equal(first.code, 1, name);
+    // A session may put back a stale but readable reading meanwhile; the quiet holds all the same.
+    await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, f.home);
+
+    for (const skip of [60000, 1700000]) {
+      offset = skip;
+      const quiet = await f.refresh({ exec: counted, clock });
+      assert.equal(quiet.answer.status, 'quiet', `${name} at +${skip} ms`);
+      assert.equal(quiet.answer.spent, false);
+      assert.equal(quiet.code, 0);
+    }
+    assert.equal(calls, 1, `${name}: nothing spent inside the quiet`);
+    offset = 1800000;
+    await f.refresh({ exec: counted, clock });
+    assert.equal(calls, 2, `${name}: one run once the half hour is over`);
+  }
+});
+
+// The folder a run happens in is made for it and holds nothing else; a link there would lead the run, and the projects
+// entry Claude Code keeps for it, somewhere else.
+test('a link at the run folder answers unavailable, and nothing is run', async (t) => {
+  const f = await staleFixture(t);
+  let calls = 0;
+  const elsewhere = await mkdtemp(join(tmpdir(), 'limits-elsewhere-'));
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  await symlink(elsewhere, f.runDir);
+  const result = await f.refresh({ exec: async () => { calls += 1; return {}; } });
+  assert.equal(result.code, 1);
+  assert.equal(result.answer.status, 'unavailable');
+  assert.match(result.answer.reason, /run folder .* is not this user's plain folder/u);
+  assert.equal(result.answer.spent, false);
+  assert.equal(calls, 0);
+  assert.equal(existsSync(f.lock), false);
+});
+
+// The mod inside the run fences the node it publishes with against the session's folder and the repository root above
+// it. A home folder that is a git repository, as a dotfiles checkout makes it, would fence out every node under it if
+// the run folder sat there, so the run folder is never inside the home folder.
+test('with a home folder that is a git repository, the run folder is not inside it', async (t) => {
+  const f = await staleFixture(t);
+  await mkdir(join(f.home, '.git'));
+  const cwds = [];
+  const result = await f.refresh({ exec: async (file, args, options) => { cwds.push(options.cwd); await f.newer(); return {}; } });
+  assert.equal(result.answer.status, 'refreshed');
+  assert.deepEqual(cwds, [f.runDir], 'the run folder under the temporary folder the run was given');
+  const rel = relative(f.home, cwds[0]);
+  assert.ok(rel.startsWith('..') || isAbsolute(rel), `the run folder ${cwds[0]} lies outside the home folder ${f.home}`);
+});
+
+// ownFolderSync gives its mode only to a folder it makes. The lock and the state are read with no owner check, which the
+// cache folder's being owner-only stands in for, so a folder that was already open to others is closed by the refresh.
+test('a cache folder open to anyone is owner-only after a refresh', async (t) => {
+  const f = await staleFixture(t);
+  await chmod(f.cache, 0o777);
+  await f.refresh({ exec: async () => { await f.newer(); return {}; } });
+  assert.equal((await lstat(f.cache)).mode & 0o777, 0o700);
+});
+
+// The run folder is fixed, so one left open to others by an earlier run or another tool is closed before a run uses it.
+test('a run folder open to anyone is owner-only after a refresh', async (t) => {
+  const f = await staleFixture(t);
+  await mkdir(f.runDir, { mode: 0o700 });
+  await chmod(f.runDir, 0o777);
+  const result = await f.refresh({ exec: async () => { await f.newer(); return {}; } });
+  assert.equal(result.answer.status, 'refreshed');
+  assert.equal((await lstat(f.runDir)).mode & 0o777, 0o700);
+});
+
+// A spawn error names its code as a string, such as ENOENT: no process started and no reply was spent, so it buys no
+// quiet. A timeout kills a process that did start, and is spent.
+test('a run that never started is failed but unspent, and buys no quiet; a timeout is spent', async (t) => {
+  const f = await staleFixture(t);
+  let calls = 0;
+  const notStarted = async () => { calls += 1; throw Object.assign(new Error('spawn'), { code: 'ENOENT' }); };
+  const first = await f.refresh({ exec: notStarted });
+  assert.equal(first.code, 1);
+  assert.equal(first.answer.status, 'failed');
+  assert.equal(first.answer.spent, false);
+  assert.match(first.answer.reason, /did not start: ENOENT/u);
+  const next = await f.refresh({ exec: async () => { calls += 1; await f.newer(); return {}; } });
+  assert.equal(next.answer.status, 'refreshed', 'not quiet');
+  assert.equal(calls, 2, 'the next call makes a run');
+
+  const g = await staleFixture(t);
+  const timedOut = await g.refresh({ exec: async () => { throw Object.assign(new Error('killed'), { killed: true, code: null, signal: 'SIGTERM' }); } });
+  assert.equal(timedOut.answer.status, 'failed');
+  assert.equal(timedOut.answer.spent, true);
+  assert.equal((await g.refresh({ exec: async () => ({}) })).answer.status, 'quiet', 'a timeout buys the quiet');
 });
 
 // This hands the caller's credentials to whatever it runs, and a checkout can put its own `claude` on PATH.
@@ -221,6 +533,11 @@ test('a reading that cannot be read is reported, and buys no run', async (t) => 
 
   assert.equal(answer, 1);
   assert.deepEqual(calls, []);
+  const refreshed = await cliCall(['limits', 'refresh'], { env: { ...process.env, ...only(home) } });
+  assert.equal(refreshed.status, 1);
+  assert.equal(JSON.parse(refreshed.stdout).status, 'unreadable');
+  assert.equal(JSON.parse(refreshed.stdout).spent, false, 'nothing was run, so nothing was spent');
+  assert.equal(existsSync(join(home, '.cache', 'aidrian', 'anthropic-refresh.lock')), false, 'and the lock it decided under is gone');
   const shown = await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } });
   assert.equal(JSON.parse(shown.stdout).status, 'unreadable');
 });

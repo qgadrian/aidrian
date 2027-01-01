@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
 import { ageLabel, claudeAttempt, claudeEnabled, QUIET_AFTER_NOTHING_MS, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
@@ -385,6 +385,67 @@ test('refreshClaude reads the command`s own answer for whether a reply was spent
   await assert.rejects(refreshClaude('/bin/aidrian', refused), error => error.spent === false && error.code === 'EACCES',
     'a start refused outright spends nothing either');
   await assert.rejects(refreshClaude('relative/aidrian', child(0, '')), /No aidrian command/u);
+});
+
+// Another cockpit's run holding the machine's lock, and the machine-wide quiet after a reply that wrote nothing, are
+// both nothing spent by this cockpit: each buys no wait of its own, so the next poll asks again and the command, not
+// the cockpit, decides. The answers are the command's own, taken from a real run of it rather than written here.
+test('the cockpit reads the command`s busy and quiet answers as nothing spent, and buys no wait', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cockpit-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = await mkdtemp(join(tmpdir(), 'limits-bin-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await writeFile(join(bin, 'claude'), '', { mode: 0o755 });
+  await writeFile(join(bin, 'node'), '', { mode: 0o755 });
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, home);
+  const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
+  const tmp = await mkdtemp(join(tmpdir(), 'limits-tmp-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const vars = { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', PATH: bin, TMPDIR: tmp };
+  const saved = Object.fromEntries(Object.keys(vars).map(name => [name, process.env[name]]));
+  const command = async exec => {
+    const printed = [];
+    const log = console.log;
+    console.log = line => printed.push(line);
+    Object.assign(process.env, vars);
+    try {
+      return { code: await commands.limits.run(['refresh', '--max-age', '1s'], { exec }), out: printed.join('\n') };
+    } finally {
+      console.log = log;
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  };
+  const lock = join(home, '.cache', 'aidrian', 'anthropic-refresh.lock');
+  await writeFile(lock, JSON.stringify({ pid: process.pid, host: hostname(), token: 'theirs', at: Date.now() }));
+  const busy = await command(async () => ({}));
+  await rm(lock);
+  await command(async () => ({}));
+  const quiet = await command(async () => { throw new Error('a run inside the quiet'); });
+  assert.deepEqual([busy, quiet].map(({ out }) => JSON.parse(out).status), ['busy', 'quiet'], 'the command gave the two answers');
+  assert.deepEqual([busy, quiet].map(({ code, out }) => [code, JSON.parse(out).spent]), [[0, false], [0, false]]);
+
+  const child = ({ code, out }) => () => {
+    const listeners = {};
+    queueMicrotask(() => listeners.close?.(code));
+    return { stdout: { setEncoding() {}, on: (_, fn) => fn(out) }, kill() {}, once: (name, fn) => { listeners[name] = fn; } };
+  };
+  for (const answer of [busy, quiet]) {
+    const sources = {
+      findCodex: async () => undefined,
+      readCodex: async () => [],
+      publish: async () => {},
+      last: async () => [],
+      refresh: binary => refreshClaude(binary, child(answer)),
+    };
+    claudeAttempt.taking = null;
+    claudeAttempt.nextAt = 0;
+    await subscriptions({ claudeLimits: true, binary: '/bin/aidrian', goLimits: false }, async () => undefined, new AbortController().signal, [], sources);
+    await claudeAttempt.taking;
+    assert.equal(claudeAttempt.nextAt, 0, `${JSON.parse(answer.out).status} buys no wait`);
+  }
 });
 
 // The line the row itself is dated by: a reading is due again where the row starts calling it stale.

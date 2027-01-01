@@ -2150,11 +2150,14 @@ Subscription meters are independent of the Context meter:
   writes nothing. It is off by default, because taking a reading costs one short reply: the poll takes one
   only when there is no reading or the one there has reached the same ten-minute line the row is dated by,
   the command itself refuses to spend on a reading that is already fresh, and the taking is left running so
-  the row shows what is on disk now and the next poll shows what arrived. One terminal takes one reading at
-  a time, however many cockpits are open in it. A reply that published nothing buys half an hour's quiet
-  rather than another reply on the next poll, and so does a run that left no answer to read, since a run
-  killed after its reply and before its answer spent one all the same; a command that never started, or that
-  reports spending nothing, buys no quiet, so repairing what stopped it and asking again works at once.
+  the row shows what is on disk now and the next poll shows what arrived. One machine takes one reading at
+  a time, however many cockpits, terminals and schedules ask: the command holds one lock for the whole
+  machine, and a cockpit that finds another's run holding it is answered `busy`, spends nothing and asks
+  again on its next poll. A reply that published nothing buys half an hour's quiet rather than another reply
+  on the next poll, for every caller on the machine, which the command answers as `quiet`. In the cockpit a
+  run that left no answer to read buys the same wait, since a run killed after its reply and before its
+  answer spent one all the same; a command that never started, or that reports spending nothing, `busy` and
+  `quiet` among them, buys no wait, so repairing what stopped it and asking again works at once.
   The row is pinned by this setting on its own, with no `alwaysShowProviders` entry, and reads
   `No account limit reading` until the first one lands. The row appears for this on its own,
   without `shareLimits`, and the reading lands in the same file that setting reads. A cockpit polls only
@@ -2227,34 +2230,67 @@ aidrian limits refresh --max-age 10m     # one short turn, and only when the rea
 `refresh` makes a short `claude -p` run with the user settings loaded, whose reply carries the account's
 windows for the mod to publish. It costs tokens, so a reading younger than `--max-age` is left alone,
 with `fresh` and `spent: false`: a schedule of a few minutes therefore spends only when the reading has
-actually aged out. Two runs started at the same moment make one reply each, since nothing locks the
-reading between them. `--model` picks the model, the cheapest that answers by default, since the windows
-are the account's and not the model's. Schedule it with whatever this machine already uses
-for timers; the command keeps no schedule of its own.
+actually aged out. One machine makes one run at a time: every caller decides under one lock,
+`~/.cache/aidrian/anthropic-refresh.lock`, and one that finds it held answers `busy` and spends nothing.
+A lock whose process on this host is gone, or that is 180 seconds old on any host sharing this home, is
+taken over. A run that spent a reply and left no newer usable reading — `unwritten`, `failed` after it
+started, or `unreadable` after it — makes every caller on the machine answer `quiet` for the next half
+hour, with the time it ends in `reason`. A run that never started, such as `claude` refusing to spawn with
+`ENOENT` or `EACCES`, answers `failed` with `spent: false` and buys no quiet. `--model` picks the model, the cheapest that answers by default, since the
+windows are the account's and not the model's. Schedule it with whatever this machine already uses for
+timers; the command keeps no schedule of its own.
 
-What it answers, and what each answer is worth:
+What it answers, and what each answer is worth. The command exits 0 for `read`, `none`, `fresh`,
+`refreshed`, `busy` and `quiet`, and 1 for every other answer:
 
-| Answer | What it says |
-| --- | --- |
-| `read`, `none` | `show` only: the reading on disk and its age, or that there is none |
-| `fresh` | younger than `--max-age`; nothing was run and nothing was spent |
-| `refreshed` | the exchange now holds a newer reading. The file is shared, so a session of this account can write it while a run is in flight: this says a newer reading is there, not who took it |
-| `unwritten` | the run was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
-| `unavailable` | nothing was run: no checked `claude` or `node` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
-| `unreadable` | the file is there and holds no reading this can use — unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
-| `failed` | the run itself failed, or gave no reply inside its timeout |
+| Answer | Exit | What it says |
+| --- | --- | --- |
+| `read`, `none` | 0 | `show` only: the reading on disk and its age, or that there is none |
+| `fresh` | 0 | younger than `--max-age`; nothing was run and nothing was spent |
+| `busy` | 0 | another refresh on this machine holds the lock; nothing was run and nothing was spent |
+| `quiet` | 0 | a run in the last half hour spent a reply and left no newer usable reading; nothing was run and nothing was spent, and `reason` names when the quiet ends |
+| `refreshed` | 0 | the exchange now holds a newer reading. The file is shared, so a session of this account can write it while a run is in flight: this says a newer reading is there, not who took it |
+| `unwritten` | 1 | the run was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
+| `unavailable` | 1 | nothing was run: the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), no checked `claude` or `node` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
+| `unreadable` | 1 | the file is there and holds no reading this can use — unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
+| `failed` | 1 | the run itself failed, or gave no reply inside its timeout, and both spent; or it never started, as `reason` names with the spawn error such as `ENOENT`, with `spent: false` |
 
 The run is capped at one turn: print mode otherwise runs as many as it is asked for, and a `Stop` hook of
 this machine's own can ask for another, so a reading could cost any number of replies. A timeout ends a
 run that does not answer. The run inherits the caller's credentials, so the executable is chosen the way
 the cockpit chooses Codex — an absolute PATH entry, outside the checkout this is called from, owned by
 this user and writable by nobody else, and it is given a PATH with every folder of that checkout taken
-out, since the mod inside the run looks up node against that PATH while judging the lookup against a
-temporary folder, which vouches for nothing. Without a checked `node` nothing is run at all, since the
+out, since the mod inside the run looks up node against that PATH while judging the lookup against the
+run's own folder, which vouches for nothing. Without a checked `node` nothing is run at all, since the
 publication it exists for could not happen. The fence is by folder rather than by resolved executable: a
 PATH of checked executables alone cannot authenticate, because the host reads its credentials through
 tools of the system's own — on macOS `/usr/bin/security` for the keychain — and such a run answers
 `Not logged in` and measures nothing.
+
+Every run happens in one fixed folder, `aidrian-limits-run-<uid>` in the system's temporary folder
+(`$TMPDIR` on macOS, `/tmp` on Linux), with `--no-session-persistence`. The uid in its name keeps users
+apart where the temporary folder is shared; a link there, or another user's folder, answers `unavailable`.
+The run folder, and the cache folder that holds the lock and the state, are made owner-only, and a refresh
+takes the group's and everyone's access away from one that already had it. The run folder stays out of
+the home folder on purpose: the mod inside the run fences the node it publishes with against the run's
+folder and the repository root above it, so under a home folder that is a git repository, such as a
+dotfiles checkout, every node installed under it would be fenced out, and each run would spend a reply and
+publish nothing. Claude Code keeps a `projects/` entry for each folder it runs in, and earlier versions
+ran each reading in a new temporary folder, so each one left an entry ending in `-aidrian-limits-` and the
+six random letters and digits of that folder. A run with `--no-session-persistence` kept no entry at all
+when read live on Claude Code 2.1.358 on 2027-01-01; a run in the fixed folder would keep one at most. The
+lock is what makes one folder safe to share. The command removes nothing inside the projects folder; this
+removes the old entries, the first name those from the macOS temporary folder (`/var/folders/…/T`), the
+second those from `/tmp` on Linux:
+
+```sh
+c='[A-Za-z0-9]'; six="$c$c$c$c$c$c"
+find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -maxdepth 1 -type d \
+  \( -name "*-T-aidrian-limits-$six" -o -name "*-tmp-aidrian-limits-$six" \) -exec rm -rf {} +
+```
+
+Each of the six is a letter or a digit, as the temporary folder's were, so the entry of the fixed folder
+(`…-aidrian-limits-run-<uid>`), if Claude Code ever keeps one, never matches: its `-` is no letter or digit.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian`: **Aidrian: Toggle sidebar
 section** hides and restores it, **Aidrian: Refresh cockpit** reads everything again, and

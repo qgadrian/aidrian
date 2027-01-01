@@ -20,6 +20,7 @@ import { lstatSync } from 'node:fs';
 import path from 'node:path';
 
 import { inheritedPathspecSetting, runGit } from '../../git.mjs';
+import { isLongOption } from '../../shell-lex.mjs';
 import { canonical, existingFolder, guardedMain } from './checkout.mjs';
 
 // git's own options that change nothing about the repository or how paths match. `-c` is not one: a value such as
@@ -64,7 +65,8 @@ export const GIT_ASSIGNMENT = /^GIT_[A-Z_]+=/u;
 // Whether a PATH_CALLS call names paths: any operand or a --pathspec-from-file, and for git stash only those after
 // `--` or after `push`, past a message.
 function namesPaths(subcommand, { options, operands, after }) {
-  if (after.length || options.some((option) => option.startsWith('--pathspec-from-file'))) return true;
+  // git takes any long option shortened to a prefix, `--pathspec=list` included; a separate value is an operand.
+  if (after.length || options.some((option) => isLongOption(option, '--pathspec-from-file', '--pathspec'))) return true;
   if (subcommand !== 'stash') return operands.length > 0;
   if (operands[0] !== 'push') return false;
   const messages = options.filter((option) => option === '-m' || option === '--message').length;

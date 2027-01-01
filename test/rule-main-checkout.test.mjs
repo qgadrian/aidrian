@@ -587,7 +587,7 @@ test('in the main checkout, only named files are staged and only the default bra
   assert.equal(denied(`git add ${path.join(repo, 'src/app.js')}`), null, 'an absolute path to one file');
   // Under an inherited GIT_ICASE_PATHSPECS, `Src/app.js` stages src/app.js, which the probes, run without it, cannot see.
   assert.equal(denied('git add Src/app.js'), null, 'a cased path the probe finds no file at');
-  const pathForms = ['git restore Src/app.js', 'git restore --staged Src/app.js', 'git stash push -- Src/app.js', 'git stash push -m wip Src/app.js', 'git stash -- Src/app.js', 'git clean -n Src', 'git restore --pathspec-from-file=list', 'git rm --cached build/Out.txt', 'git mv build/a build/B'];
+  const pathForms = ['git restore Src/app.js', 'git restore --staged Src/app.js', 'git stash push -- Src/app.js', 'git stash push -m wip Src/app.js', 'git stash -- Src/app.js', 'git clean -n Src', 'git restore --pathspec-from-file=list', 'git restore --pathspec-f=list', 'git rm --pathspec=list', 'git stash push --pathspec-fr=list', 'git rm --cached build/Out.txt', 'git mv build/a build/B'];
   for (const command of [...pathForms, 'git stash push -m wip', 'git stash', 'git clean -n']) assert.equal(denied(command), null, `${command}, with no pathspec setting`);
   const inherited = process.env.GIT_ICASE_PATHSPECS;
   process.env.GIT_ICASE_PATHSPECS = '1';

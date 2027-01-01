@@ -1467,6 +1467,8 @@ through, whatever the spelling:
   `git reset -- <file>`, and `git reset <commit> <file>`. A mode (`--hard`, `--soft`, `--mixed`, `--keep`, `--merge`),
   a lone commit (`git reset HEAD~1`), a bare `git reset`, a folder, a glob, pathspec magic (`git reset .`,
   `git reset :/`), and `--pathspec-from-file` unstage other sessions' work or move the branch, and are blocked.
+- Under an inherited `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS`, or `GIT_ICASE_PATHSPECS`,
+  `git add`, `reset`, `checkout`, `rm`, `mv`, `restore`, `stash`, and `clean` of paths are blocked, with the setting named.
 - `--abort` or `--quit` alone, for `merge`, `rebase`, `cherry-pick`, `revert`, and `am`: that is how a stray operation
   is cleaned up. `--continue` and `--skip` make commits, and are blocked.
 - Never `git commit` or `commit-tree`, nor `cherry-pick`, `revert`, `rebase`, or `am` but to abort: each makes commits

@@ -1187,6 +1187,12 @@ test('row 19: a proxy set only in settings.json\'s env sends the refresh to the 
     assert.equal(reads, 0, `${name}: no login read`);
     assert.match(answer.fallback, new RegExp(`^${name} is set`, 'u'));
   }
+  // An `env` block that names no proxy variable leaves the shell's proxy in force.
+  const g = await directFixture(t, { HTTPS_PROXY: 'http://127.0.0.1:9' });
+  await writeFile(join(g.home, '.claude', 'settings.json'), JSON.stringify({ env: { DISABLE_AUTO_COMPACT: '1' } }));
+  const send = endpoint(200, usageBody());
+  assert.equal((await g.read(send)).answer.source, 'reply', 'the shell proxy stands beside an unrelated settings env');
+  assert.equal(send.calls.length, 0, 'no request');
 });
 
 test('row 19: a NO_PROXY in settings.json\'s env lifts a proxy the environment sets, and the free read is kept', async (t) => {

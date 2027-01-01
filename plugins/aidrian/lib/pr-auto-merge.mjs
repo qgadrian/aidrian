@@ -366,8 +366,11 @@ export function branchPolicies(forge, pr, prefix = '') {
     unread ??= unreadConfig(config, text, file, `${pr.repo} ${branch}`);
     return config;
   };
+  // Whether the default branch's reads all answered, so a failure after it is the base's own.
+  let mainRead = false;
   try {
     const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
+    mainRead = true;
     // branchConfig reads the located config.json last.
     const configFile = seen.at(-1);
     const baseErrors = base === main ? policyErrors : [];
@@ -377,12 +380,19 @@ export function branchPolicies(forge, pr, prefix = '') {
     // A read that fails once a pointer file read so far did not read strictly on its own, such as the default folder's
     // config.json that pointer falls back to: the error still throws, and carries `policies`, the defaults with the reads
     // kept, so a caller that refuses on the pointer (policiesOrPointer, pointerProblem) names it, not the read.
-    // A read of the default branch that failed leaves the base's reads undone, so they are made once here, their answer
-    // unused: a pointer the base holds that does not read strictly is then why, whichever branch's read failed. A
-    // failure of those reads too leaves the first error as it is.
-    if (base !== main && !texts.some((each) => each.branch === base)) {
+    // A read of the default branch that failed leaves the base's reads undone, so the ones its pointer's strict check
+    // needs are made here, once, and no more: a pointer the base holds that does not read strictly is then why,
+    // whichever branch's read failed. A read of the base's own that failed is not made again, and a failure of these
+    // reads too leaves the first error as it is.
+    if (!mainRead && base !== main) {
       try {
-        branchConfig(forge, pr, base, prefix, { seen, texts });
+        strictConfigPathIn((name) => {
+          const file = `${prefix}${name}`;
+          const text = branchText(forge, pr, base, file);
+          seen.push(file);
+          texts.push({ branch: base, file, text });
+          return text;
+        });
       } catch { /* the first failure is the one reported. */ }
     }
     if ([main, base].some((branch) => strictPointerOf(texts, branch)?.problem) && error && typeof error === 'object') {

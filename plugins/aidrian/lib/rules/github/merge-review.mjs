@@ -1138,6 +1138,9 @@ export function unattendedProblem({ project, home = project, at = project, atEls
     // A pointer file on either branch that does not read strictly (pr-auto-merge.mjs pointerProblem) left the default
     // folder's config in `policies`, which may be stale: refused before any read or check that uses it, the knowledge
     // folder beside it, a merge from another project's lists, and the flows trustProblem asks a sign-off for included.
+    // Accepted residual (ruled by the Human on #1524): a trail this cannot stand in for, as when the default branch's
+    // pointer names another folder, is read again over REST, and when the guard's deadline runs out in that read the
+    // denial says to retry rather than naming a bad pointer on the base the trail held. The merge is denied either way.
     const pointer = pointerProblem(policies, base ?? policies.main);
     if (pointer) return deny(`the team's github.autoMerge could not be read (${pointer}), which a merge no Human asks for needs`);
     const docs = trailDocs(trail, policies.configFile, prefix) ?? startDocs(reads, target, policies.main, policies.configFile, prefix);

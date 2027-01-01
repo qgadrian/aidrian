@@ -1490,6 +1490,18 @@ test('a pointer file that does not read strictly, on the default branch or the b
       const first = run(t, r, ['7', '--check', '--json'], { files: { ...stale, 'acme/notes@main:.aidrian/config.json': broken, [`acme/notes@${branch}:.aidrian.json`]: text }, view });
       assert.equal(first.code, 1, `${name}, the default branch unreadable: ${first.err.join('\n')}`);
       assert.deepEqual([json(first).reason, json(first).why], ['team', got.why], `${name}, the default branch unreadable`);
+      // Only the reads the base's pointer check needs: never the default folder's config.json it would fall back to.
+      const baseReads = contentsReads(first.calls).filter((call) => call[3] === `refs/heads/${branch}`).map((call) => call[2]);
+      assert.deepEqual(baseReads, kind === 'a folder with no config.json' ? ['.aidrian.json', 'team/config.json'] : ['.aidrian.json'], `${name}, the default branch unreadable: the base's reads`);
+    }
+    if (branch === 'feat/stack') {
+      // A base whose own pointer read failed is not read again, and the read's failure is what the gate reports.
+      const broken = () => {
+        throw Object.assign(new Error('Command failed: gh api'), { stderr: 'gh: Server Error (HTTP 500)\n' });
+      };
+      const failed = run(t, r, ['7', '--check', '--json'], { files: { ...stale, [`acme/notes@${branch}:.aidrian.json`]: broken }, view });
+      assert.equal(failed.code, 3, 'a failed read of the base`s pointer');
+      assert.equal(contentsReads(failed.calls).filter((call) => call[2] === '.aidrian.json' && call[3] === `refs/heads/${branch}`).length, 1, 'read once');
     }
   }
 });

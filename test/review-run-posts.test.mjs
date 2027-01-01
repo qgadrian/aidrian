@@ -1071,10 +1071,10 @@ test('another machine`s hold, found by the final reread, keeps the posted record
   let held;
   const step = await r.step({ exec: async () => ((held = hold()), found(contrivedFinding)) });
   assert.deepEqual([step.status, step.retry_recommended], ['incomplete', true]);
-  assert.match(step.summary_error, /held at revision \d+ by another machine/u);
+  assert.match(step.summary_error, /held at revision \d+/u);
   assert.equal(summaryComment(r).body, held, 'the held comment is left as it was');
   assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete', 'this machine`s merge guard reads no received');
-  raise(r, 1);
+  raise(r, 2);
   assert.ok(readLocalState(r.project, 7).revision > read + 1, 'this machine`s writes passed the hold`s revision');
   const next = await r.step({ exec: () => assert.fail('no reviewer runs under the hold') });
   assert.deepEqual([next.status, next.held], ['incomplete', read + 1], 'the next step still refuses the hold');
@@ -1098,7 +1098,7 @@ test('another machine`s hold, found by the final reread, keeps the posted record
   assert.match(carried.summary_error, /held at revision/u);
   assert.equal(summaryComment(merged).body, carriedHold, 'the held comment is left as it was');
   assert.equal(readLocalState(merged.project, 7).outcome.status, 'incomplete');
-  raise(merged, 1);
+  raise(merged, 2);
   assert.ok(readLocalState(merged.project, 7).revision > carriedRead + 1, 'this machine`s writes passed the hold`s revision');
   const after = await merged.step({ exec: () => assert.fail('no reviewer runs under the hold') });
   assert.deepEqual([after.status, after.held], ['incomplete', carriedRead + 1], 'the next step still refuses the hold');

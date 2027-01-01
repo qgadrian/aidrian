@@ -74,12 +74,13 @@ function codexConfig({ trusted = 'all', off = null, network = true, roots = null
 // never becomes a signal to this process's own group, every process, or init.
 const pidOf = (text) => (/^[1-9][0-9]*$/u.test(String(text).trim()) && Number(text) > 1 ? Number(text) : null);
 
-// The process table's pid, group, and whether each is a zombie, with no command line read; null when it cannot be read.
-function groupTable() {
+// The process table's pid, group, and whether each is a zombie, with no command line read; null when it cannot be read
+// within `timeout` milliseconds, or no time is left.
+function groupTable(timeout) {
   const program = psProgram();
-  if (!program) return null;
+  if (!program || !(timeout > 0)) return null;
   // process-proof: only the real process table tells a zombie and a group's members apart before the cleanup signals.
-  const ran = spawnSync(program, ['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8', maxBuffer: PS_BUFFER, env: { ...process.env, LC_ALL: 'C' } });
+  const ran = spawnSync(program, ['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8', maxBuffer: PS_BUFFER, timeout, env: { ...process.env, LC_ALL: 'C' } });
   if (ran.status !== 0) return null;
   return ran.stdout.split('\n').flatMap((line) => {
     const [pid, pgid, stat] = line.trim().split(/\s+/u);
@@ -100,6 +101,46 @@ function stopTargets(pid, rows, isFake) {
   const leader = rows.find((row) => row.pid === pid && !row.zombie);
   if (leader) return isFake(pid) ? (leader.pgid === pid ? [-pid, pid] : [pid]) : [];
   return rows.some((row) => row.pgid === pid && !row.zombie) ? [-pid] : [];
+}
+
+const STEP = 25;
+
+// The pids of `watched` whose process or group still runs once they all ended or `limit` milliseconds by `now` passed.
+// A zombie no parent reaped yet is gone: it writes nothing. The signal-free probe `runs` answers each step; the table,
+// which tells a zombie apart, every tenth step, with only the time left and never once it is up, so a fake that ends
+// by itself costs no ps call. A pid the probe or the table finds ended leaves the watch for good: no new process joins
+// a group none of whose processes runs.
+async function settle(watched, limit, { now = Date.now, runs = (pid) => pidRuns(pid) || pidRuns(-pid), table = groupTable, pause = delay } = {}) {
+  const end = now() + limit;
+  let left = watched;
+  for (let step = 1; ; step += 1) {
+    left = left.filter(runs);
+    if (left.length && step % 10 === 0 && end > now()) left = liveIn(left, table(end - now()));
+    if (!left.length || end <= now()) return left;
+    await pause(Math.min(STEP, end - now()));
+  }
+}
+
+// Kills the groups of `left`, fakes `settle` found still running, within `limit` milliseconds by `now`: the table is
+// read again until it answers or the time is up, and the kill is awaited. Throws, so the fixture's folder is never
+// removed, while a fake or a hook of its group still runs and could write there.
+async function stopGroups(left, isFake, limit, deps = {}) {
+  const { now = Date.now, table = groupTable, pause = delay, kill = (target) => process.kill(target, 'SIGKILL') } = deps;
+  const end = now() + limit;
+  let rows = table(end - now());
+  while (!rows && end > now()) {
+    await pause(Math.min(STEP, end - now()));
+    rows = table(end - now());
+  }
+  for (const target of left.flatMap((pid) => stopTargets(pid, rows, (each) => isFake(each, end - now())))) {
+    try {
+      kill(target);
+    } catch {
+      // Ended since the check.
+    }
+  }
+  const still = await settle(left, end - now(), deps);
+  if (still.length) throw new Error(`The fake codex ${still.join(', ')} or its hooks still run ${limit} ms after the cleanup began to stop them, so the fixture's folder is kept: removing it would race their writes.`);
 }
 
 // A fake `codex` in `bin`. It records its arguments, folder, pid, inherited session and thread ids, and the cache variables it got
@@ -168,38 +209,19 @@ setTimeout(() => process.exit(0), 600000);
     if (!existsSync(bin)) return;
     writeFileSync(stop, '');
     const started = existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').map(pidOf).filter(Boolean) : [];
-    // A zombie no parent reaped yet is gone: it writes nothing. The signal-free probe answers each step; the table,
-    // which tells a zombie apart, every tenth step and at the end, so a fake that ends by itself costs no ps call.
-    const runs = (pid) => pidRuns(pid) || pidRuns(-pid);
-    const settle = async (watched, limit) => {
-      for (let end = Date.now() + limit, step = 1; ; step += 1) {
-        const running = watched.filter(runs);
-        const late = Date.now() >= end;
-        const left = running.length && (late || step % 10 === 0) ? liveIn(running, groupTable()) : running;
-        if (!left.length || late) return left;
-        await delay(25);
-      }
-    };
     const left = await settle(started, stopWait);
     if (!left.length) return;
     // One still running, as when blocked in a slow hook, is the test's own fake: killed with its hooks, it never races
     // the removal. Its pid is signalled only while the table and its command line show it is still that fake.
     // The suite's quick scripts (scripts/quick-scripts.mjs) run the fake from its copy in `bin/.run`.
     const fake = [bin, realpathSync(bin)].flatMap((dir) => [path.join(dir, 'codex'), path.join(dir, '.run', 'codex')]);
-    const isFake = (pid) => {
+    const isFake = (pid, timeout) => {
+      if (!(timeout > 0)) return false;
       // process-proof: only the real command line of the pid shows it is still the fake before the cleanup kills it.
-      const ran = spawnSync(psProgram(), ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', maxBuffer: PS_BUFFER });
+      const ran = spawnSync(psProgram(), ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', maxBuffer: PS_BUFFER, timeout });
       return ran.status === 0 && fake.some((file) => ran.stdout.includes(file));
     };
-    const rows = groupTable();
-    for (const target of left.flatMap((pid) => stopTargets(pid, rows, isFake))) {
-      try {
-        process.kill(target, 'SIGKILL');
-      } catch {
-        // Ended since the check.
-      }
-    }
-    await settle(left, 10_000);
+    await stopGroups(left, isFake, 10_000);
   });
   const call = () => (existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : null);
   return { call };
@@ -365,6 +387,39 @@ test('the fixture cleanup kills a fake and its group only while the pid is still
   assert.deepEqual(stopTargets(4242, [{ pid: 4242, pgid: 4242, zombie: true }, { pid: 4243, pgid: 4242, zombie: true }], fake), [], 'only zombies are left');
   assert.deepEqual(stopTargets(4242, null, fake), [], 'the table cannot be read');
   assert.deepEqual(liveIn([4242, 5000], [{ pid: 4242, pgid: 4242, zombie: true }, live(5001, 5000)]), [5000], 'a zombie group is gone');
+});
+
+// A clock the cleanup's steps advance: each pause by its length, each table read by `cost`, or the time it was given.
+function testClock(cost) {
+  const clock = { at: 0, reads: [], now: () => clock.at, pause: async (ms) => { clock.at += ms; } };
+  clock.read = (answer) => (timeout) => {
+    clock.reads.push({ at: clock.at, timeout });
+    clock.at += Math.min(cost, timeout);
+    return answer();
+  };
+  return clock;
+}
+
+test('the fixture cleanup reads the process table only within its deadline, and each read gets only the time left', async () => {
+  const clock = testClock(300);
+  const left = await settle([4242, 4243], 1000, { now: clock.now, pause: clock.pause, runs: () => true, table: clock.read(() => null) });
+  assert.deepEqual(left, [4242, 4243], 'an unreadable table leaves every pid running');
+  assert.ok(clock.at <= 1000, `the wait ended at ${clock.at} ms`);
+  assert.ok(clock.reads.length > 0 && clock.reads.every(({ at, timeout }) => at < 1000 && timeout === 1000 - at), JSON.stringify(clock.reads));
+});
+
+test('the fixture cleanup reads the table again until it answers, kills the fake, and keeps the folder while a writer runs on', async () => {
+  const live = (pid, pgid = pid) => ({ pid, pgid, zombie: false });
+  const clock = testClock(10);
+  let misses = 2;
+  const killed = [];
+  const deps = { now: clock.now, pause: clock.pause, runs: (pid) => !killed.includes(-pid), kill: (target) => killed.push(target), table: clock.read(() => (misses-- > 0 ? null : [live(4242), live(4243, 4242)])) };
+  await stopGroups([4242], (pid, timeout) => timeout > 0, 1000, deps);
+  assert.deepEqual(killed, [-4242, 4242], 'the table was unreadable twice, then the fake and its group were killed');
+  const stuck = testClock(10);
+  const table = stuck.read(() => [live(4242), live(4243, 4242)]);
+  await assert.rejects(stopGroups([4242], () => true, 1000, { now: stuck.now, pause: stuck.pause, runs: () => true, kill: () => {}, table }), /4242 or its hooks still run 1000 ms after.*fixture's folder is kept/u);
+  assert.ok(stuck.at <= 1000, `the cleanup gave up at ${stuck.at} ms`);
 });
 
 test('a start lasts less than a pending mark holds, by 30 seconds at least', () => {

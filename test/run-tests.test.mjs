@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 import { isFullSuite, runCounts, runStatus, testRuns } from '../plugins/aidrian/lib/check-runs.mjs';
 import { lexPipeline, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { awaitFiles } from '../scripts/await-files.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(import.meta.dirname, '../scripts/run-tests.mjs');
@@ -565,4 +566,21 @@ test('this repository`s config records the script as a test run, and the script 
   const invocation = (command) => readInvocation(lexPipeline(command).segments[0]);
   assert.equal(isFullSuite(invocation('node scripts/run-tests.mjs'), testing), true);
   assert.equal(isFullSuite(invocation('node scripts/run-tests.mjs test/git.test.mjs'), testing), false);
+});
+
+test('the wait for test files a signal left running ends by its deadline however many zombies the probe still finds', () => {
+  // 48 zombies no parent reaped: the signal-free probe finds each, and each table read takes 250 ms of a 10-second wait.
+  let clock = 0;
+  const reads = [];
+  const state = (pid, timeout) => {
+    reads.push({ at: clock, timeout });
+    clock += Math.min(250, timeout);
+    return { zombie: true };
+  };
+  awaitFiles(Array.from({ length: 48 }, (_, i) => 100 + i), 10_000, { now: () => clock, alive: () => true, state, pause: (ms) => { clock += ms; } });
+  assert.ok(clock <= 10_000, `the wait ended at ${clock} ms`);
+  assert.ok(reads.every(({ at, timeout }) => at < 10_000 && timeout === 10_000 - at), JSON.stringify(reads.slice(-3)));
+  // Zombies alone end the wait with one scan within the deadline, and no pause.
+  clock = 0;
+  awaitFiles([100, 101], 10_000, { now: () => clock, alive: () => true, state, pause: () => assert.fail('paused for zombies') });
 });

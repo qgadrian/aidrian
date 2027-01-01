@@ -205,11 +205,13 @@ Fix every finding a review identified; never leave one silently open. Do not go 
 | `fix_now` | Fixed in this pull request, by its owner. |
 | `accepted_residual` | No code fix: a short code comment at the line, and a line in the body's Accepted residuals section, through the `pr-write` skill. |
 | `acceptable_as_is` | No fix: a reply with the reason. |
-| `drop_unless_cited` | A low finding that reaches only internal readers, needs a contrived setup, or costs a structural change: no fix unless it cites a written project rule, which `--cites` turns into `fix_now`. Otherwise a reply with the reason. |
+| `drop_unless_cited` | A low finding that reaches only internal readers, needs a contrived setup, or costs a structural change: no fix unless it cites a written project rule, which `--cites` turns into `fix_now`. Otherwise a reply with the reason; an engine finding that blocks `aidrian pr review` also gets a body line `<title> (<file>): <why>` through the `pr-write` skill, which passes `aidrian decisions residuals`, then the next step. |
 | `needs_axis` | A person's comment lacks likelihood or affects: set them from the comment and the code, or ask its author. |
 
 A `fix_now` finding stays open when its reviewer records it `accepted`: acceptance alone clears nothing.
-It stops blocking only while the body's Accepted residuals section has a line that names it, written with the `pr-write` skill:
+A body line may clear two kinds: a `fix_now` finding its reviewer recorded `accepted`, and a `low` finding the table
+gives `drop_unless_cited` that cites no rule, open or accepted, an exec reviewer's included.
+Either stops blocking only while the body's Accepted residuals section has a line that names it, written with the `pr-write` skill:
 `<title>: <why>`, or `<title> (<file>): <why>`, the title exactly as the finding gives it.
 The line records who ruled, such as the Human or `product-manager`, and passes `aidrian decisions residuals` like any residual.
 The next `aidrian pr review` reads the body, and the finding blocks again once the line goes.

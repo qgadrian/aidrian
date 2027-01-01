@@ -244,9 +244,10 @@ export async function runStages(s) {
           const ruled = Array.isArray(outcome.ruled) ? outcome.ruled : [];
           const carried = withEndedWaivers(state, ruled, Array.isArray(outcome.carried) ? outcome.carried : []);
           // Every finding gets its id, its security mark, and its checked file and line from the one function that
-          // writes them (findings.mjs recordFindings), which stores the pass's result.
+          // writes them (findings.mjs recordFindings), which stores the pass's result. `exec` tells it from a counts-form
+          // attest, so a residual line of the body may accept its findings (settled.mjs acceptByBody).
           recordFindings(state, pass.id, {
-            head, reviewer: pass.reviewer, seconds, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, findings: list.length + ruled.length, open: list.filter(blocks).length, list, verdicts: outcome.verdicts,
+            head, exec: true, reviewer: pass.reviewer, seconds, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, findings: list.length + ruled.length, open: list.filter(blocks).length, list, verdicts: outcome.verdicts,
             ...(ruled.length ? { ruled } : {}), ...(carried.length ? { carried } : {}),
             ...(pass.role ? { contracts: outcome.contracts ?? [], cross_notes: outcome.cross_notes ?? [] } : {}), dropped: outcome.dropped,
           }, { mint: state.floored === true, securityPass, paths: s.paths.at(head), listed: listed.get(pass.id), plan: planPasses(plan), stage: stage.name, reviewer: pass.reviewer, range: closingRange(root, s.base), changed: s.ownPaths });

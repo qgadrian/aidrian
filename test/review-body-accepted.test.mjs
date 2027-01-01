@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { bodyProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
-import { blocks, BODY_ACCEPTED, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
+import { blocks, BODY_ACCEPTED, bodyAccepted, heldForHuman, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { findingsTable } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { acceptByBody, bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { clean, holdsAll, repo } from './review-run-fixture.mjs';
+import { clean, found, holdsAll, repo } from './review-run-fixture.mjs';
 
 const FILE = 'src/booking/a.js';
 // The two findings of the case that asked for this: a medium and a low, both rated fix_now, both recorded as accepted.
@@ -210,4 +210,103 @@ test('the review step: an accepted fix_now passes while the body names it, and b
   const severe = await r.step({ exec: clean });
   assert.equal(severe.status, 'fix_required', 'a critical finding never clears by acceptance');
   assert.deepEqual([severe.open[0].open, blocking(r, pass)], [1, [critical.title]]);
+});
+
+// An uncited low the table gives drop_unless_cited on its reviewer's own axes: a body line clears it too, exec or
+// findings file, open or accepted, before round N (issue 481).
+const DROPPED = { title: 'A retry label reads "again" twice', file: FILE, line: 3, severity: 'low', likelihood: 'contrived', affects: 'internal', cost: 'bounded' };
+const lineFor = (finding) => `${finding.title} (${finding.file}): ruled a residual, it changes no outcome`;
+// A result the step recorded from an exec reviewer: the reviewer's finding with no state, disposition, or acceptance.
+const execResult = (list, tag = { exec: true }) => ({ passes: { 'engine:codex-local': { head: 'h', ...tag, list: list.map((each) => ({ ...each })), open: list.length } } });
+
+test('a body line clears an open uncited low the table drops, and it blocks again once the line goes', () => {
+  const state = itemized([{ ...DROPPED, state: 'open' }]);
+  const result = state.passes['agent:ux'];
+  assert.deepEqual(result.list.map((each) => [each.disposition, blocks(each)]), [['drop_unless_cited', true]]);
+  assert.deepEqual(acceptByBody(state, body([lineFor(DROPPED)])), ['agent:ux']);
+  assert.deepEqual([result.open, result.list[0].accepted_by, blocks(result.list[0])], [0, BODY_ACCEPTED, false]);
+  assert.deepEqual(acceptByBody(state, NO_RESIDUALS), ['agent:ux'], 'the body drops the line');
+  assert.deepEqual([result.open, result.list[0].accepted_by, blocks(result.list[0])], [1, undefined, true]);
+});
+
+test('a body line clears an exec reviewer\'s dropped low, and never a result with neither tag', () => {
+  const state = execResult([DROPPED]);
+  assert.equal(blocks(state.passes['engine:codex-local'].list[0]), true, 'no state, no stored disposition: it blocks');
+  assert.deepEqual(acceptByBody(state, body([lineFor(DROPPED)])), ['engine:codex-local']);
+  const [finding] = state.passes['engine:codex-local'].list;
+  assert.deepEqual([state.passes['engine:codex-local'].open, finding.accepted_by, blocks(finding)], [0, BODY_ACCEPTED, false]);
+  const counts = execResult([DROPPED], {});
+  assert.deepEqual(acceptByBody(counts, body([lineFor(DROPPED)])), [], 'a counts-form result is never touched');
+  assert.deepEqual([counts.passes['engine:codex-local'].open, counts.passes['engine:codex-local'].list[0].accepted_by], [1, undefined]);
+});
+
+test('a body line clears no security, cited, axis-less, fix_now low or medium, or near-copy finding', () => {
+  const filed = itemized([{ ...DROPPED, title: 'Cited', cites: 'docs/rules.md#errors', state: 'open' }]);
+  assert.equal(filed.passes['agent:ux'].list[0].disposition, 'fix_now', 'cites turns it into fix_now');
+  assert.deepEqual(acceptByBody(filed, body([lineFor({ ...DROPPED, title: 'Cited' })])), []);
+  const cases = [
+    { ...DROPPED, title: 'Marked security', security: true },
+    { ...DROPPED, title: 'Cited exec', cites: 'docs/rules.md#errors' },
+    { title: 'No axes', file: FILE, line: 4, severity: 'low' },
+    { ...DROPPED, title: 'Trivial to fix', cost: 'trivial' },
+    { ...DROPPED, title: 'Routine medium', severity: 'medium', likelihood: 'routine', affects: 'users' },
+  ];
+  const state = execResult(cases);
+  assert.deepEqual(acceptByBody(state, body(cases.map(lineFor))), []);
+  assert.ok(state.passes['engine:codex-local'].list.every(blocks), 'every one still blocks');
+  for (const line of [`${DROPPED.title.toLowerCase()} (${FILE}): why`, `${DROPPED.title} (src/other.js): why`, DROPPED.title]) {
+    assert.deepEqual(acceptByBody(execResult([DROPPED]), body([line])), [], `a near copy names nothing: ${line}`);
+  }
+});
+
+// A record whose exec pass lists the dropped low R1-4 as the step marks one a body line accepts, with its index entry.
+const execMarked = () => {
+  const finding = { id: 'R1-4', ...DROPPED, accepted_by: BODY_ACCEPTED };
+  return { passes: { 'engine:codex-local': { head: HEAD, exec: true, list: [{ ...finding }], open: 0 } }, index: { 'R1-4': { ...finding, state: 'accepted' } }, outcome: { status: 'received', head: HEAD } };
+};
+
+test('the auto-merge gate reads the body again for an exec dropped low a line accepted, and never holds it for the Human', () => {
+  const state = execMarked();
+  assert.deepEqual(bodyAccepted(state).map((each) => each.id), ['R1-4']);
+  assert.equal(heldForHuman(bodyAccepted(state)[0]), false);
+  const names = { accepts: bodyAccepts(body([lineFor(DROPPED)])) };
+  assert.equal(reviewProblem(state, HEAD, {}, names), null);
+  assert.equal(bodyProblem(state, HEAD, names.accepts), null);
+  const gone = /the body at head aaaaaaa no longer names finding R1-4, which a residual line of it accepted/u;
+  assert.match(reviewProblem(state, HEAD, {}, { accepts: bodyAccepts(NO_RESIDUALS) }) ?? '', gone);
+  assert.match(bodyProblem(state, HEAD, bodyAccepts(NO_RESIDUALS)) ?? '', gone);
+});
+
+test('a security mark a twin brings blocks a body-accepted exec dropped low on the next write, and opens its entry', () => {
+  const state = execMarked();
+  state.passes['agent:security'] = { head: HEAD, itemized: true, open: 0, list: [{ id: 'R1-5', title: DROPPED.title, file: FILE, severity: 'low', disposition: 'fix_now', state: 'fixed', security: true }] };
+  recordFindings(state);
+  const [finding] = state.passes['engine:codex-local'].list;
+  assert.deepEqual([finding.security, finding.accepted_by, blocks(finding), state.passes['engine:codex-local'].open], [true, BODY_ACCEPTED, true, 1]);
+  assert.equal(state.index['R1-4'].state, 'open');
+});
+
+test('the review step: an exec reviewer\'s dropped low reaches received on the same head once a body line names it', async (t) => {
+  const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });
+  let text = NO_RESIDUALS;
+  const change = r.forge.change;
+  r.forge.change = (...args) => ({ ...change(...args), body: text });
+  const exec = async () => found({ ...DROPPED, body: 'b' });
+  const one = await r.step({ exec });
+  assert.equal(one.status, 'fix_required', 'the step that first records it has no line for it yet');
+  text = body([lineFor(DROPPED)]);
+  const two = await r.step({ exec });
+  assert.deepEqual([two.status, two.head], ['received', one.head], 'no new head');
+  const index = Object.values(readLocalState(r.project, 7).index);
+  assert.deepEqual(index.map((each) => [each.title, each.state, each.accepted_by]), [[DROPPED.title, 'accepted', BODY_ACCEPTED]]);
+  text = NO_RESIDUALS;
+  assert.equal((await r.step({ exec })).status, 'fix_required', 'the body dropped the line: it blocks again');
+});
+
+test('the review step: an exec dropped low marked security stays fix_required with its line in the body', async (t) => {
+  const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });
+  r.forge.change = ((change) => (...args) => ({ ...change(...args), body: body([lineFor(DROPPED)]) }))(r.forge.change);
+  const exec = async () => found({ ...DROPPED, body: 'b', security: true });
+  assert.equal((await r.step({ exec })).status, 'fix_required');
+  assert.equal((await r.step({ exec })).status, 'fix_required', 'a security finding is fixed, whatever the body says');
 });

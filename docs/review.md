@@ -845,13 +845,21 @@ A finding may add `"cites"`, the written project rule it breaks, which turns a `
 checks it ([Finding ids](#finding-ids)), and a mint mark in the file is never read.
 
 A `fix_now` finding recorded `accepted` stops blocking only while the pull request body accepts it too.
+So does a `low` finding the table gives `drop_unless_cited` that cites no rule, recorded `open` or `accepted`, an exec
+reviewer's included, whose disposition is the table's reading on its own axes: it blocks until round N
+([Small gaps](#small-gaps)) unless a line of the body accepts it.
 Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
 while an item of the Accepted residuals section (`github.pullRequest.residuals.section`) names it, every item read.
-An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`.
+An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`,
+with the engine's exact title.
 The step takes the mark off once no item names it, and the finding blocks again.
+An exec finding is marked on the step after the one that first records it, which reuses the result on the same head,
+so the step that finds it returns `fix_required`, and the next one, once the body names it, `received`.
+An exec result recorded before the step tagged it `exec` takes no mark until the pass runs again.
 Only a finding of `medium` or `low` severity with no security mark, on a pull request from inside the team, takes the mark.
 A `high` or `critical` finding, one flagged `security`, and a twin of a security finding never do, nor does a `needs_axis`
-one, which is classified first. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
+one, or an exec finding with no `likelihood` or `affects`, which is classified first. A security finding above low, or a
+`fix_now` finding not recorded `accepted`, still needs a fix. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
 cannot give it, and the blocking test checks severity and security again whatever the record says.
 The summary's findings table shows such a finding as `accepted by a residual line of the body`.
 While the record holds a `medium` one accepted that way, `aidrian pr auto-merge` refuses, and the merge waits for the Human,
@@ -1518,7 +1526,10 @@ in any round, with `cost` `bounded` when it is left out:
   the hold into a waiver of the residual.
 - `acceptable_as_is`: recorded the same way, with no row in `residuals`, since it needs no body line. Today's table
   gives it to no finding that carries both axes.
-- Any other, `fix_now` or `drop_unless_cited`: the finding blocks, as one with no axes does.
+- `fix_now`: the finding blocks, as one with no axes does, and needs a fix.
+- `drop_unless_cited`: the finding blocks until round N, unless a residual line of the body,
+  `<title> (<file>): <why>` with the engine's title, names it ([Findings one by one](#findings-one-by-one)).
+  A security finding above low, or a `fix_now` finding, still needs a fix.
 
 The table rules this way only on a finding of `medium` severity or lower that is no security finding: not `critical` or
 `high`, no `security` flag, and on no pass the head's plan holds to the security reviewer, the rule a residual line of
@@ -1586,7 +1597,8 @@ readers or revenue, needs a contrived setup, or costs a structural change. It is
 project rule or documented anti-pattern, which `aidrian pr disposition --cites <doc>#<section>` and a manifest finding's
 `cites` record: the table then gives `fix_now`. The late-round rule above is the bound: from round N a low bot
 finding is a residual, cited or not. An exec reviewer's low finding the table gives `drop_unless_cited` on its own axes
-still blocks until round N ([The reviewer's axes](#the-reviewers-axes)).
+blocks until round N, or until a residual line of the body names it ([The reviewer's axes](#the-reviewers-axes),
+[Findings one by one](#findings-one-by-one)). A security finding above low, or a `fix_now` finding, still needs a fix.
 
 Two routes still keep a small gap out of the pull request: the `pr-review` skill's `pre_existing`, for a failure that also
 happens at the base, and the `issue-implement` skill's new issue, for work found outside the issue's scope.

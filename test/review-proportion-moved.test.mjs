@@ -132,6 +132,7 @@ test('an empty first file a fix deleted turns the split off: git\'s deletion sta
     write('src/__init__.py', '');
   } });
   const { head, second } = await pushed(r, [outside()], () => {
+    // process-proof: git itself records the deletion of the empty file, whose status the stop reads.
     r.git('rm', '-q', 'src/__init__.py');
     r.write('src/app.js', grown());
     r.write('src/other.js', 'export const other = 1;\n// log\n// log\n');

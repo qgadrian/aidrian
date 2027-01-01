@@ -1,13 +1,15 @@
 // The one shell lexer behind the Bash rules. It reads a command line the way bash splits it, without running anything:
 // quotes, escapes, comments, operators, redirections, heredocs, and command substitutions.
 //
-// A token is { text, dynamic, expands?, closes?, operator?, fd?, fdDup? }: `text` without its quotes; `dynamic` when it holds `$`, a
+// A token is { text, dynamic, expands?, closes?, operator?, fd?, fdDup?, spelled? }: `text` without its quotes; `dynamic` when it holds `$`, a
 // backtick, or a glob, so a rule never guesses at its value; `expands` when an unquoted `*`, `?`, `[`, or a brace list or
 // range (`{a,b}`, `{1..3}`) in it makes the shell turn it into other words, or several; `closes` when its last character is
 // an unquoted `)` outside any substitution, as a case arm's pattern ends (`*)`, `"$x")`), and a quoted `"$(which gh)"` never
 // does; `operator` for a redirection (`>`, `>>`, `<`); `fd` for the
 // descriptor a redirection names before it, as written (`2` of `2>`, `{x}` of `{x}<`), absent when it names none;
-// `fdDup` for the `&1` of `2>&1`. Everything a rule cannot read is meant to fail open: an unknown shape yields no match, never a deny.
+// `fdDup` for the `&1` of `2>&1`; `spelled` for a redirection written otherwise than its `text`, as `>|` or the `>&` of
+// `>&file`, which write as `>` does. Everything a rule cannot read is meant to fail open: an unknown shape yields no
+// match, never a deny.
 
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -73,11 +75,12 @@ function closingParen(command, open, limit, arithmetic = false) {
 }
 
 // The delimiter word after `<<`: quote-removed text (which may hold spaces), quoting and tab-strip modes,
-// and the raw index after the word. Both body readers keep the same descriptor.
+// and the raw indexes where the word starts and after it ends. Both body readers keep the same descriptor.
 function readDelimiter(command, from, limit) {
   const stripTabs = command[from] === '-';
   let at = stripTabs ? from + 1 : from;
   while (command[at] === ' ' || command[at] === '\t') at += 1;
+  const start = at;
   let delimiter = '';
   let quoted = false;
   for (; at < limit && !/[\s;|&<>()]/u.test(command[at]); at += 1) {
@@ -92,7 +95,7 @@ function readDelimiter(command, from, limit) {
     else delimiter += ch;
     quoted ||= ch === "'" || ch === '"' || ch === '\\';
   }
-  return { delimiter, quoted, stripTabs, end: Math.min(at, limit) };
+  return { delimiter, quoted, stripTabs, start: Math.min(start, limit), end: Math.min(at, limit) };
 }
 
 // Index of the `}` closing the `${` whose `{` is at `open`, or `limit`. Its word holds quotes of its own, as in
@@ -225,8 +228,11 @@ function lexSegments(command) {
   const separators = [];
   const substitutions = [];
   const ends = [];
-  // Each heredoc body as { segment, body, expands, fd? }: the index of the segment whose `<<` opened it, its text,
-  // whether bash expands it (its delimiter is unquoted), and the descriptor it feeds when one is written (`3<<EOF`).
+  // Each heredoc body as { segment, body, expands, fd?, range, word }: the index of the segment whose `<<` opened it, its
+  // text, whether bash expands it (its delimiter is unquoted), the descriptor it feeds when one is written (`3<<EOF`),
+  // and, as [start, end) in `command` as written, the body's bytes from the line after the delimiter's to the
+  // terminator line (`range`, its end the length of `command` when no terminator line came), and the delimiter word
+  // with its quotes (`word`).
   const heredocs = [];
   let tokens = [];
   let current = null;
@@ -298,7 +304,8 @@ function lexSegments(command) {
         const { bodyEnd, end } = readHeredocBody(command, from, descriptor, command.length);
         const view = heredocView(source, from, bodyEnd, stripTabs);
         const body = view.text;
-        heredocs.push({ owner, body, expands: !quoted, ...(fd === undefined ? {} : { fd }) });
+        const ranges = { range: [from, bodyEnd], word: [descriptor.start, descriptor.end] };
+        heredocs.push({ owner, body, expands: !quoted, ...(fd === undefined ? {} : { fd }), ...ranges });
         if (!quoted) collectSubstitutions(body, 0, body.length, body.length, substitutions);
         i = end;
       }
@@ -417,7 +424,8 @@ function lexSegments(command) {
       const named = fd === null ? {} : { fd };
       let operator = ch;
       // `>|` writes as `>` does, past noclobber.
-      if (ch === '>' && command[i + 1] === '|') i += 1;
+      const clobbers = ch === '>' && command[i + 1] === '|';
+      if (clobbers) i += 1;
       else if (command[i + 1] === ch) {
         operator += ch;
         i += 1;
@@ -435,7 +443,9 @@ function lexSegments(command) {
         i = descriptor.end - 1;
         continue;
       }
-      tokens.push({ text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named });
+      const redirect = { text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named };
+      if (clobbers) redirect.spelled = '>|';
+      tokens.push(redirect);
       if (command[i + 1] === '&') {
         // `2>&1` and `>&-` name a descriptor, never a path; `>&file` and `>& file` write the file, as `&>` does.
         let j = i + 2;
@@ -445,7 +455,10 @@ function lexSegments(command) {
         if (operator === '<' || /^(?:\d+-?|-)$/u.test(command.slice(j, end))) {
           tokens.push({ text: `&${command.slice(j, end)}`, dynamic: false, fdDup: true });
           i = end - 1;
-        } else i = j - 1;
+        } else {
+          redirect.spelled = `${operator}&`;
+          i = j - 1;
+        }
       }
       continue;
     }
@@ -475,6 +488,14 @@ export function lexPipeline(command) {
 // returned once, as the outer body.
 export function lexSubstitutions(command) {
   return lexSegments(command).substitutions;
+}
+
+// The segments, the operator that ended each one, the substitutions that would run, and each heredoc as
+// { segment, body, expands, fd?, range, word }, its body's range and its delimiter word's as [start, end) in `command`
+// as written: for a rule that leaves out of `command` exactly the bytes a heredoc feeds as data.
+export function lexHeredocs(command) {
+  const { segments, separators, substitutions, heredocs } = lexSegments(command);
+  return { segments, separators, substitutions, heredocs };
 }
 
 // The segments alone.

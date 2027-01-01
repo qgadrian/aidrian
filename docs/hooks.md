@@ -1874,13 +1874,38 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   local service that starts a session no guard holds, by each adapter's `localService` ports and its
   `credentialStores`, which hold the service's password (`hostServiceDenial` in `lib/handoff-guard.mjs`): for OpenCode,
   its folders under the data, state, and config folders, such as the `service.json` of `~/.local/state/opencode`, and
-  `127.0.0.1:49374`, `localhost:49374`, or `[::1]:49374`. The [compact route](handoff.md#the-compact-route)'s
-  service call is not this guard's: no shell text is read for it, and the call itself refuses without the single-use
-  grant the handoff gate issues ([The gate makes the call](handoff.md#the-gate-makes-the-call)).
+  `127.0.0.1:49374`, `localhost:49374`, `[::1]:49374`, or a device path such as `/dev/tcp/127.0.0.1/49374` or
+  `/dev/udp/<host>/49374`, after any host, with or without leading zeros before the port. The
+  [compact route](handoff.md#the-compact-route)'s service call is not this guard's: no shell text is read for it, and
+  the call itself refuses without the single-use grant the handoff gate issues
+  ([The gate makes the call](handoff.md#the-gate-makes-the-call)).
   The command's text is read unquoted, with each `$NAME` or
   `${NAME}` the hook's environment gives an absolute path and each leading `~` expanded, and each absolute path
   normalized, so `~/.local/state/./opencode` and `~/.local/state//opencode` count, as does a path in an interpreter's
-  code; the refusal says the host's "local service starts a session no guard holds". A store path holding a space,
+  code; the refusal says the host's "local service starts a session no guard holds", and names the routes for data
+  that names a store: a file tool, a quoted heredoc to `cat` or `tee`, or the JSON returned as the final message.
+  The whole command's text counts: a heredoc body, a commit message, the arguments of `echo` or `printf`, and a `jq`
+  filter that name a store refuse like a read of it. One exemption, as the security ruling sets it: the body of a
+  heredoc is cut out before the text is read, by the range the shared lexer measured in the raw command and before any
+  unquoting, when the command is exactly one lexed segment, a newline after the terminator counting as a separator,
+  with no command substitution anywhere; the program is the literal word `cat` or `tee`, with no assignment before it,
+  no wrapper, no path, and no option but tee's `-a` and `--`, and at least one file written; every heredoc in it has a
+  delimiter that is a plain name wholly in single or double quotes or after a backslash, a terminator line, and
+  standard input as its descriptor;
+  and every redirect is `>` or `>>` to a static word, as is every tee file, none a variable, glob, leading `~` or `=`
+  (which zsh expands to a command's path), leading `!` (zsh's `>!` and `>>!` force-write operators take a `!`
+  written against them, so the file zsh opens is not the word checked), or descriptor copy, and none under `/dev` or `/proc` once resolved, so
+  `tee f > /dev/null` still refuses. Any heredoc that fails keeps every body read, an opaque shell command or one with
+  unread text gets no exemption, and the delimiter line, the terminator, and the redirect targets are still read, so a
+  store as a target refuses. What stays open there: a file written through the exemption, or by a file tool, can be
+  run by a later call; the text guard cannot see that.
+  The exemption trusts that the literal cat or tee is the copy utility. A replacement the session installed earlier,
+  through a shell startup file, a function, an alias or an executable on PATH, receives the body unread; installing
+  one is code a later call runs, which the text guard already cannot see.
+  A process the session started in an earlier call that reads the target, a FIFO or a regular file it follows, or a
+  link the target resolves through, receives the body as written; the guard checks the spelling of the target, not
+  what reads it later.
+  Only Claude Code's sandbox denies the store read. A store path holding a space,
   as under a home folder whose name has one, may not be normalized in full, since quoting is dropped before paths
   are split at spaces. A path or port built at run time,
   a relative path from a folder above, a port given apart from its host, as `nc localhost 49374` or a Python

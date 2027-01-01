@@ -6197,7 +6197,9 @@ On OpenCode 2.6.7 the skill description run printed
 - A `tool-output` folder in OpenCode's data folder was seen on one machine that ran 2.6.7. The unattended write rule lets `cat`,
   a whole read, or a [slice with whole-number bounds](../hooks.md#agent-gates) of a file there pass, and refuses a write.
   With `sessionGuards`, the local service rule still refuses an unattended session every shell command that names the data
-  folder, those reads included, so there only the file read tool reads such a file. Unknown, with no live check: whether
+  folder, those reads included, but for the body of a quoted heredoc that `cat` or `tee` writes to a file
+  ([Agent gates](../hooks.md#agent-gates)), so there only the file read tool reads such a file.
+  Unknown, with no live check: whether
   OpenCode always saves long output there, whether its files can be told apart by session, and whether a session gets a scratch folder.
   So the adapter declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields): an unattended session's scratch work
   goes in the temporary folder or its state folder's `tmp/`, which a refusal names.
@@ -6555,8 +6557,23 @@ On OpenCode 2.6.7 the skill description run printed
   A Claude Code or Codex session no Human attends, confined or not, such as a background handoff session, may not run
   a shell command that names one of OpenCode's credential stores, by its path, `~`, `$HOME`, `$XDG_STATE_HOME`, or any
   variable the hook's environment gives, with `/./` and `//` normalized, or the service's port after a host, as
-  `127.0.0.1:49374`, `localhost:49374`, or `[::1]:49374` (the adapter's `localService`,
-  [Agent gates](../hooks.md#agent-gates)). What stays open: a path or port the command builds at run time or reads
+  `127.0.0.1:49374`, `localhost:49374`, `[::1]:49374`, or `/dev/tcp/<host>/49374` and `/dev/udp/<host>/49374`, with or
+  without leading zeros (the adapter's `localService`, [Agent gates](../hooks.md#agent-gates)). The whole command's
+  text counts: a heredoc body, a commit message, `echo` and `printf` arguments, and a `jq` filter, so a session
+  writing data that names a store uses a file tool, a quoted heredoc to `cat` or `tee`, or returns the JSON as its
+  final message, which the refusal names. That heredoc is the one exemption, under the conditions
+  [Agent gates](../hooks.md#agent-gates) lists: one lexed segment, the literal `cat` or `tee`, quoted delimiters,
+  bodies on standard input, and plain file targets outside `/dev` and `/proc`, none with a leading `~`, `=`, or `!`
+  (zsh's `>!` and `>>!` force-write operators). A file written through the exemption,
+  or by a file tool, can be run by a later call; the text guard cannot see that.
+  The exemption trusts that the literal cat or tee is the copy utility. A replacement the session installed earlier,
+  through a shell startup file, a function, an alias or an executable on PATH, receives the body unread; installing
+  one is code a later call runs, which the text guard already cannot see.
+  A process the session started in an earlier call that reads the target, a FIFO or a regular file it follows, or a
+  link the target resolves through, receives the body as written; the guard checks the spelling of the target, not
+  what reads it later.
+  Only Claude Code's sandbox denies the store read.
+  What stays open: a path or port the command builds at run time or reads
   from a file, a relative path from a folder above the store, a glob, a host and port given to a program as separate
   values, as `nc localhost 49374` or a Python `('127.0.0.1', 49374)` tuple, a host or port `service set` moved, a read
   of a store by the file tools, as Read, Grep, or Glob, in a session no sandbox confines, and a program that reads the

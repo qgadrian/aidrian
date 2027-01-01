@@ -21,13 +21,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { credentialStores } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { hostServiceDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
+import { credentialStores, localServices } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { unattendedPlaces, unattendedWriteDenial } from '../plugins/aidrian/lib/unattended-write.mjs';
@@ -284,4 +285,143 @@ test('the agent gate hook refuses the write it is delivered with', async (t) => 
   assert.match(byVariable.stderr, STORE);
   const passed = await run(write(path.join(fx.worktree, 'src', 'a.ts')));
   assert.equal(passed.status, 0, passed.stderr);
+});
+
+// The local service guard (lib/handoff-guard.mjs hostServiceDenial) reads a shell command's whole text, so a session that
+// wrote a handoff naming the OpenCode config folder through `cat > file <<'EOF'` was refused as if it read the service's
+// password. A quoted heredoc fed to `cat` or `tee` and written to a plain file is data: its body is cut from the raw
+// command by the lexer's measured range, and every other byte is still read. Each case below that stays refused keeps a
+// condition of that exemption, and the refusal is the hook's verdict, which stops the host running the call at all.
+const SERVICE = /OpenCode's local service starts a session no guard holds/u;
+const DATA_ROUTES = /to write data that names it, use a file tool, a quoted heredoc to `cat` or `tee`, or return the JSON as the final message/u;
+
+// The fixture's OpenCode config folder (XDG_CONFIG_HOME/opencode), a credential store of the service, and an `ask` of
+// the service guard alone, for a session no Human attends, through the Bash tool or, with `tool`, another.
+function serviceFixture(t) {
+  const fx = fixture(t);
+  const store = path.join(fx.xdg, 'opencode');
+  const data = `{"note": "the config lives in ${store}/opencode.json"}\n`;
+  const ask = (command, tool = 'Bash') => hostServiceDenial({ session_id: SESSION, cwd: fx.worktree, tool_name: tool, tool_input: { command } }, fx.config, { unattended: () => true, env: fx.env, home: fx.home });
+  const refused = (command, why = command, tool = 'Bash') => {
+    const denial = ask(command, tool);
+    assert.match(denial?.reason ?? '', SERVICE, why);
+    return denial;
+  };
+  return { ...fx, store, data, ask, refused };
+}
+
+test('a quoted heredoc to cat or tee writes data that names a credential store, through the hook too', async (t) => {
+  const fx = serviceFixture(t);
+  const handoff = path.join(fx.state, 'dispatch', 'x.json');
+  const run = (command) => hookCall(HOOK, { input: JSON.stringify({ session_id: SESSION, cwd: fx.worktree, ...bash(command) }), cwd: fx.worktree, env: fx.env, encoding: 'utf8' });
+  for (const command of [
+    `cat > ${handoff} <<'EOF'\n${fx.data}EOF`, `tee ${handoff} <<'EOF'\n${fx.data}EOF\n`, `tee -a notes.json <<'EOF'\n${fx.data}EOF`,
+    `cat >> notes.json <<"EOF"\n${fx.data}EOF`, `cat > notes.json <<-'EOF'\n\t${fx.data}\tEOF`, `tee -- notes.json <<\\EOF\n${fx.data}EOF`,
+    // Standard input named as descriptor 0 is standard input; a `>|` or `>&` inside a quoted name or a comment is no
+    // redirection, so it costs the write nothing.
+    `cat > notes.json 0<<'EOF'\n${fx.data}EOF`, `cat > 'a>|b.json' <<'EOF'\n${fx.data}EOF`, `tee "a>&b.json" <<'EOF'\n${fx.data}EOF`,
+    `cat > notes.json <<'EOF' # not >| nor >& f\n${fx.data}EOF`,
+  ]) {
+    assert.equal(fx.ask(command), null, command);
+    const passed = await run(command);
+    assert.equal(passed.status, 0, `${command}\n${passed.stderr}`);
+  }
+  // The same body read by a shell is refused by the hook, and nothing was written.
+  const refused = await run(`bash <<'EOF'\ncat > ${handoff} <<'X'\n${fx.data}X\nEOF`);
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.match(refused.stderr, SERVICE);
+  assert.ok(!existsSync(handoff), 'the refused call wrote nothing');
+});
+
+test('a heredoc a program may run stays refused: a shell, an interpreter, xargs, eval, a substitution, a pipe or a chain', (t) => {
+  const fx = serviceFixture(t);
+  const body = (open) => `${open}\n${fx.data}EOF`;
+  for (const command of [
+    body("bash <<'EOF'"), body("sh -s <<'EOF'"), body('zsh <<EOF'),
+    body("node <<'EOF'"), body("node - <<'EOF'"), body("python - <<'EOF'"), body("python3 -I - <<'EOF'"), body("perl <<'EOF'"), body("ruby <<'EOF'"),
+    body("xargs cat <<'EOF'"), body("xargs -a /dev/stdin sh <<'EOF'"),
+    `eval "$(cat <<'EOF'\n${fx.data}EOF\n)"`, `bash -c "$(cat <<'EOF'\n${fx.data}EOF\n)"`, `source <(cat <<'EOF'\n${fx.data}EOF\n)`,
+    body("cat <<'EOF' | bash"), body("cat <<'EOF' | node"), body("tee f <<'EOF' | sh"),
+    body("cat > f <<'EOF'; bash f"), body("cat > f <<'EOF' && sh f"), body("cat > f <<'EOF' && node f"), body("cat > f <<'EOF' && chmod +x f && ./f"),
+    body("cat > f <<'EOF' &"),
+  ]) fx.refused(command);
+});
+
+test('a heredoc followed by a newline and a command is two commands, and stays refused', (t) => {
+  const fx = serviceFixture(t);
+  for (const after of ['bash f', 'node f']) fx.refused(`cat > f <<'EOF'\n${fx.data}EOF\n${after}`, after);
+});
+
+test('an unquoted or partly quoted delimiter stays refused, and so does a qualifying heredoc beside an unquoted one', (t) => {
+  const fx = serviceFixture(t);
+  for (const line of ['$(cat $XDG_CONFIG_HOME/opencode/x)', '`ls $XDG_CONFIG_HOME/opencode`', '${XDG_CONFIG_HOME}/opencode/opencode.json']) fx.refused(`cat > f <<EOF\n${line}\nEOF`, line);
+  fx.refused(`cat > f <<'E'OF\n${fx.data}EOF`, 'a partly quoted delimiter');
+  fx.refused(`cat > f <<"E"OF\n${fx.data}EOF`, 'a partly double-quoted delimiter');
+  fx.refused(`cat > f <<'EOF'\n${fx.data}`, 'a heredoc with no terminator');
+  // The store is in the quoted body, so only a cut of that body alone, which the unquoted one beside it forbids, lets
+  // the call through.
+  fx.refused(`cat <<'A' > f <<B\n${fx.data}A\nnothing\nB`, 'a qualifying heredoc beside an unquoted one');
+});
+
+test('only the literal cat or tee, with no prefix, wrapper, path or other option, writes data', (t) => {
+  const fx = serviceFixture(t);
+  for (const program of ['env cat', 'command cat', '/bin/cat', 'FOO=1 cat', 'busybox cat', 'exec cat', 'sudo cat', '"cat"', 'c\\at']) {
+    fx.refused(`${program} > f <<'EOF'\n${fx.data}EOF`, program);
+  }
+  for (const words of ['tee -p f', 'tee -i f', 'tee --append f', 'tee - f', 'cat -u > out', 'cat f > out', 'cat -- f > out']) fx.refused(`${words} <<'EOF'\n${fx.data}EOF`, words);
+  // A sink that writes no file prints the body back: no exemption is for that.
+  for (const words of ['cat', 'cat --', 'tee', 'tee -a', 'tee --']) fx.refused(`${words} <<'EOF'\n${fx.data}EOF`, `${words} writes no file`);
+});
+
+test('a heredoc on another descriptor than standard input stays refused', (t) => {
+  const fx = serviceFixture(t);
+  for (const open of ["cat > f 3<<'EOF'", "cat <&3 3<<'EOF'", "cat > f 1<<'EOF'", "cat > f {fd}<<'EOF'", "cat > f 00<<'EOF'"]) fx.refused(`${open}\n${fx.data}EOF`, open);
+});
+
+test('the body goes only to a plain file: a store, a variable, a descriptor, a device or any other operator stays refused', (t) => {
+  const fx = serviceFixture(t);
+  for (const write of [`> ${fx.store}/opencode.json`, '> $T', '> "$T"', '>&3', '> /dev/fd/3', '> /proc/self/fd/3', '>| f', '>& f', '>&f', `>& ${fx.worktree}/f`, '> /DEV/fd/3',
+    `> ${'../'.repeat(40)}dev/fd/3`, '2> f', '&> f', '< in > f', '> ~/f', '> f*', '<<< x > f', '> >(sh)',
+    // zsh's `>!` and `>>!` force-write operators take the `!`, which the lexer reads as the start of the target, so
+    // the file zsh opens, `/dev/fd/3` or `f`, is not the `!`-word checked.
+    '>!/dev/fd/3', '>>!/dev/fd/3', '>!f', '>>!f', '>! f', '>>! f']) {
+    fx.refused(`cat ${write} <<'EOF'\n${fx.data}EOF`, write);
+  }
+  // The same write to a plain file passes: the cases above are refused for their target, not for the body.
+  assert.equal(fx.ask(`cat > f <<'EOF'\n${fx.data}EOF`), null, 'a plain target');
+  fx.refused(`tee $T <<'EOF'\n${fx.data}EOF`, 'a variable tee operand');
+  fx.refused(`tee !f <<'EOF'\n${fx.data}EOF`, 'a tee operand starting with !');
+  // zsh expands a word that starts with `=` to the path of the command it names, so `=node` overwrites node itself.
+  fx.refused(`cat > =node <<'EOF'\n${fx.data}EOF`, 'a target zsh expands to a command path');
+  fx.refused(`tee =node <<'EOF'\n${fx.data}EOF`, 'a tee operand zsh expands to a command path');
+  fx.refused(`tee ${fx.store}/opencode.json <<'EOF'\nplain\nEOF`, 'a store as a tee operand');
+});
+
+test('the opaque form of a qualifying write gets no exemption', (t) => {
+  const fx = serviceFixture(t);
+  fx.refused(`cat > f <<'EOF'\n${fx.data}EOF`, 'PowerShell', 'PowerShell');
+});
+
+test('only the body is cut: a store named on the delimiter line, after the terminator, or in a target the body repeats stays refused', (t) => {
+  const fx = serviceFixture(t);
+  fx.refused(`cat > f <<'EOF' # ${fx.store}\nplain\nEOF`, 'the delimiter line');
+  fx.refused(`cat > f <<'EOF'\nplain\nEOF\n# ${fx.store}`, 'after the terminator');
+  const target = `${fx.store}/opencode.json`;
+  fx.refused(`cat <<'EOF' > ${target}\n${target}\nEOF`, 'a target whose text the body repeats');
+});
+
+test('the device form of a service port is refused, and the refusal names the routes for data', (t) => {
+  const fx = serviceFixture(t);
+  fx.refused("cat > /dev/tcp/127.0.0.1/49374 <<'EOF'\nplain\nEOF");
+  fx.refused('exec 3<>/dev/tcp/localhost/49374');
+  fx.refused('echo x > /dev/udp/10.0.0.1/49374');
+  assert.equal(fx.ask('echo x > /dev/tcp/127.0.0.1/493740'), null, 'another port');
+  // A port written with leading zeros is the same port to every program that parses it as a number.
+  const [port] = localServices({ env: fx.env, home: fx.home }).find(({ name }) => name === 'OpenCode').ports;
+  for (const padded of [`0${port}`, `000${port}`]) {
+    fx.refused(`curl 127.0.0.1:${padded}/api/info`, `host:port ${padded}`);
+    fx.refused(`exec 3<>/dev/tcp/localhost/${padded}`, `device ${padded}`);
+  }
+  assert.equal(fx.ask(`curl 127.0.0.1:${port}0/api/info`), null, 'a longer port is another port');
+  assert.match(fx.refused(`printf '%s' '${fx.data}' > f`).reason, DATA_ROUTES);
 });

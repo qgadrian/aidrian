@@ -346,8 +346,8 @@ export default {
   // Its background service, which runs sessions and shell commands as the user for any caller that holds the password
   // in `service.json` of its state folder, one of credentialStores: the port 2.4.0's source gives it on the release
   // channel, on the loopback address. The agent gate hook refuses a session no Human attends a shell command that names
-  // the port or a credential store, since root Stop checks cannot guard tool calls in a session the service starts
-  // (lib/handoff-guard.mjs hostServiceDenial).
+  // the port or a credential store outside a quoted heredoc body `cat` or `tee` writes as data, since root Stop checks
+  // cannot guard tool calls in a session the service starts (lib/handoff-guard.mjs hostServiceDenial).
   localService: { ports: [49374] },
   projectFolders: { agents: PROJECT_AGENT_FOLDER },
   // The host files of a checkout a session no Human attends never writes, from its root: `.opencode/plugins/` loads code

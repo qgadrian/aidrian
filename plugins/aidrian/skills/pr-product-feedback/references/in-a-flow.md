@@ -74,8 +74,9 @@ A product choice is the Human's, unless `decided_by` is `product-manager`, as §
   project checkout, whose remotes and state the command reads, as the skill's `references/post-and-ask.md` says, and
   leave the draft until they run them; with no dialog or no Human, as below. Leave limited posting there too, even in an attended run.
 
-In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command and
-each decision with the value it `needs`, as a decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.
+In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with the command
+template of every option its `ask` offers, none filled in, and each decision with the value it `needs`, as a decision
+for the Human, as the skill's `references/post-and-ask.md` says. When `reason` is `opted_out`, say in the report that this machine opted out.
 
 In a project run's issue session, mark it ready only on exit 0, by § In a project run's issue session.
 

@@ -46,6 +46,8 @@ checkout's remotes and reads its state, so from another folder the draft stays o
 Say that the draft waits until the Human runs those lines.
 
 With no Human present, ask nothing:
-list each question with its command and each decision with what it needs, for the Human to run in their own shell.
-Take both from `ask`, each command as a template with its placeholder left in: nothing was chosen, so the Human fills
-it in, as above, before running it from a shell in this same project checkout. Fill a command only for a chosen answer.
+list each question from its item's `ask` with the `command` of every one of its `options`, one line per option,
+and each decision with what it needs, for the Human to run in their own shell. The question has no command of its own,
+and one option's command is not enough: each is a template with its placeholder left in, since nothing was chosen.
+The Human picks one, fills it in, as above, and runs it from a shell in this same project checkout.
+Fill a command only for a chosen answer.

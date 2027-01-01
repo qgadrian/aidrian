@@ -1860,6 +1860,10 @@ test('items prints for each open item a question and labels that record on the f
   assert.deepEqual(personalWords(quoted.ask.question), [], 'a title that quotes the product passes the check on questions');
   assert.deepEqual(plain.ask.options.map(({ label }) => label), ['Issue', 'Fix now', 'Duplicate', 'Drop', 'Defer', 'Documented']);
   assert.deepEqual(plain.ask.options[1], { label: 'Fix now', decision: 'fix-now', needs: null, command: `aidrian pr product-feedback answer '${URL7}' PF3 fix-now --by human` });
+  // Review of #1511: the question has no command of its own and each option records a different decision, so the
+  // no-dialog hand-over post-and-ask.md describes lists one template per option, never one for the question.
+  assert.equal(plain.ask.command, undefined, 'the question carries no command');
+  assert.equal(new Set(plain.ask.options.map(({ command }) => command)).size, plain.ask.options.length, 'each option has its own command');
 
   const transcript = path.join(r.dir, 'session.jsonl');
   const held = (command) => check(command, { cwd: r.dir, input: { transcript_path: transcript } });

@@ -6092,8 +6092,8 @@ On OpenCode 2.6.7 the skill description run printed
   command in an independent shell. Run Human decisions there too, along with comment updates
   after a re-check that retained an older record head. For each decision, follow the skill's
   [post-and-ask procedure](../../plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md): with the question
-  dialog, ask first, then hand over only the chosen command, filled in; with none, list the unanswered choices with their
-  command templates from the item's `ask`.
+  dialog, ask first, then hand over only the chosen command, filled in; with none, list each unanswered choice with the
+  command template of every option in the item's `ask`, none filled in.
   Read in the 2.6.7 source on 2026-12-23, not checked live: the [question tool](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)
   asks through a session form and returns the chosen labels as its result, which `execute.after` gives the plugin. But any
   client with the server's password may answer that form (`POST /api/session/{sessionID}/form/{formID}/reply`), and neither

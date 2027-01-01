@@ -1637,7 +1637,8 @@ question answer can be read here, and `own-shell` where it cannot. The text outp
 On `own-shell`, the skill's [post-and-ask procedure](../plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md)
 is the one statement of how a session asks and fills in a command. With the host's question dialog, the session asks each
 decision first, then hands over only the command the Human chose, filled in as that procedure says. With no dialog, it
-lists the unanswered choices with their command templates. The pasted command records the decision; a dialog answer records nothing.
+lists each unanswered choice with the command template of every option it offers, none filled in.
+The pasted command records the decision; a dialog answer records nothing.
 The Human runs them from a shell in the same checkout, whose remotes the URL is held to and whose state the command reads.
 A post needs an unrestricted record at the current head and a fresh forge read that still
 shows a team change. Run limited posts and Human decisions in an independent shell.

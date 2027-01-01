@@ -181,12 +181,19 @@ test('the verified-question path runs through human_answer, which a session can 
   assert.ok(config.includes(`its \`<why>\` is a placeholder \`answer\` refuses unfilled: ${owner}`), 'the `accepted` instruction links to the fill rule');
   assert.ok(config.includes(`\`--reason '<why>'\`, which the command refuses unfilled: ${owner}`), 'the `ask` instruction links to the fill rule');
   assert.doesNotMatch(config, /before running or handing over the command/u, 'docs/config.md asks for no fill before a choice');
-  assert.ok(post.includes('each command as a template with its placeholder left in: nothing was chosen, so the Human fills it in, as above, before running it') && post.includes('Fill a command only for a chosen answer.'), 'post-and-ask.md hands templates over when nothing was chosen');
+  assert.ok(post.includes('The question has no command of its own, and one option\'s command is not enough: each is a template with its placeholder left in, since nothing was chosen.') && post.includes('Fill a command only for a chosen answer.'), 'post-and-ask.md hands templates over when nothing was chosen');
+  // Review of #1511, round 5: the no-dialog hand-over names a template for every option, in each copy; none keeps the
+  // singular "its command", which a session can meet with the first option's command alone.
+  assert.ok(post.includes('with the `command` of every one of its `options`, one line per option'), 'post-and-ask.md lists every option\'s command');
+  assert.ok(flow.includes('lists each question with the command template of every option its `ask` offers, none filled in'), 'in-a-flow.md lists every option\'s command');
+  for (const [name, text] of [['post-and-ask.md', post], ['in-a-flow.md', flow], ['docs/personas.md', personas], ['docs/config.md', config], ['docs/providers/opencode.md', opencode]]) {
+    assert.doesNotMatch(text, /each (?:unanswered )?question with its command|choices with their command templates/u, `${name} names a template per option`);
+  }
   assert.doesNotMatch(post, /or name its value first/u, 'post-and-ask.md fills no command nobody chose');
   assert.ok(personas.includes('it lists each unanswered question with the command template of each option it offers instead'), 'docs/personas.md lists a template per option');
   assert.doesNotMatch(opencode, /give the Human the question and the commands/u, 'the OpenCode guide skips no dialog');
-  assert.ok(config.includes('With the host\'s question dialog, the session asks each decision first, then hands over only the command the Human chose, filled in as that procedure says. With no dialog, it lists the unanswered choices with their command templates.'), 'docs/config.md keeps the two branches apart');
-  assert.ok(opencode.includes('with the question dialog, ask first, then hand over only the chosen command, filled in; with none, list the unanswered choices with their command templates'), 'the OpenCode guide keeps the two branches apart');
+  assert.ok(config.includes('With the host\'s question dialog, the session asks each decision first, then hands over only the command the Human chose, filled in as that procedure says. With no dialog, it lists each unanswered choice with the command template of every option it offers, none filled in.'), 'docs/config.md keeps the two branches apart');
+  assert.ok(opencode.includes('with the question dialog, ask first, then hand over only the chosen command, filled in; with none, list each unanswered choice with the command template of every option in the item\'s `ask`, none filled in'), 'the OpenCode guide keeps the two branches apart');
   assert.match(flow, /With the Human present, ask each decision first all the same, in the host's question dialog: asking is allowed here, and only recording is the Human's own shell's\. Then hand one filled command per item for their own shell, run from this same project checkout, whose remotes and state the command reads, as the skill's `references\/post-and-ask\.md` says/u);
   assert.match(flow, /then hand the `accepted` command filled with their reason, for their own shell in this same project checkout\./u);
   assert.match(flow, /Leave limited posting there too, even in an attended run\./u);

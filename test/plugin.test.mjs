@@ -2500,7 +2500,7 @@ test('pr-product-feedback walks before the product read, posts only through its 
   const spoken = `where \`<decision>\` is ${listed.slice(0, -1).join(', ')}, or ${listed.at(-1)}.`;
   assert.ok(skill.replace(/\s+/gu, ' ').includes(spoken), `the skill lists each final decision with what it needs: ${spoken}`);
   // A Human who runs the command by hand gets the value each decision needs, and the values a placeholder takes.
-  assert.match(skill, /list each question with its command and each decision with what it needs, for the Human to run in their own shell\./u);
+  assert.match(skill.replace(/\s+/gu, ' '), /list each question from its item's `ask` with the `command` of every one of its `options`, one line per option, and each decision with what it needs, for the Human to run in their own shell\./u);
   // Issue #1455: on own-shell an attended session asks first, as the session case does, then hands one filled command
   // per item; it never skips the questions, and never runs what it hands over, since the dialog answer records nothing.
   assert.doesNotMatch(main, /Skip those questions and commands even in an attended session/u);

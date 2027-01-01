@@ -93,10 +93,8 @@ const remotePart = (token) => ({ ...token, text: token.text.slice(SHELL_REMOTE.e
 
 // A write target as the shell reads a leading `~`: `~` and `~/x` are in the home folder, not in the shell's folder.
 // `~user` stays as written, and so does a token marked `literal`, cut from inside a word or built by this rule: the shell
-// expands `~` only at a word's start, so `-t~/x` and `of=~/x` name a folder called `~`, and never one the lexer marks
-// `quotedTilde`, as `"~/x"`, `'~'`, and `\~/x` are. Accepted residual: a partly quoted `~"/x"`, `~\/x`, or `""~/x`,
-// which bash and sh leave a folder named `~` and zsh expands, reads as the home folder.
-export const isHomeWord = ({ text, literal = false, quotedTilde = false }) => !literal && !quotedTilde && (text === '~' || text.startsWith('~/'));
+// expands `~` only at a word's start, so `-t~/x` and `of=~/x` name a folder called `~`. Accepted residual: the lexer drops quotes, so a quoted "~/x", a literal folder named `~`, reads the same.
+const isHomeWord = ({ text, literal = false }) => !literal && (text === '~' || text.startsWith('~/'));
 // The home folder and the rest as spelled, with no `..` folded away, for a guard that reads where the system lands.
 export const expandHome = (token) => (isHomeWord(token) ? `${homedir()}${token.text.slice(1)}` : token.text);
 
@@ -156,7 +154,7 @@ export function written(program, args, valueFlags = WRITERS.get(program), invoca
         const next = value.attached === null ? args[i + 1] ?? null : { text: value.attached, dynamic: args[i].dynamic, literal: true };
         const compose = program === 'ruby' && folder !== null && next && !path.isAbsolute(next.text) && !isHomeWord(next);
         // A bare perl -x keeps the folder an earlier -x chose.
-        if (next && next.text !== '') folder = compose ? { text: path.join(folder.text, next.text), dynamic: folder.dynamic || next.dynamic, literal: folder.literal, ...(folder.quotedTilde ? { quotedTilde: true } : {}) } : next;
+        if (next && next.text !== '') folder = compose ? { text: path.join(folder.text, next.text), dynamic: folder.dynamic || next.dynamic, literal: folder.literal } : next;
       }
       if (value?.attached === null) i += 1;
     } else if (text !== '') {
@@ -193,10 +191,7 @@ export function written(program, args, valueFlags = WRITERS.get(program), invoca
     const files = [...edited, ...backups];
     // ruby -C and -x, and perl -x, run in the folder they name: a relative file is read from there.
     if (folder === null || folder.text === '') return files;
-    // The joined path starts with the folder's text, so the folder's quote mark on a leading `~` is its mark, set or
-    // cleared: a quoted file's mark never lands on the folder's unquoted `~`, as in `ruby -C ~ -i -pe x "~/a"`.
-    const inFolder = ({ quotedTilde, ...token }) => ({ ...token, text: path.join(folder.text, token.text), dynamic: token.dynamic || folder.dynamic, literal: folder.literal, ...(folder.quotedTilde ? { quotedTilde: true } : {}) });
-    return files.map((token) => (path.isAbsolute(token.text) || isHomeWord(token) ? token : inFolder(token)));
+    return files.map((token) => (path.isAbsolute(token.text) || isHomeWord(token) ? token : { ...token, text: path.join(folder.text, token.text), dynamic: token.dynamic || folder.dynamic, literal: folder.literal }));
   }
   if (program !== 'sed') return operands;
   // GNU sed takes a prefix of a long option: `--i` is `--in-place`, `--e` is `--expression`, `--fi` is `--file`.
@@ -247,8 +242,7 @@ function syncJoined(operands, relative) {
 const keptPath = (text) => path.normalize(text).replace(/^\/+|\/+$/gu, '');
 
 // `<into>/<name of each source>`, its last part or, with `name` keptPath, its relative path, each marked
-// `joined: { into, certain }`: `into` the destination token, and `certain` when the text says it is a folder; each keeps
-// the destination's `literal` and `quotedTilde` marks, since its text starts with the destination's. A reader
+// `joined: { into, certain }`: `into` the destination token, and `certain` when the text says it is a folder. A reader
 // keeps an uncertain one only when its destination is a folder on the disk (bash-writes.mjs bashWrites,
 // unattended-shell.mjs shellWrites), so a rename yields none. Accepted residual: what a copied, moved, or synced folder
 // holds is not read, so `cp -R pkg <dest>` is judged by `<dest>/pkg` alone, however many host files pkg holds, as is
@@ -257,7 +251,7 @@ function joinedNames(sources, into, certain, name = path.basename) {
   return sources
     .map((source) => name(source.text))
     .filter((each) => each !== '' && !NO_NAME.test(each))
-    .map((each) => ({ text: joinedText(into, each), dynamic: into.dynamic, literal: into.literal, ...(into.quotedTilde ? { quotedTilde: true } : {}), joined: { into, certain } }));
+    .map((each) => ({ text: joinedText(into, each), dynamic: into.dynamic, literal: into.literal, joined: { into, certain } }));
 }
 
 // The text of `name` inside the destination token `into`. A destination built from a variable or led by `~` is joined as

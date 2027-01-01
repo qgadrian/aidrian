@@ -19,8 +19,7 @@
 
 import path from 'node:path';
 
-import { homeReadings, mayChangeHome } from '../expand-known.mjs';
-import { joinSpelled } from '../fs.mjs';
+import { expandKnown, joinSpelled } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { fileEditOf, isFileEditTool } from '../hosts/index.mjs';
 import { bashTargets, bashWrites } from './main-checkout/bash-writes.mjs';
@@ -44,20 +43,15 @@ export function check(command, { cwd = process.cwd(), env = process.env } = {}) 
 
 // A write whose target is built from a variable, from a shell that may be in a guarded main checkout: the deny reason,
 // or null. Only `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` are read, from the hook's environment, which the
-// session's shell starts with, unless the command sets that variable itself (expand-known.mjs expandKnown), so
+// session's shell starts with, unless the command sets that variable itself (fs.mjs expandKnown), so
 // `"$TMPDIR/a"` is judged where it leads. A target that still holds a `$` or a backtick, as `"$S/x"`, a loop's variable,
 // or `$(…)`, is blocked, unless the literal path before its first `$` is an absolute folder outside every guarded main
 // checkout, as `/tmp/$x` is: it may name a tracked file. A variable the line assigns is not read, since whether the
 // assignment runs, and in which shell, the command text does not say.
-// An unquoted leading `~` is the home folder, as `$HOME` is, so from a linked worktree a removal through `~/…` is blocked
-// where `"$HOME/…"` is. A quoted or escaped one (shell-lex.mjs quotedTilde) is a folder named `~` in the shell's folder,
-// so `"~/$x"` is a relative path built from a variable. On a line where anything may change HOME first, as `env -i` or
-// `unset HOME` may, the home folder is judged at each reading expand-known.mjs homeReadings gives, and the first that
-// refuses wins. A `~` word that is also a glob is read only on such a line, and fails closed (globDenial).
 function expansionDenial(command, cwd, env) {
-  for (const found of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true, globs: true })) {
-    if (!found.expansion && (found.tilde === undefined || (found.glob && !mayChangeHome(command)))) continue;
-    const write = found.tilde === undefined ? found : { ...found, text: found.tilde };
+  for (const write of bashWrites(command, cwd, { followCd: true, shells: true, expansions: true })) {
+    if (!write.expansion) continue;
+    const text = expandKnown(write.text, env, command);
     // After a directory change, the shell is where the rule's own walk says (afterChanges), a worktree's trusted `cd`
     // taken as done; none when the line starts in no guarded main checkout.
     const walk = write.cds.length ? afterChanges(write.cds) : null;
@@ -65,39 +59,22 @@ function expansionDenial(command, cwd, env) {
     // A wrapper's `env -C` or git's `-C` after the last change moves the target, as afterCdDenial reads it; with one that
     // may expand, the target is judged at the shell's folders.
     const through = (dir) => write.via.reduce((at, token) => path.resolve(at, token.text), dir);
-    let dirs = write.dirs?.length ? write.dirs : [cwd];
+    let dirs = write.dirs.length ? write.dirs : [cwd];
     if (walk) dirs = write.via.some((token) => token.dynamic) ? walk.at : walk.at.map(through);
-    // A `~` no reading replaced, with no absolute HOME to read, is left to bashTargets, which reads it as homedir().
-    for (const text of homeReadings(write.text, env, command, { home: !write.quotedTilde })) {
-      const denial = found.tilde !== undefined && text.startsWith('~') ? null
-        : found.glob && !/[$`]/u.test(text) ? globDenial(write, text) : expandedDenial(write, text, dirs, cwd);
+    if (!/[$`]/u.test(text)) {
+      const files = dirs.map((dir) => joinSpelled(dir, text));
+      const denial = decide(files, cwd, false, 'this command writes') ?? (REMOVERS.has(write.program) ? holdsMainDenial(files, cwd, 'this command removes or moves') : null);
       if (denial) return denial;
+      continue;
     }
+    const main = dirs.map((dir) => guardedMain(dir)).find(Boolean);
+    if (!main) continue;
+    const literal = text.slice(0, text.search(/[$`]/u));
+    const folder = literal.endsWith(path.sep) ? literal : path.dirname(literal);
+    if (path.isAbsolute(literal) && !guardedMain(existingFolder(folder))) continue;
+    return reason(`Blocked: this command writes '${write.text}', a path built from a variable this rule cannot read, while the shell may be in the main checkout (${main.roots.main}), where it may name a tracked file. Name the path literally.`, main.project, main.config);
   }
   return null;
-}
-
-// One reading `text` of a variable target `write`, from the shell's folders `dirs`: the deny reason, or null.
-function expandedDenial(write, text, dirs, cwd) {
-  if (!/[$`]/u.test(text)) {
-    const files = dirs.map((dir) => joinSpelled(dir, text));
-    return decide(files, cwd, false, 'this command writes') ?? (REMOVERS.has(write.program) ? holdsMainDenial(files, cwd, 'this command removes or moves') : null);
-  }
-  const main = dirs.map((dir) => guardedMain(dir)).find(Boolean);
-  if (!main) return null;
-  const literal = text.slice(0, text.search(/[$`]/u));
-  const folder = literal.endsWith(path.sep) ? literal : path.dirname(literal);
-  if (path.isAbsolute(literal) && !guardedMain(existingFolder(folder))) return null;
-  return reason(`Blocked: this command writes '${write.text}', a path built from a variable this rule cannot read, while the shell may be in the main checkout (${main.roots.main}), where it may name a tracked file. Name the path literally.`, main.project, main.config);
-}
-
-// One absolute reading `text` of a glob home word `write`: the deny reason, or null. It may match a tracked file, so it is
-// refused when the folder before its first glob character lies in a guarded main checkout.
-function globDenial(write, text) {
-  const at = text.search(/[*?[{]/u);
-  const main = guardedMain(path.dirname(`${at < 0 ? text : text.slice(0, at)}x`));
-  if (!main) return null;
-  return reason(`Blocked: this command writes '${write.text}', a glob that may match a tracked file in the main checkout (${main.roots.main}) at a home folder this line may set. Name the path literally.`, main.project, main.config);
 }
 
 // What removes or moves a path it names: a folder that holds the main checkout goes with it.

@@ -38,7 +38,7 @@ import { canonical } from './rules/main-checkout.mjs';
 import { shellPlain } from './shell-lex.mjs';
 import { issueHeld } from './unattended-mark.mjs';
 import { builtWords, shellWrites } from './unattended-shell.mjs';
-import { homeUnsure, mayClimb, spellHome, spellVariables } from './unattended-spelling.mjs';
+import { mayClimb, spellHome, spellVariables } from './unattended-spelling.mjs';
 
 // The state folders a confined host is granted besides its attempt's (lib/project-start.mjs): the plans, reviews, and
 // dispatch records an issue's work leaves, and its temporary files. Its programs, such as the review engine, write the
@@ -940,7 +940,7 @@ function renameProblem(write, file, files) {
 // sees, plus what shellWrites reads, in the command as spelledOut writes it.
 export function unattendedWriteDenial(given, { names: { human } }, { mark = null, places = () => null, env = process.env } = {}) {
   if (!mark) return null;
-  const { input, unread, folders, unsureHome } = spelledOut(given, places, env);
+  const { input, unread, folders } = spelledOut(given, places, env);
   const { files, names, globs, code = [] } = writeTargets(input);
   // Each text the guard judges by name, with whether an interpreter reads it (config-guard.mjs writeTargets).
   const named = names.map((text, i) => ({ text, code: code[i] === true }));
@@ -981,10 +981,7 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
     ?? shellDenial(shell, found, say, texts)
     ?? globDenial(globs.filter((each) => !each.unsure), found, say)
     ?? manifestDenial(input, shell, found, say)
-    ?? nameDenial([...named, ...texts.slice(names.length).map((text) => ({ text, code: false }))], found, say, unread)
-    // A write the readers allow, judged at the hook's HOME, on a line that may change HOME first (unattended-spelling.mjs
-    // homeUnsure), may land in another home folder: a more specific reason above wins.
-    ?? (unsureHome ? say.deny('unattended write with an unsure home folder', `it ${say.verb} a file through the home folder on a line that may change HOME first, as \`env -i bash -c 'cd ~'\` goes to the account's home folder rather than the session's, so the folder it writes in cannot be told, and no Human attends this session; name that folder as its plain path instead`) : null);
+    ?? nameDenial([...named, ...texts.slice(names.length).map((text) => ({ text, code: false }))], found, say, unread);
 }
 
 // The call `input` with its shell command written out for the guard's readers, as { input, unread, folders }: the home
@@ -994,7 +991,7 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
 // its command is never written out, only looked at. The places are read only for a command that names such a variable.
 function spelledOut(input, places, env) {
   const command = bashCall(input) ? input.tool_input?.command : opaqueShellCommand(input);
-  if (typeof command !== 'string') return { input, unread: null, folders: [], unsureHome: false };
+  if (typeof command !== 'string') return { input, unread: null, folders: [] };
   const plain = shellPlain(command);
   const names = scratchVariables().filter((name) => plain.includes(name));
   const known = names.length > 0 && bashCall(input) ? places()?.variables ?? [] : [];
@@ -1002,9 +999,9 @@ function spelledOut(input, places, env) {
   // the session's own folder, which is what the denial that reads it says.
   const { command: resolved } = spellVariables(command, storeVariables(env, plain));
   const { command: named, unread } = spellVariables(resolved, names.map((name) => known.find((each) => each.name === name) ?? { name, folder: null }));
-  if (!bashCall(input)) return { input, unread, folders: [], unsureHome: false };
+  if (!bashCall(input)) return { input, unread, folders: [] };
   const { command: written, folders } = spellHome(named, env);
-  return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread, folders, unsureHome: homeUnsure(named) };
+  return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread, folders };
 }
 
 // A name a shell can expand as a variable: a letter or underscore, then letters, digits and underscores. The writer

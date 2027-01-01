@@ -879,15 +879,6 @@ test('a token is marked expands when an unquoted glob character or a brace list 
   assert.deepEqual(lexCommand('echo plain')[0][1], { text: 'plain', dynamic: false }, 'no mark on a word that does not expand');
 });
 
-// bash, zsh, and sh all print `~/x` for `"~/x"`, `'~/x'`, and `\~/x`: a quote or backslash at a word's leading `~`
-// keeps it a folder named `~`. They disagree on `~"/x"`, `~\/x`, and `""~/x`, which zsh expands, so those stay unmarked.
-test('a quoted or escaped leading tilde is marked', () => {
-  const marked = (word) => lexCommand(`x ${word}`)[0][1].quotedTilde === true;
-  for (const word of [`"~/x"`, `'~/x'`, '\\~/x', `'~'`, `""'~/x'`]) assert.ok(marked(word), word);
-  for (const word of ['~/x', `~"/x"`, `""~/x`, 'a~/x', `"a~"`, '~\\/x', `"$x~"`]) assert.ok(!marked(word), word);
-  assert.deepEqual(lexCommand('echo ~/x')[0][1], { text: '~/x', dynamic: false }, 'no mark on an unquoted tilde');
-});
-
 test('a cd leaves the folder unknown when its word expands, it names two operands, or its own CDPATH sends a bare name', () => {
   const folderOf = (command) => walkCommands(`${command} && aidrian x`, '/work').at(-1).folder;
   assert.equal(folderOf('cd sub'), '/work/sub');

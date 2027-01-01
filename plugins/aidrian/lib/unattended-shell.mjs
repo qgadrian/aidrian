@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { PROGRAM_KEYS } from './attempt-clone.mjs';
 import { checkDeadline } from './deadline.mjs';
-import { expandKnown } from './expand-known.mjs';
+import { expandKnown } from './fs.mjs';
 import { forgeConfigCommands } from './forges/index.mjs';
 import { configForm } from './handoff-guard.mjs';
 import { configCommands } from './hosts/index.mjs';
@@ -68,7 +68,7 @@ function namedWords(words, valueOptions = []) {
   return named;
 }
 
-// `text` with each variable a target may use expanded from the hook's environment (expand-known.mjs expandKnown).
+// `text` with each variable a target may use expanded from the hook's environment (fs.mjs expandKnown).
 export const expand = expandKnown;
 
 // What the Bash call `command`, run in `cwd`, writes that writeTargets leaves out, read once:

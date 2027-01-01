@@ -1483,35 +1483,11 @@ main checkout's top folder, or of a folder above it, as `rm -rf <main>` or `rm -
 from a linked worktree of the same repository as well.
 A target built from a variable is read with `$HOME`, `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` expanded from the
 hook's environment, which the session's shell starts with, unless the command sets that variable itself, so
-`"$TMPDIR/a"` is judged where it leads. An unquoted leading `~` is the home folder, as `$HOME` is: from a linked
-worktree, `rm -rf ~/<path to the main checkout>` is blocked as `rm -rf "$HOME/…"` is.
-If anything on a line may change `HOME` before a word expands (an assignment, `export`, `declare`, `read`, or `unset`
-naming `HOME`; `env -i`, `env -u` of `HOME` or of a computed name, or a `sudo` reset; `eval`, `source`, or `.`; an
-`export` or `unset` through a computed name; or shell text the walk cannot read, such as what a pipe feeds a shell),
-every `$HOME`, `${HOME}`, and unquoted leading `~` word on it is read three ways: at the hook's `HOME`, at the account's
-home folder from its passwd entry, and as unread. The rule refuses if any reading refuses. Which shell on the line
-expands the word is never worked out. Every other word, and every line without such a change, keeps the one reading
-above; `$TMPDIR`, `$XDG_CONFIG_HOME`, and `$ZDOTDIR` are always read from the hook's environment. So
-`env -i bash -c "echo x > $HOME/src/app.js"` and `env -i bash -c 'HOME=/x true; echo x > ~/src/app.js'` are both
-judged where a home folder would lead. These over-refusals are accepted:
-
-- From the main checkout, a `$HOME` or `~` target on such a line is refused as unread.
-- From a linked worktree, one is refused when the hook's or the account's reading lands in a tracked main-checkout file.
-  A `~` word that is also a glob, as `env -i bash -c 'rm ~/<main checkout>/*.json'`, is refused when the folder before
-  its first glob character, at either reading, lies in the main checkout, since it may match a tracked file.
-- In a session no Human attends, any `~`, `$HOME`, or home folder change on such a line is unsure, and its write refused
-  ([Agent gates](#agent-gates)).
-
-The way out is to name the path literally.
-A target that still holds a `$` or a backtick, such as `cat > "$S/x"`, a loop's variable, or `$(…)`, is blocked
-while the shell may be in the main checkout, unless the literal path before its first `$` is an absolute folder
-outside it, as `/tmp/$x` is: it may name a tracked file.
-A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
-as bash, zsh, and sh read it: `rm -rf "~"` removes no home folder, `echo x > "~/t.txt"` is a
-write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built from a variable. Accepted residual: a
-partly quoted `~"/x"`, `~\/x`, or `""~/x`, which zsh expands and bash and sh do not, is read as the home folder.
-A variable the line assigns is not read, `S=/tmp/x; echo x > "$S/a"` included, since whether an assignment runs,
-and in which shell, the text does not say: name the path literally.
+`"$TMPDIR/a"` is judged where it leads. One that still holds a `$` or a backtick, such as `cat > "$S/x"`, a loop's
+variable, or `$(…)`, is blocked while the shell may be in the main checkout, unless the literal path before its first `$`
+is an absolute folder outside it, as `/tmp/$x` is: it may name a tracked file. A variable the line assigns is not read,
+`S=/tmp/x; echo x > "$S/a"` included, since whether an assignment runs, and in which shell, the text does not say:
+name the path literally.
 A file edit whose payload names no file the host's adapter can read, such as a Write with no path or a patch it cannot
 parse, is blocked from the main checkout too, since the rule cannot tell it writes no tracked file.
 
@@ -2317,17 +2293,12 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   it back is not refused: three deliberate steps, and the tracked edit shows until it is reverted.
   - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
     path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
-    is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. On a line where anything may change
-    `HOME` first, as [Main checkout](#main-checkout) lists, any home folder change, `~`, or `$HOME` is unsure, since it
-    may name the account's home folder instead, as `env -i bash -c 'cd ~ && touch a'` does: a write the other checks
-    would allow is refused as a write with an unsure home folder, and a more specific reason wins. Name the folder as its
-    plain path instead. A `..` from such a folder is placed when
+    is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. A `..` from such a folder is placed when
     no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
-    `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not
-    followed: a relative target after them is judged by its names.
+    `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not followed:
+    a relative target after them is judged by its names.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
-    expanded from the hook's environment, unless the command sets that variable itself, so `env -i ln -s "$TMPDIR/x" y`
-    links into the temporary folder; a `$HOME` on a line that may change `HOME` is unsure, as above. One that still holds `$` or a
+    expanded from the hook's environment, unless the command sets that variable itself. One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it
     asks git for, as `"$(git rev-parse --git-common-dir)/hooks/x"` does, and by its literal path before the first `$`,
     which must not meet a refused entry or lie outside the places. A bare `"$f"`, `"$out"`, or `"$dir"` has no such

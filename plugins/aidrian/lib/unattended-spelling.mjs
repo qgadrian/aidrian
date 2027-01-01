@@ -5,8 +5,7 @@
 import path from 'node:path';
 
 import { checkDeadline } from './deadline.mjs';
-import { expandKnown, mayChangeHome } from './expand-known.mjs';
-import { foldCase, globParts, systemPath } from './fs.mjs';
+import { expandKnown, foldCase, globParts, systemPath } from './fs.mjs';
 import { GLOB_WORD } from './glob-links.mjs';
 import { shellPlain } from './shell-lex.mjs';
 
@@ -39,7 +38,7 @@ const BARE_CD = /(?<![\w$./=-])cd(?=[ \t]*(?:[\n;&|<>]|$))/gu;
 
 // `command` with the home folder of each folder change written out, as { command, folders }, since the lexer follows a
 // `cd` to a plain path alone: a relative write after `cd ~/.ssh` was judged in the folder before it. The home folder is
-// the one `env` names, and stays as spelled in a command that sets HOME (expand-known.mjs expandKnown). `folders` are those a
+// the one `env` names, and stays as spelled in a command that sets HOME (fs.mjs expandKnown). `folders` are those a
 // change names, as spelled, that lie past no link, so a `..` from one lands where its text says.
 export function spellHome(command, env) {
   const home = expandKnown('~', env, command);
@@ -52,15 +51,6 @@ export function spellHome(command, env) {
   });
   return { command: spelled, folders };
 }
-
-// A `~` that starts a word and the shell reads as the home folder: before `/`, a space, an operator, or the end.
-const HOME_TILDE = /(?<=^|[\s;&|()<>'"`])~(?=[/\s;&|()<>'"`]|$)/u;
-
-// Whether the line `command` uses the home folder where something on it may change HOME first (expand-known.mjs
-// mayChangeHome): a folder change to it, a bare `cd`, `$HOME`, or a leading `~`. The guard cannot tell which home folder
-// such a word names, so the caller refuses it as unsure.
-export const homeUnsure = (command) => mayChangeHome(command)
-  && (command.search(HOME_CHANGE) >= 0 || command.search(BARE_CD) >= 0 || /\$\{?HOME\b/u.test(command) || HOME_TILDE.test(command));
 
 // The most words one target's braces are expanded to, and a brace with no brace in it: a list, or, as zsh takes it, a
 // range between two characters, which holds a dot and a slash when either end is punctuation.

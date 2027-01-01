@@ -107,20 +107,3 @@ test('a write counts under the transcript folder but in a project\'s memory fold
   }
   assert.equal(transcriptWriteDenial(bash(`rm -f ${own}/*`, beside), SETTINGS, { runSession: () => false, folders: [projects] }), null, 'no run under way');
 });
-
-// A quoted or escaped leading `~` is a folder named `~` in the shell's folder, not the home folder.
-test('a write through an unquoted ~ counts in the home transcript folder, and a quoted ~ does not', (t) => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-transcripts-')));
-  const home = process.env.HOME;
-  t.after(() => {
-    process.env.HOME = home;
-    rmSync(root, { recursive: true, force: true });
-  });
-  process.env.HOME = root;
-  const projects = path.join(root, '.claude', 'projects');
-  const beside = path.join(root, 'beside');
-  mkdirSync(beside, { recursive: true });
-  const ask = (command) => transcriptWriteDenial(bash(command, beside), SETTINGS, { runSession: () => true, folders: [projects] });
-  assert.match(ask('printf x > ~/.claude/projects/-work/x.jsonl')?.match ?? '', /host's session transcript/u, 'the unquoted spelling');
-  for (const command of ['printf x > "~/.claude/projects/-work/x.jsonl"', "rm -rf '~/.claude'", 'mv \\~/.claude/projects /tmp/x']) assert.equal(ask(command), null, command);
-});

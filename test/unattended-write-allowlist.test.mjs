@@ -383,58 +383,6 @@ test('a target built from a variable is expanded from the hook\'s environment, a
   assert.match(denial?.reason ?? '', /a shell startup file/u, 'ZDOTDIR, inside the temporary folder');
 });
 
-// `env -i`, `env -u`, and a `sudo` reset clear a variable for the program they run, never for the shell that expands the
-// line: `env -i rm -rf "$HOME/notes"` removes the session's home folder entry, as does a write after a reset earlier on
-// the line. Each target is judged by the hook's value too, where a cleared reading alone passes on its names.
-test('a variable the line clears for a command is still judged by the hook value', (t) => {
-  const fx = fixture(t);
-  const ask = fx.steady();
-  const passed = [
-    'env -u HOME tee "$HOME/notes.md" </dev/null', 'env -i true; echo x > "$HOME/notes.md"', 'sudo true; cp f "$HOME/notes.md"',
-    'env -i true; rmdir "$HOME/docs"', 'env -i true; ln -s "$HOME/notes.md" link', 'env -i true; cd ~ && echo x > notes.md',
-  ].filter((command) => !/outside the places/u.test(ask(bash(command))?.reason ?? ''));
-  assert.deepEqual(passed, [], 'each is refused');
-  assert.equal(ask(bash('env -i true; echo x > "$TMPDIR/scratch.txt"')), null, 'the temporary folder, by its variable');
-});
-
-// The outer shell expands the words of `env -i ln` before env runs, so a reset on the program leaves no unread reading:
-// `"$TMPDIR/source"` is the temporary folder, and a redirect into it is no path built at run time, whatever the line
-// names. Only a shell the reset starts has no TMPDIR.
-test('a reset on a program leaves the words the outer shell expands read from the hook value', (t) => {
-  const fx = fixture(t);
-  const ask = fx.steady();
-  const refused = ['env -i ln -s "$TMPDIR/source" target', 'env -i cp -s "$TMPDIR/source" target', 'env -i link "$TMPDIR/source" target',
-    'env -i printf "%s\\n" .git > "$TMPDIR/notes.txt"', 'sudo -n true > "$TMPDIR/log.txt"'].filter((command) => ask(bash(command)) !== null);
-  assert.deepEqual(refused, [], 'each is allowed');
-});
-
-// HOME is an allowed worktree. A line that changes no HOME goes there on `cd ~`; on a line where anything may change HOME
-// first, a folder change to the home folder, a `~`, or a `$HOME` may name the account's home folder instead, so the write
-// is refused as unsure, the round-3 cases included: an unreadable sibling script (R2-4), a direct `~` target (R3-8), and
-// a caller-side `$HOME` in a heredoc fed to a reset shell (R3-6).
-test('a home folder on a line that may change HOME is unsure', (t) => {
-  const fx = fixture(t);
-  const env = { ...fx.env, HOME: fx.worktree };
-  // The hook process has the session's HOME, which a direct `~` target is read with.
-  const home = process.env.HOME;
-  process.env.HOME = fx.worktree;
-  t.after(() => {
-    process.env.HOME = home;
-  });
-  const found = unattendedPlaces({ cwd: fx.worktree, mark: fx.mark, project: fx.project, config: fx.config, env, home: fx.home, temp: [fx.temp], session: SESSION });
-  const ask = (command) => unattendedWriteDenial({ session_id: SESSION, cwd: fx.temp, ...bash(command) }, fx.config, { mark: fx.mark, env, places: () => found });
-  for (const command of ['cd ~ && touch report.txt', "bash -c 'cd ~ && touch report.txt'", 'echo x > ~/report.txt', `env -i true; cd ${fx.worktree} && touch report.txt`]) {
-    assert.equal(ask(command), null, command);
-  }
-  const passed = [
-    "env -i bash -c 'cd ~ && touch report.txt'", "env -u HOME bash -c 'cd && touch report.txt'", "env -i bash -c 'pushd ~ && touch report.txt'",
-    "env -i bash -c 'env -C ~ touch report.txt'", "env -i sh -c 'bash -c \"cd ~ && touch report.txt\"'", 'env -i true; cd ~ && touch report.txt',
-    "env -i bash -c 'cd ~ && touch a'; sh script.sh", "env -i bash -c 'touch ~/a'; sh script.sh", "env -i bash -c 'echo x > ~/report.txt'",
-    'env -i bash <<EOF\necho x > $HOME/report.txt\nEOF', 'env -u "$X" bash -c \'echo x > "$HOME/report.txt"\'',
-  ].filter((command) => ask(command)?.match !== 'unattended write with an unsure home folder');
-  assert.deepEqual(passed, [], 'each is refused as unsure');
-});
-
 test('a program that writes its own config is refused to a session no Human attends', (t) => {
   const fx = fixture(t);
   const ask = fx.steady();

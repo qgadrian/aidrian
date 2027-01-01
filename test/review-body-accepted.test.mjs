@@ -287,6 +287,7 @@ test('a security mark a twin brings blocks a body-accepted exec dropped low on t
 });
 
 test('the review step: an exec reviewer\'s dropped low reaches received on the same head once a body line names it', async (t) => {
+  // process-proof: the real step must reuse the exec result on the same commit, so the second step's head equals the first's.
   const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });
   let text = NO_RESIDUALS;
   const change = r.forge.change;
@@ -304,6 +305,7 @@ test('the review step: an exec reviewer\'s dropped low reaches received on the s
 });
 
 test('the review step: an exec dropped low marked security stays fix_required with its line in the body', async (t) => {
+  // process-proof: the step's own recordFindings must keep the security mark through a reused result on a real head.
   const r = repo(t, { change: (write) => write(FILE, `${Array.from({ length: 12 }, (_, i) => i + 1).join('\n')}\n`) });
   r.forge.change = ((change) => (...args) => ({ ...change(...args), body: body([lineFor(DROPPED)]) }))(r.forge.change);
   const exec = async () => found({ ...DROPPED, body: 'b', security: true });

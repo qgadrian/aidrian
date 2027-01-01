@@ -65,7 +65,8 @@ Each is a row of Claude Code's config menu:
   That refresh reads the account's usage directly first, free: it reads Claude Code's stored login (the
   keychain item `Claude Code-credentials`, a profile's hashed item, or `.credentials.json`) and sends its token
   to `api.anthropic.com` as `aidrian`, at most six times an hour per account from every source, never through a
-  proxy: while `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` is set it reads no login and takes the reply instead.
+  proxy: while `HTTPS_PROXY` or `ALL_PROXY` is set and `NO_PROXY` does not cover `api.anthropic.com`, it reads
+  no login and takes the reply instead; `HTTP_PROXY` alone keeps the free read.
   Only when that cannot answer does it spend one short reply, which this mod publishes. A relative
   `CLAUDE_CONFIG_DIR` or `CLAUDE_SECURESTORAGE_CONFIG_DIR`, or a store that is not the profile's own, stops
   both. A keychain prompt for it is answered
@@ -80,7 +81,7 @@ Each is a row of Claude Code's config menu:
   per account: each measurement names the profile it was taken in, `CLAUDE_CONFIG_DIR` or the default one,
   and is filed in `anthropic-limits.<key>.json` under a one-way key of the account that profile's
   `.claude.json` is signed in to, so a cockpit shows only its own account's reading. Each publisher writes under
-  that file's own short lock and never over a newer reading. A `CLAUDE_CONFIG_DIR`
+  that file's own short lock and, unless held up past that lock's ten seconds, never over a newer reading. A `CLAUDE_CONFIG_DIR`
   that is not an absolute path names no profile, and its measurements are not filed. Codex keeps one
   `openai-limits.json`. Readings expire on reset or after ten minutes. Update aidrian and this mod in every
   Claude Code profile: an older install files its measurements where nothing reads them

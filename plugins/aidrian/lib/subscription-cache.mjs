@@ -100,8 +100,8 @@ export async function legacyRecent(now, home = homedir()) {
 }
 
 // Whether a reading was written. The windows are judged at the write as well as at their measurement, since a caller
-// takes time to reach this point and one of them can reset on the way: a reading with nothing left is not written at
-// all. An empty reading on disk does not read as "no limits" but as "no reading", so writing one over a reading that
+// takes time to reach this point and one of them can reset on the way, the wait for the lock included, so they are
+// judged again once the lock is held: a reading with nothing left is not written at all. An empty reading on disk does not read as "no limits" but as "no reading", so writing one over a reading that
 // still stands leaves a reader with none, rather than an older one it can date.
 // Every publisher of one file, the mod's exchange and the refresh's direct read alike, writes under that file's own
 // short lock, and compares with what is there only once it holds it: a reading taken no later than the one on disk is
@@ -117,10 +117,15 @@ export async function publish(source, values, at, home = homedir(), key) {
   const held = await publishLock(lock);
   if (!held.token) return false;
   try {
-    const [current] = await last(source, Date.now(), home, key);
+    const locked = Date.now();
+    const standing = windows(limits, locked);
+    if (standing.length === 0) return false;
+    const [current] = await last(source, locked, home, key);
     if (current && current.at >= at) return false;
     const tmp = `${path}.${randomUUID()}`;
-    await writeFile(tmp, JSON.stringify({ at, limits }), { mode: 0o600, flag: 'wx' });
+    // Accepted gap: a publisher paused past PUBLISH_STALE_MS while holding the lock has it taken over, and its late
+    // rename can still put its reading over a newer one another publisher wrote meanwhile. No fencing is added for it.
+    await writeFile(tmp, JSON.stringify({ at, limits: standing }), { mode: 0o600, flag: 'wx' });
     try {
       await rename(tmp, path);
     } finally {
@@ -178,6 +183,8 @@ export function publisherProfile(input) {
 export async function exchange(input, now = Date.now(), home = homedir()) {
   const profile = input !== null && typeof input === 'object' ? publisherProfile(input) : null;
   const host = profile ? await accountHost() : null;
+  // Accepted gap: the key is the account signed in now, so an account switch while the measurement was queued or the
+  // mod's request was in flight files that measurement under the new account.
   const { key } = profile ? host.accountKey(host.profileEnv(profile.folder), { home }) : {};
   // `publish` judges the windows at the write itself, so one that reset while this ran writes nothing, and keeps a
   // newer reading on disk, compared under its lock.

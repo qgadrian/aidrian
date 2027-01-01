@@ -547,6 +547,25 @@ test('a publisher never writes a reading over a newer one, even one that landed 
   assert.equal((await readdir(join(home, '.cache', 'aidrian'))).some((name) => name.endsWith('.lock')), false, 'the lock is let go');
 });
 
+// A window can reset while its publisher waits for another's lock: judged only before the wait, it would be written
+// after its reset, over an older reading whose windows still stand.
+test('a window that resets while its publisher waits for the lock is not written, and the older reading stays', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const reading = file('anthropic', home, KEY_A);
+  const now = Date.now();
+  assert.equal(await publish('anthropic', [{ kind: 'seven_day', percent: 10, resetsAt: now + 86400000 }], now - 60000, home, KEY_A), true);
+  const before = await readFile(reading, 'utf8');
+
+  const lock = `${reading}.lock`;
+  await writeFile(lock, JSON.stringify({ pid: process.pid, host: hostname(), token: 'other-publisher', at: Date.now() }), { mode: 0o600 });
+  const waiting = publish('anthropic', [{ kind: 'five_hour', percent: 90, resetsAt: Date.now() + 150 }], now - 1000, home, KEY_A);
+  await new Promise((resolve) => { setTimeout(resolve, 400); });
+  await rm(lock);
+  assert.equal(await waiting, false, 'nothing left standing once the lock is held');
+  assert.equal(await readFile(reading, 'utf8'), before, 'the older reading stays');
+});
+
 // A Claude reading is filed per account, under its key, and only a key of the one shape accountKey makes names a file:
 // anything else could lead a write out of the cache folder or onto another account's reading.
 test('the exchange files a Claude reading under its account key, and never returns one account`s for another', async t => {

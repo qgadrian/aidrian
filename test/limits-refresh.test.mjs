@@ -29,8 +29,9 @@ const only = (home, vars = {}) => {
   signIn(join(home, '.claude'));
   return { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...NO_PROXY, ...vars };
 };
-// A proxy in the machine's environment sends the refresh to the reply, so a fixture runs with none.
-const NO_PROXY = Object.fromEntries(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'].map((name) => [name, undefined]));
+// A proxy in the machine's environment sends the refresh to the reply, and its NO_PROXY would decide a proxy case, so
+// a fixture runs with neither.
+const NO_PROXY = Object.fromEntries(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy'].map((name) => [name, undefined]));
 // The key of the account a fixture home is signed in to, and the reading filed under it.
 const keyOf = (home) => signIn(join(home, '.claude'));
 const readingFile = (home) => file('anthropic', home, keyOf(home));
@@ -976,8 +977,8 @@ test('row 19: no answer at all fails with no reply, and counts toward the floor'
 // Without a proxy a network that is reached only through one answers the direct read nothing, and Claude Code reaches
 // it through the proxy, which must never see the token: with a proxy set the reply reads the account, nothing is sent,
 // and no floor is bought that would hold the next caller back.
-test('row 19: with a proxy variable set the login is never read or sent, and the reply reads the account', async (t) => {
-  for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'ALL_PROXY']) {
+test('row 19: with a proxy that applies to the endpoint the login is never read or sent, and the reply reads the account', async (t) => {
+  for (const name of ['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']) {
     const f = await directFixture(t, { [name]: 'http://127.0.0.1:9' });
     let reads = 0;
     const send = endpoint(200, usageBody());
@@ -990,6 +991,37 @@ test('row 19: with a proxy variable set the login is never read or sent, and the
     assert.equal(f.replies.count, 1, `${name}: one reply`);
     assert.match(answer.fallback, new RegExp(`^${name} is set`, 'u'));
     assert.equal(existsSync(usageFile(f.key, f.home)), false, `${name}: no floor recorded`);
+  }
+});
+
+// Only a proxy that applies to an https request for api.anthropic.com moves the read to the reply: HTTP_PROXY carries
+// no https request, and a NO_PROXY entry covering the host lifts the proxy, so the free read is kept for both.
+test('row 19: HTTP_PROXY alone, or a proxy NO_PROXY lifts for the host, keeps the free direct read', async (t) => {
+  const lifted = ['api.anthropic.com', '.anthropic.com', 'anthropic.com', '*.anthropic.com', '*', 'api.anthropic.com:443', 'example.org, anthropic.com', 'example.org anthropic.com'];
+  const cases = [
+    ['HTTP_PROXY only', { HTTP_PROXY: 'http://127.0.0.1:9', http_proxy: 'http://127.0.0.1:9' }],
+    ...lifted.map((list) => [`HTTPS_PROXY with NO_PROXY=${list}`, { HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: list }]),
+    ['ALL_PROXY with no_proxy', { ALL_PROXY: 'http://127.0.0.1:9', no_proxy: 'anthropic.com' }],
+  ];
+  for (const [label, vars] of cases) {
+    const f = await directFixture(t, vars);
+    const send = endpoint(200, usageBody(30));
+    const { code, answer } = await f.read(send);
+    assert.equal(code, 0, label);
+    assert.equal(answer.source, 'usage', label);
+    assert.equal(send.calls.length, 1, `${label}: one direct request`);
+    assert.equal(f.replies.count, 0, `${label}: no reply`);
+  }
+});
+
+test('row 19: a NO_PROXY that does not cover the host leaves the proxy, and the reply reads the account', async (t) => {
+  for (const list of ['example.org', 'anthropic.co', 'notanthropic.com', 'api.anthropic.com:8443', '']) {
+    const f = await directFixture(t, { HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: list });
+    const send = endpoint(200, usageBody());
+    const { answer } = await f.read(send);
+    assert.equal(answer.source, 'reply', `NO_PROXY=${list}`);
+    assert.equal(send.calls.length, 0, `NO_PROXY=${list}: no request`);
+    assert.equal(f.replies.count, 1, `NO_PROXY=${list}: one reply`);
   }
 });
 

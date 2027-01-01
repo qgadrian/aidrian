@@ -2269,9 +2269,11 @@ or `.credentials.json` in the profile's folder where there is no keychain (`/usr
 The request names itself `User-Agent: aidrian`, never Claude Code, verifies TLS whatever
 `NODE_TLS_REJECT_UNAUTHORIZED` says, follows no redirect and uses no proxy. Any other address — another
 scheme, host or port, or one carrying a user or a password — is refused before the header is made.
-While `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` is set to a nonempty value, in either case, the login is
-neither read nor sent, and the fallback reply, which Claude Code sends through that proxy, reads the account:
+While a proxy applies to `api.anthropic.com` — `HTTPS_PROXY` or `ALL_PROXY` set to a nonempty value, in
+either case, and no `NO_PROXY` entry naming the host, a domain it is under, or `*` — the login is neither
+read nor sent, and the fallback reply, which Claude Code sends through that proxy, reads the account:
 the token never goes to a proxy, and a network reached only through one still gets a reading.
+`HTTP_PROXY` carries no https request, so it alone keeps the free read.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
 another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
@@ -2293,12 +2295,14 @@ a few minutes therefore reads or spends only when the reading has actually aged 
 refresh at a time: every caller decides under one lock, `~/.cache/aidrian/anthropic-refresh.lock`, and one
 that finds it held answers `busy` and spends nothing.
 A lock whose process on this host is gone, or that is 180 seconds old on any host sharing this home, is
-taken over, by one caller alone: a stale lock is moved aside under a name of the caller's own before it is
-removed, so of two callers that judge it stale at once the second finds the first's new lock and answers
-`busy`, and a release moves the lock aside before it checks whose it is. Every publisher of a reading, a
+taken over: a stale lock is moved aside under a name of the caller's own before it is removed, so of two
+callers that judge it stale at once the second usually finds the first's new lock and answers `busy`, and a
+release moves the lock aside before it checks whose it is. Neither is strictly exclusive: while a live lock is
+moved aside and back, a third caller can make its own in the gap. Every publisher of a reading, a
 session of the mod and the direct read alike, writes under that reading's own short lock,
-`anthropic-limits.<key>.json.lock`, and compares once it holds it: a reading taken no later than the one on
-disk is not written, so a publisher delayed on its way cannot put an older reading over a newer one.
+`anthropic-limits.<key>.json.lock`, and judges its windows and compares once it holds it: a reading with
+no window left, or taken no later than the one on disk, is not written. A publisher held up past the lock's
+ten seconds loses it, and its late write can still put an older reading over a newer one.
 `show` and `refresh` read the reading of the account the caller's environment is signed in
 to, and keep that account's state beside it in `~/.cache/aidrian/anthropic-usage.<key>.json`: only times.
 `show` says `state: "state unreadable"` when that file holds a value no refresh wrote, which then counts as none.

@@ -333,7 +333,8 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   const proxy = proxyNamed(process.env);
   // The direct read goes to the endpoint itself, never through a proxy, which would see the token; the reply goes the
   // way Claude Code sends it, so on a network that is reached only through one the reply is what reads the account.
-  if (proxy) why = `${proxy} is set, and the saved login is never sent through a proxy`;
+  // A proxy variable that does not apply to this host, HTTP_PROXY or one NO_PROXY lifts, keeps the free read.
+  if (proxy) why = `${proxy} is set for api.anthropic.com, and the saved login is never sent through a proxy`;
   else if (state.keychainUntil > now) why = `the keychain failed in the last day; it is read again from ${until(state.keychainUntil)}`;
   else if (state.directUntil > now) why = `the usage endpoint gave no usable answer in the last half hour; it is asked again from ${until(state.directUntil)}`;
   else {
@@ -439,6 +440,8 @@ async function fallbackRun({ home, key, before, now, values, exec, clock, login,
   const workspace = runFolderPath();
   if (!ownOnlyFolder(workspace)) return answer({ status: 'unavailable', spent: false, reason: `the run folder ${workspace} is not this user's plain folder`, ...shown(before, now) });
 
+  // Accepted gap: the profile and its credential store were checked before this, so a profile or store link
+  // retargeted between that check and this spawn is not seen; the run reads whatever the link names by then.
   try {
     await exec(binary, refreshArgs({ model: values.model }), {
       cwd: workspace,

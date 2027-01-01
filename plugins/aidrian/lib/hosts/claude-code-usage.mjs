@@ -59,10 +59,27 @@ export function usageWindows(text) {
   return { limits };
 }
 
-// The variables that send Claude Code's own requests through a proxy, in either case: the first one set to a nonempty
-// value, or undefined. The usage read uses no proxy, so where one is set the reply reads the account instead.
-const PROXIES = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'];
-export const proxyNamed = (env = process.env) => PROXIES.find((name) => typeof env[name] === 'string' && env[name] !== '');
+// The variable whose proxy Claude Code's own https request to api.anthropic.com goes through, or undefined where none
+// applies. Only an https proxy or an all-protocol one applies to an https request, HTTP_PROXY never, and NO_PROXY
+// lifts it for the host by an entry naming the host, a domain it is under with or without a leading dot or `*.`, or
+// `*`, each with an optional port that must be 443; entries are separated by commas or spaces, lower case read first,
+// as curl and Node read them. The usage read uses no proxy, so where one applies the reply reads the account instead.
+const PROXIES = ['https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY'];
+const nonempty = (value) => typeof value === 'string' && value !== '';
+function exempt(entry) {
+  const match = /^(.*?)(?::(\d+))?$/u.exec(entry.toLowerCase());
+  const [, name, port] = match;
+  if (port !== undefined && port !== '443') return false;
+  if (name === '*') return true;
+  const domain = name.replace(/^\*?\./u, '');
+  return domain !== '' && (HOST === domain || HOST.endsWith(`.${domain}`));
+}
+export function proxyNamed(env = process.env) {
+  const proxy = PROXIES.find((name) => nonempty(env[name]));
+  if (proxy === undefined) return undefined;
+  const list = [env.no_proxy, env.NO_PROXY].find(nonempty) ?? '';
+  return list.split(/[\s,]+/u).some((entry) => entry !== '' && exempt(entry)) ? undefined : proxy;
+}
 
 // A Retry-After of whole seconds, or null for anything else, an HTTP date and a fraction included.
 export function retryAfter(value) {

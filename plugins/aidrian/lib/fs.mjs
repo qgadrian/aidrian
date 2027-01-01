@@ -389,6 +389,8 @@ function takeOver(lock, now, staleMs, token) {
     return { status: 'unavailable', reason: `a stale lock cannot be removed: ${error.code ?? error.message}` };
   }
   const stale = lockStale(aside, now, staleMs);
+  // Accepted gap: between the rename and the link back the lock's name is free, so a third caller can create a lock
+  // there and hold it beside the live holder just moved back; releaseLock has the same gap. No lock code closes it.
   if (!stale) {
     try {
       linkSync(aside, lock);

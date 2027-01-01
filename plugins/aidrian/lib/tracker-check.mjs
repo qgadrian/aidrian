@@ -16,8 +16,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { nameMatches } from './agent-gates.mjs';
-import { quoteName } from './fs.mjs';
-import { canBlock, HOOK_COMMAND, HOOK_EVENTS } from './hook-result.mjs';
+import { manifestRoutes } from './hook-manifest.mjs';
+import { canBlock } from './hook-result.mjs';
 import { detectHost, HOSTS, probedSetUp, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
 import { trackerOfEndpoint } from './tracker-guard.mjs';
 import { serversOn, TRACKERS, trackerById, trackerOfTools } from './trackers/index.mjs';
@@ -145,33 +145,11 @@ function guardsAsked(host, ask) {
 // This copy's hooks.json, which lists the hooks the guard lists below are read against.
 export const HOOKS_MANIFEST = fileURLToPath(new URL('../hooks/hooks.json', import.meta.url));
 
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-
-// What is wrong with the event map of a hooks.json, `hooks`, or null. The shape rule is the one the build writes
-// OpenCode's routes by (scripts/build.mjs renderRoutes), from the same leaf: an object whose every key is a hook event
-// this plugin knows (HOOK_EVENTS), each a list of groups, each group an object with a list of handlers, and every handler
-// of type "command" whose command is exactly the one form a bridge runs (HOOK_COMMAND). Anything else is named, never
-// read as a shorter inventory. Every event name it prints is quoted (quoteName), so a key cannot write into the output.
-function manifestProblem(hooks) {
-  if (!isObject(hooks)) return 'its "hooks" is no object of events';
-  for (const [event, groups] of Object.entries(hooks)) {
-    const name = quoteName(event);
-    if (!HOOK_EVENTS.has(event)) return `its event ${name} is no hook event this plugin knows`;
-    if (!Array.isArray(groups) || !groups.every((group) => isObject(group) && Array.isArray(group.hooks))) {
-      return `its ${name} entry is no list of groups that each list hooks`;
-    }
-    const handlers = groups.flatMap((group) => group.hooks);
-    if (!handlers.every((hook) => isObject(hook) && hook.type === 'command' && typeof hook.command === 'string' && HOOK_COMMAND.test(hook.command))) {
-      return `a ${name} hook is no command handler that runs a script in the one form the bridge runs`;
-    }
-  }
-  return null;
-}
-
 // The blocking scripts of the hooks.json at `manifest`, as { scripts } with each { event, script } in the order it lists
-// them: each hook of an event whose exit 2 refuses what it runs on (lib/hook-result.mjs canBlock). A file that cannot be
-// read, or that manifestProblem refuses, is { why }, so a caller says the read failed rather than naming no script as
-// if none.
+// them: each route of an event whose exit 2 refuses what it runs on (lib/hook-result.mjs canBlock). The routes come
+// from manifestRoutes (lib/hook-manifest.mjs), the function the build writes OpenCode's routes by, so this reads a
+// manifest exactly when the build would. A file that cannot be read, or that it refuses, is { why }, with its reason, so
+// a caller says the read failed rather than naming no script as if none.
 function blockingScripts(manifest) {
   let hooks;
   try {
@@ -179,10 +157,13 @@ function blockingScripts(manifest) {
   } catch (error) {
     return { why: error instanceof SyntaxError ? 'it is no JSON document' : error?.code === 'ENOENT' ? 'it does not exist' : 'it could not be read' };
   }
-  const why = manifestProblem(hooks);
-  if (why) return { why };
-  return { scripts: Object.entries(hooks).filter(([event]) => canBlock(event)).flatMap(([event, groups]) =>
-    groups.flatMap((group) => group.hooks.map((hook) => ({ event, script: HOOK_COMMAND.exec(hook.command)[1] })))) };
+  let routes;
+  try {
+    routes = manifestRoutes(hooks);
+  } catch (error) {
+    return { why: error.message };
+  }
+  return { scripts: routes.filter(({ event }) => canBlock(event)).map(({ event, script }) => ({ event, script })) };
 }
 
 // The blocking scripts of hooks.json no route of `host` runs on an install in `state`, in hooks.json's order, each

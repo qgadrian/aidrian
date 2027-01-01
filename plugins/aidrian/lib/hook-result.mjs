@@ -29,16 +29,6 @@ const PLAIN_TEXT_CONTEXT = new Set(['SessionStart', 'UserPromptSubmit', 'PreComp
 // so an event no exit 2 blocks has no hook that can block. A bridge reads this to keep a blocking event apart.
 export const canBlock = (event) => BLOCKS_ON_EXIT_2.has(event);
 
-// The events a hooks.json of this plugin may name: the standard hook events its readers know. The build refuses any
-// other key (scripts/build.mjs renderRoutes), and `aidrian check` names a manifest holding one as unreadable
-// (lib/tracker-check.mjs), so a misspelled key is refused in both places instead of dropped in one.
-export const HOOK_EVENTS = Object.freeze(new Set(['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse',
-  'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Notification', 'Stop', 'SubagentStart', 'SubagentStop', 'PreCompact']));
-
-// The one hooks.json command form a bridge can run without a shell: node on a script in scripts/, then literal flags.
-// The build writes OpenCode's routes by it, and `aidrian check` reads the script each hook runs by it.
-export const HOOK_COMMAND = /^node "\$CLAUDE_PLUGIN_ROOT\/scripts\/([a-z0-9-]+\.mjs)"((?: --[a-z][a-z0-9-]*)*)$/;
-
 // The reason of an exit 2 block whose script wrote nothing on stderr.
 export const NO_REASON = 'A hook blocked this call and gave no reason.';
 // The reason of an exit 2 block whose output passed the bridge's byte bound: the refusal stands, its text is not shown.

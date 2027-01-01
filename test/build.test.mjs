@@ -386,12 +386,15 @@ test('a tool event group with no matcher fails the route build, naming its event
   }
 });
 
-// The event set is the one `aidrian check` reads the inventory by (lib/hook-result.mjs HOOK_EVENTS), so a misspelled key
-// fails the build here rather than being dropped by the check's list.
-test('an event this plugin does not know fails the route build, naming it', (t) => {
-  for (const event of ['PreTooluse', 'Pre\nToolUse']) {
+// The event set is the one `aidrian check` reads the inventory by (lib/hook-manifest.mjs HOOK_EVENTS), so a misspelled
+// key fails the build here rather than being dropped by the check's list. The key is quoted (quoteName), so a newline,
+// DEL, a C1 control or a line separator in it reaches the build's error escaped and never raw.
+test('an event this plugin does not know fails the route build, naming it escaped', (t) => {
+  const raw = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+  for (const [event, quoted] of [['PreTooluse', '"PreTooluse"'], ['Pre\nToolUse', '"Pre\\nToolUse"'], ['Pre\u007fTool', '"Pre\\u007fTool"'],
+    ['Pre\u009bTool', '"Pre\\u009bTool"'], ['Pre\u2028Tool', '"Pre\\u2028Tool"']]) {
     const file = scratchHooks(t, { [event]: [{ matcher: '*', hooks: [hook(NODE('hook-x'))] }] });
-    assert.throws(() => renderRoutes(file), (error) => error.message.includes(`${JSON.stringify(event)} is no hook event this plugin knows`), event);
+    assert.throws(() => renderRoutes(file), (error) => error.message.includes(`${quoted} is no hook event this plugin knows`) && !raw.test(error.message), JSON.stringify(event));
   }
 });
 

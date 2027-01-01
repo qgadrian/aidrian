@@ -656,24 +656,43 @@ test('the OpenCode warning names a hooks file it could not read instead of dropp
     writeFileSync(file, JSON.stringify({ hooks }));
     return file;
   };
-  const handler = (hook, event = 'PreToolUse') => ({ [event]: [{ matcher: 'Bash', hooks: [hook] }] });
-  const command = (text) => handler(text === undefined ? { type: 'command' } : { type: 'command', command: text });
-  const unrunnable = (event) => `a ${JSON.stringify(event)} hook is no command handler that runs a script in the one form the bridge runs`;
+  const handler = (hook, event = 'PreToolUse', group = { matcher: 'Bash' }) => ({ [event]: [{ ...group, hooks: [hook] }] });
   const real = 'node "$CLAUDE_PLUGIN_ROOT/scripts/hook-bash.mjs"';
+  const command = (text) => handler(text === undefined ? { type: 'command', timeout: 5 } : { type: 'command', command: text, timeout: 5 });
+  const form = (text) => `PreToolUse hook ${JSON.stringify(text)}: the OpenCode bridge runs only node "$CLAUDE_PLUGIN_ROOT/scripts/<name>.mjs", then --flag arguments`;
+  const unknown = (event) => `${JSON.stringify(event)} is no hook event this plugin knows (lib/hook-manifest.mjs HOOK_EVENTS)`;
   // A key with a newline and a terminal control character in it, which the warning must quote, never print raw.
   const forged = 'Pre\nToolUse\u001b[31m';
-  const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist'],
-    [shaped('array', []), 'its "hooks" is no object of events'], [shaped('string', 'hooks'), 'its "hooks" is no object of events'],
-    [shaped('groups', { PreToolUse: 'hook-bash.mjs' }), 'its "PreToolUse" entry is no list of groups that each list hooks'],
-    [shaped('no-command', command(undefined)), unrunnable('PreToolUse')],
-    [shaped('no-script', command('node "$PLUGIN/bin/aidrian" check')), unrunnable('PreToolUse')],
-    // The reviewer's shapes: a handler of another type carrying a command, a script path only an argument names, and a
-    // misspelled event, which no reader runs and which a manifest holding nothing else would otherwise report as empty.
-    [shaped('prompt-type', handler({ type: 'prompt', command: real })), unrunnable('PreToolUse')],
-    [shaped('echo', command(`echo ${real}`)), unrunnable('PreToolUse')],
-    [shaped('trailing', command(`${real}; rm -rf /`)), unrunnable('PreToolUse')],
-    [shaped('misspelled', handler({ type: 'command', command: real }, 'PreTooluse')), 'its event "PreTooluse" is no hook event this plugin knows'],
-    [shaped('forged', handler({ type: 'command', command: real }, forged)), `its event ${JSON.stringify(forged)} is no hook event this plugin knows`]];
+  const shapes = [
+    [shaped('array', []), '"hooks" must be an object of events'], [shaped('string', 'hooks'), '"hooks" must be an object of events'],
+    [shaped('groups', { PreToolUse: 'hook-bash.mjs' }), 'PreToolUse must be a list of hook groups'],
+    [shaped('no-command', command(undefined)), 'PreToolUse hook undefined: the OpenCode bridge runs only node "$CLAUDE_PLUGIN_ROOT/scripts/<name>.mjs", then --flag arguments'],
+    [shaped('no-script', command('node "$PLUGIN/bin/aidrian" check')), form('node "$PLUGIN/bin/aidrian" check')],
+    // A handler of another type carrying a command, a script path only an argument names, a shell operator after the
+    // command, a misspelled event, and a forged key.
+    [shaped('prompt-type', handler({ type: 'prompt', command: real, timeout: 5 })), `PreToolUse hook ${JSON.stringify(real)}: type must be "command", not "prompt"`],
+    [shaped('echo', command(`echo ${real}`)), form(`echo ${real}`)],
+    [shaped('trailing', command(`${real}; rm -rf /`)), form(`${real}; rm -rf /`)],
+    [shaped('misspelled', handler({ type: 'command', command: real, timeout: 5 }, 'PreTooluse')), unknown('PreTooluse')],
+    [shaped('forged', handler({ type: 'command', command: real, timeout: 5 }, forged)), unknown(forged)],
+    // Declarations the route build refuses though the command is sound: a tool-event group with no matcher, a handler or
+    // group field the bridge cannot honour, an invalid matcher, and a timeout that is no positive number of seconds.
+    [shaped('no-matcher', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', {})),
+      'PreToolUse: a group with no matcher runs on every tool on Claude Code and on none on OpenCode; say "*" to mean every tool'],
+    [shaped('handler-field', handler({ type: 'command', command: real, timeout: 5, async: true })), `PreToolUse hook ${JSON.stringify(real)}: field "async" is one the OpenCode bridge cannot honour`],
+    [shaped('group-field', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', { matcher: 'Bash', if: 'x' })),
+      `PreToolUse group of ${JSON.stringify(real)}: field "if" is one the OpenCode bridge cannot honour`],
+    [shaped('matcher', handler({ type: 'command', command: real, timeout: 5 }, 'PreToolUse', { matcher: 'Edit, Write' })),
+      'PreToolUse: matcher "Edit, Write" holds a comma or whitespace, which a host may read as a list; separate names with "|"'],
+    [shaped('timeout', handler({ type: 'command', command: real, timeout: 0 })),
+      `PreToolUse hook ${JSON.stringify(real)}: timeout must be a positive number of seconds, at most 2147483.647`]];
+  // The check reads a manifest exactly when the route build would: each shape is refused by both, for the same reason.
+  const { renderRoutes } = await import('../scripts/build.mjs');
+  for (const [manifest, why] of shapes) {
+    assert.throws(() => renderRoutes(manifest), (error) => error.message.endsWith(`: ${why}`), `the build refuses ${path.basename(manifest)} for the same reason`);
+  }
+  assert.doesNotThrow(() => renderRoutes(shaped('sound', handler({ type: 'command', command: real, timeout: 5 }))), 'a sound manifest builds');
+  const cases = [[invalid, 'it is no JSON document'], [path.join(dir, 'absent.json'), 'it does not exist'], ...shapes];
   for (const [manifest, why] of cases) {
     const [line] = unguardedWarnings({ env: {}, hosts: [host], root: '/', manifest });
     assert.doesNotMatch(line, /[\u0000-\u001f\u007f]/u, 'no raw control character or newline reaches the line');

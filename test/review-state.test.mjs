@@ -1426,6 +1426,16 @@ test('the posted copy: a looping entry that pairs a finding with a security find
     assert.deepEqual(loops, [], `${label}: no entry names a round, an earlier round, or a match that ties the two findings`);
     assert.ok(!JSON.stringify(copy.extensions).includes('"body"') && !JSON.stringify(copy.extensions).includes('earlier_round'), `${label}: ${JSON.stringify(copy.extensions[0].signals)}`);
   }
+  // An entry with no valid id, as an older record or an id counter past its digits leaves, cannot be checked against
+  // the security finding, so with one in the copy it is left out whole too.
+  for (const id of [undefined, null, 'R2-x']) {
+    const state = record(secured);
+    state.extensions[0].signals.evidence.looping[0].id = id;
+    assert.deepEqual(posted(state).extensions[0].signals.evidence.looping, [], `no id (${id}): the entry is left out`);
+    const open = record({});
+    open.extensions[0].signals.evidence.looping[0].id = id;
+    assert.deepEqual(posted(open).extensions[0].signals.evidence.looping.map((each) => [each.match, each.earlier_round, each.file]), [['body', 1, undefined]], `no id (${id}), no security finding: the entry stays, placeless`);
+  }
   const [entry] = posted(record({})).extensions[0].signals.evidence.looping;
   assert.deepEqual([entry.round, entry.earlier_round, entry.match, entry.file, entry.line], [2, 1, 'body', 'src/a.js', 35], 'no security finding on either side: the entry and its place stay');
 });

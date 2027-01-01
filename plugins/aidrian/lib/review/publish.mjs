@@ -765,7 +765,9 @@ function allowlisted(state, post, counter) {
   };
   const evidenceEntry = (head, pairs = false) => (source) => {
     if (!isObject(source)) return drop();
-    if (pairs && isFindingId(source.id) && (secureIds.has(source.id) || twinsProtected(source.id))) return drop();
+    // A looping entry with no valid id, from an older record or a counter past its digits, cannot be told apart from a
+    // protected one, so it is left out whole, counted, whenever the copy withholds any security finding's place.
+    if (pairs && (isFindingId(source.id) ? secureIds.has(source.id) || twinsProtected(source.id) : placeless.size > 0)) return drop();
     const out = object(source, { round: int, earlier_round: int, id: findingId, match: word(new Set(['id', 'place', 'title', 'body'])), file: () => undefined, line: () => undefined, title: () => drop() });
     const named = isFindingId(source.id) && known.has(source.id) && !secureIds.has(source.id) && !twinsProtected(source.id);
     if (named && typeof source.file === 'string' && path(head)(source.file)) {

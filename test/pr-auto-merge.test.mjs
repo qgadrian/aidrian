@@ -1697,7 +1697,7 @@ test('checks: a repository that declares github.checks "none" stays off, and the
 test('checks: a default branch whose "none" comes through a broken folder pointer stays off, and the refusal names the pointer, not a declaration', (t) => {
   // The lenient read falls back to .aidrian/config.json past a pointer that does not parse, which `aidrian pr checks`
   // refuses as a source of the declaration, so the sentence sends the operator to the pointer rather than to add CI.
-  // process-proof: the gate reads the working copy's mode and lists from a real checkout's committed config
+  // process-proof: the gate compares the default branch's "none" with the github.checks a real checkout commits
   const r = repo(t, { lists: { checks: 'none' } });
   r.record((state) => finished(state));
   const files = { 'acme/notes@main:.aidrian.json': '{ not json', 'acme/notes@main:.aidrian/config.json': configText(TEAM, { checks: 'none' }) };

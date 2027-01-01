@@ -105,7 +105,8 @@ export const expandHome = (token) => (isHomeWord(token) ? `${homedir()}${token.t
 // `ruby -C ~ -i -pe x "~/a"` edits `a` in a folder named `~` in the home folder, `cp x "~/"` makes `~/x` here, and
 // `ruby -C ~ -i -pe x ../w` edits `$HOME/../w`. A `.` folder adds nothing, so the name stands alone with `token`'s own
 // marks: `ruby -C . -i -pe x "$TMPDIR/a"` edits `$TMPDIR/a`, which a `./` before it would hold inside the shell's folder.
-const joinedTo = (lead, name, token) => (lead.text.replace(/\/+$/u, '') === '.' ? { ...token, text: name } : { ...token, text: `${lead.text.replace(/\/+$/u, '')}/${name}`, literal: lead.literal, quotedTilde: lead.quotedTilde === true });
+// So does `./.` or `.//.`. `sub/..` is not folded: with `sub` a link it climbs from the link's target.
+const joinedTo = (lead, name, token) => (/^\.(?:\/+\.)*\/*$/u.test(lead.text) ? { ...token, text: name } : { ...token, text: `${lead.text.replace(/\/+$/u, '')}/${name}`, literal: lead.literal, quotedTilde: lead.quotedTilde === true });
 
 // The flags and operands of a call of `program` with `args`, its options read as `written` reads them: none after `--`,
 // and a value option's value, the rest of its word or the next word, is neither, so `cp -S -local a b` has the flags

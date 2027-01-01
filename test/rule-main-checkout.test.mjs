@@ -274,6 +274,7 @@ test('a file joined to a dot folder keeps its leading variable', (t) => {
   }
   assert.deepEqual(bashWrites('ruby -C . -i.bak -pe x "$TMPDIR/a"', '/project', { expansions: true }).map((row) => row.text), ['$TMPDIR/a', '$TMPDIR/a.bak'], 'a file and its backup');
   assert.deepEqual(bashWrites('ruby -C . -C "$TMPDIR" -i -pe x a', '/project', { expansions: true }).map((row) => row.text), ['$TMPDIR/a'], 'a chained folder');
+  assert.deepEqual(['ruby -C ./. -i -pe x "$TMPDIR/a"', 'ruby -C .//./ -i -pe x "$TMPDIR/a"'].map((command) => bashWrites(command, '/project', { expansions: true }).map((row) => row.text)), [['$TMPDIR/a'], ['$TMPDIR/a']], 'a folder of dots alone');
 });
 
 // A destination is probed as spelled, a `..` after a link climbing from the link's target: `l/../../src` from the

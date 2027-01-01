@@ -359,18 +359,38 @@ function boundOpen(result) {
 // Two findings this many lines apart in one file are at the same place, as split reviews dedupe them.
 export const NEAR_LINES = 3;
 
-// A finding's title as words: no markup, badges, links, or case, words of four letters or more, sorted. Two titles that
-// differ only in wording order or markup are the same title.
-export function normalizeTitle(title) {
-  if (typeof title !== 'string') return '';
-  const plain = title
+// A text's distinct words of at least `shortest` letters: no markup, badges, links, or case.
+function termsOf(text, shortest) {
+  if (typeof text !== 'string') return new Set();
+  const plain = text
     .replace(/!\[[^\]]*\]\([^)]*\)/gu, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')
     .replace(/<[^>]*>/gu, ' ')
     .toLowerCase()
     .replace(/[^\p{L}\p{N} ]+/gu, ' ');
-  return [...new Set(plain.split(/\s+/u).filter((word) => word.length > 3))].sort().join(' ');
+  return new Set(plain.split(/\s+/u).filter((word) => word.length >= shortest));
 }
+
+// A finding's title as words: no markup, badges, links, or case, words of four letters or more, sorted. Two titles that
+// differ only in wording order or markup are the same title.
+export function normalizeTitle(title) {
+  return [...termsOf(title, 4)].sort().join(' ');
+}
+
+// Two bodies say the same thing when, in one file, each holds at least BODY_MIN_TERMS distinct words of BODY_SHORTEST
+// letters or more, and the words they share are at least BODY_SHARE of the smaller body's. Words under five letters
+// ("this", "that", "when") would inflate the overlap; a body of a line or two matches nothing.
+const BODY_SHORTEST = 5;
+const BODY_MIN_TERMS = 6;
+const BODY_SHARE = 0.6;
+const sameBody = (a, b) => {
+  if (typeof a.file !== 'string' || a.file === '' || a.file !== b.file || typeof a.body !== 'string' || typeof b.body !== 'string') return false;
+  const ours = termsOf(a.body, BODY_SHORTEST);
+  const theirs = termsOf(b.body, BODY_SHORTEST);
+  if (ours.size < BODY_MIN_TERMS || theirs.size < BODY_MIN_TERMS) return false;
+  const shared = [...ours].filter((word) => theirs.has(word)).length;
+  return shared >= BODY_SHARE * Math.min(ours.size, theirs.size);
+};
 
 const samePlace = (a, b) => typeof a.file === 'string' && a.file === b.file && Number.isInteger(a.line) && Number.isInteger(b.line) && Math.abs(a.line - b.line) <= NEAR_LINES;
 // The same title, only where both titles are held: a finding without its text matches no title.
@@ -382,19 +402,22 @@ const sameTitle = (a, b) => {
 // reworded ruling is its finding's twin, both ways.
 const idsOf = (finding) => [finding.id, finding.ruled_id, ...(Array.isArray(finding.aliases) ? finding.aliases : [])].filter(isFindingId);
 
-// How two findings are twins, or null: `id` when they share an id, an alias, or the id a ruling names, `place` at the same file and lines within
-// NEAR_LINES, `title` under the same normalized title where both titles are held. The looping signal
-// (lib/review/extension.mjs) and the security mark's reach (twinClosure) both read this one match.
+// How two findings are twins, or null, in this order: `id` when they share an id, an alias, or the id a ruling names,
+// `place` at the same file and lines within NEAR_LINES, `title` under the same normalized title where both titles are
+// held, `body` in the same file with bodies that share most of their words (sameBody), so a finding reworded at a moved
+// line still pairs. The looping signal (lib/review/extension.mjs) and § Proportion's returned loops read this match;
+// the security mark's reach (twinClosure) pairs by id, place, and title alone.
 export function twinMatch(a, b) {
   const theirs = new Set(idsOf(b));
   if (idsOf(a).some((id) => theirs.has(id))) return 'id';
   if (samePlace(a, b)) return 'place';
   if (sameTitle(a, b)) return 'title';
+  if (sameBody(a, b)) return 'body';
   return null;
 }
 
-// Every finding of `findings` that `seed` picks, and every twin of one (twinMatch), to a fixed point: a twin of a twin
-// counts too.
+// Every finding of `findings` that `seed` picks, and every twin of one by id, place, or title (twinMatch's pairings
+// but `body`), to a fixed point: a twin of a twin counts too.
 export function twinClosure(findings, seed) {
   const out = new Set(findings.filter(seed));
   const index = { id: new Map(), file: new Map(), title: new Map() };

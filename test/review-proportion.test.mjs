@@ -75,6 +75,16 @@ test('returnedLoops needs an itemized round in between that found the spot fixed
   assert.deepEqual(returnedLoops(gap, [{ ...loop, match: 'title' }]), [], 'a pairing by title alone names no spot');
 });
 
+test('returnedLoops counts a body pairing as a spot', () => {
+  const at = (round, findings) => ({ round, findings });
+  const body = 'The remote reader binds every request to the origin repository, whatever repository the caller named.';
+  const first = { file: 'src/remote.mjs', line: 49, title: 'remote ignores the repository argument', body };
+  const back = { round: 3, earlier_round: 1, file: 'src/remote.mjs', line: 72, title: 'requests always reach origin', match: 'body' };
+  const rounds = [at(1, [first]), at(2, [{ title: 'other', file: 'src/app.js', line: 9 }]), at(3, [{ ...back, body }])];
+  assert.deepEqual(returnedLoops(rounds, [back]), [back], 'the round between reported no twin, so the spot was fixed and came back');
+  assert.deepEqual(returnedLoops([at(1, [first]), at(2, [{ ...first, line: 71 }]), at(3, [{ ...back, body }])], [back]), [], 'a twin at the round between never left');
+});
+
 test('fixes that outgrow the change are raised as bloating, and the round stays fix_required', async (t) => {
   // process-proof: bloating compares the lines a fix commit added with the lines the change first added, from git.
   const r = repo(t, { baseConfig, change });

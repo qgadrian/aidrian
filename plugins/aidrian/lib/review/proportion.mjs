@@ -30,7 +30,8 @@ const MIN_ROUNDS = 2;
 // finding, so that round found the spot fixed and a later one found it again. A finding every round in between still
 // reported is open work the review has not closed yet, not a spiral; a round in between with no itemized list cannot
 // say either way, so it does not count. A loop the signals paired by title alone (twinMatch `title`) names no spot:
-// two findings with one title in different files are no return, so only an `id` or `place` pairing counts.
+// two findings with one title in different files are no return, so only an `id`, `place`, or `body` pairing counts:
+// a `body` pairing is in one file, so it names a spot as `place` does.
 export function returnedLoops(rounds, loops = []) {
   const itemized = (Array.isArray(rounds) ? rounds : []).filter((round) => Array.isArray(round.findings));
   return loops.filter((loop) => loop.match !== 'title' && itemized.some((round) => round.round > loop.earlier_round && round.round < loop.round

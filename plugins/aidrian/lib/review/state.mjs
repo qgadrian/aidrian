@@ -1027,7 +1027,8 @@ export const otherRecordMessage = (pr, recorded, repo, what) =>
 // only when the comment's copy is the newer record. On a reading that is not private (publish.mjs isPrivate), that copy
 // is never built on: it gives this machine's record, or an empty one, its round count and its id counter as floors
 // (restartFrom), or, when it holds an open, blocking finding of its own plan that this machine holds no text for, a hold:
-// { held, why: 'findings', finding }, with `own`, this machine's record and the copy's security marks, for the delete.
+// { held, why: 'findings', finding }, with `own`, this machine's record and the copy's security marks, for the delete;
+// that hold stands even when this machine's record is the newer one.
 // A caller that read no reading, such as a test of the record alone, builds on the copy as on a private one.
 // With `ignoreOther`, this machine's record is left out when it names another repository than `repo` (otherRecordRepo).
 // Every { state } also carries `local`, this machine's record file of that one read (or null), so a writer compares the
@@ -1042,13 +1043,19 @@ export function readRecord(project, pr, comments, repo, reading = undefined, { i
   const held = remote ? null : foreignHold(body, local);
   if (held !== null) return { held, why: heldWhy(body) };
   const chosen = newer(local, remote);
+  const isPublic = () => reading !== undefined && !isPrivate(typeof reading === 'function' ? reading() : reading);
   if (!chosen || chosen !== remote) {
+    // Another machine's open, blocking finding whose text this machine lacks holds whatever the local revision, so
+    // local writes past the copy never hide it. The reading is read only when the copy holds one.
+    const current = Array.isArray(remote?.planNote?.current) ? remote.planNote.current : null;
+    const finding = remote && local ? untextedBlocking(remote, local, current) : null;
+    if (finding && isPublic()) return { held: remote.revision ?? 0, why: 'findings', finding, own: widenMarks(local, remote) };
     // This machine's record is the newer one, and still takes the heads the copy says a residual judge's brief was
     // issued for, so a head takes one whatever machine asks (residual-filed.mjs).
     if (remote && chosen) keepStandIns(chosen, { residualBriefs: remote.residualBriefs });
     return { state: noteRead(project, chosen ?? emptyState(pr, repo), written, sources), local: read };
   }
-  if (reading !== undefined && !isPrivate(typeof reading === 'function' ? reading() : reading)) {
+  if (isPublic()) {
     const own = widenMarks(local ?? emptyState(pr, repo), remote);
     const current = Array.isArray(remote.planNote?.current) ? remote.planNote.current : null;
     const finding = untextedBlocking(remote, local, current);

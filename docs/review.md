@@ -2863,7 +2863,8 @@ which the review step alone writes, are kept from the comment.
     own plan still names (`planNote.current`) that this machine's record does not hold by id and mint mark, the
     machine holds, as for a held record: the review step returns `incomplete` with `retry_recommended: false`, notes
     the stop on its own record so its merge guard keeps refusing the head, and every record command refuses, each
-    naming the finding and the machine that wrote the copy's revision. If that machine is gone, the Human deletes the
+    naming the finding and the machine that wrote the copy's revision. This hold applies even when this machine's own
+    record is the newer one, so local writes past the copy's revision never hide it. If that machine is gone, the Human deletes the
     review summary comment, and the review restarts from this machine's record, or from round 1 with none. Otherwise
     the machine restarts from its own record, or an empty one, with three floors from the copy: the round count, as the
     copy's later rounds by head and time alone, so the round cap counts every round either machine spent, the id

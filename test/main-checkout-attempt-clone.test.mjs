@@ -175,8 +175,8 @@ for (const linked of [true, false]) {
 // there (attempt-clone.mjs PROGRAM_KEYS). Only a user-level `core.hooksPath` reaches it, which hooks.md's install does not
 // name. So the guard's answer below is what it gives in that case alone: none for a linked clone, whose main checkout is
 // the run's; and a commit in the main checkout for an unlinked one, whose main checkout git reports as itself. That second
-// answer is the wrong one, as the edit check's was before #1196, and is reported for an issue of its own rather than
-// changed here; change this row when that issue lands.
+// answer is the wrong one, as the edit check's was before #1196, and is reported as #1529 rather than changed here;
+// change this row when #1529 lands.
 test('a commit in an attempt clone runs no project git hook, and the commit guard`s answer where a user-level one reaches it', (t) => {
   const at = {};
   const hookOf = (name) => `#!/bin/sh\nprintf '%s %s\\n' ${name} "$PWD" >> ${sh(at.marker)}\n`;
@@ -246,7 +246,7 @@ test('a commit in an attempt clone runs no project git hook, and the commit guar
   const unlinkedRun = commit(work, as(STARTED[1].session));
   assert.equal(ran().length, 5, 'the hook ran for each commit in the clone');
   assert.equal(unlinkedRun.status, 1, 'unlinked: the commit guard refuses the commit');
-  assert.match(unlinkedRun.stderr, /^aidrian pre-commit: this is the main checkout, which sessions share/mu, 'unlinked: the wrong answer, reported for its own issue');
+  assert.match(unlinkedRun.stderr, /^aidrian pre-commit: this is the main checkout, which sessions share/mu, 'unlinked: the wrong answer, reported as #1529');
   // The reader behind it, in this process: the same two answers, each from a checkout it read.
   assertLinked(work, main);
   assert.deepEqual(commitProblems(work), { problems: [], unreadable: [] }, 'linked, commitProblems');

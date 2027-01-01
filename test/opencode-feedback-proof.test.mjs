@@ -103,12 +103,18 @@ test('the skill text the model receives must keep its draft rule for owed produc
     assert.throws(() => verifySkillText(text), assert.AssertionError);
   }
   // The current wording survives only outside the ready decision: in a later section, in a later paragraph of the
-  // same step, or with the Summary step gone. Each must fail, or the ready instructions could lose the rule unseen.
+  // same step, with the command in a later example paragraph or under a `###` heading right after the decision, with
+  // the Summary step gone, or twice. Each must fail, or the ready instructions could lose the rule unseen.
   const stripped = skill.replace(rule, 'Pending or failing: leave it a draft');
+  const example = `Run \`aidrian pr product-feedback status <n>\`. ${rule} and say why.`;
+  const end = `${rule} and say why.`;
+  const decision = skill.slice(skill.indexOf('## 7. Summary'), skill.indexOf(end) + end.length);
   for (const text of [`${stripped}\n## 8. Notes\n\n${rule} and say why.\n`,
     stripped.replace('At PR completion', `\n${rule} and say why.\n\nAt PR completion`),
-    `${stripped}\n## 8. Notes\n\nRun \`aidrian pr product-feedback status <n>\`. ${rule} and say why.\n`,
-    skill.replace(/^## \d+\. Summary$/mu, '## 7. Wrap-up')]) {
+    `${stripped}\n## 8. Notes\n\n${example}\n`,
+    stripped.replace('At PR completion', `\nFor example: ${example}\n\nAt PR completion`),
+    stripped.replace('leave it a draft and say why.', `leave it a draft and say why.\n### Example\n${example}`),
+    skill.replace(/^## \d+\. Summary$/mu, '## 7. Wrap-up'), `${skill}\n${decision}\n`]) {
     assert.ok(text.includes(rule));
     assert.throws(() => verifySkillText(text), assert.AssertionError);
   }

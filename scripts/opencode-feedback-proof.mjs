@@ -113,17 +113,22 @@ export function verifyFeedback(auto, output, calls, before, after) {
   assert.deepEqual([result.state, result.reason, exit], expected);
 }
 
-// The skill's own rule, as pr-review-loop states it: product feedback owed keeps the pull request a draft. The proof
-// stops at its first step when the text the model received lost that rule, or when the skill's wording moved on and
-// this copy did not. The rule counts only inside the ready decision: step 7's paragraph that runs the status command,
-// up to the next blank line or heading, so the same words quoted in another section or paragraph cannot satisfy it.
+// pr-review-loop's ready decision, verbatim from its Summary heading to the draft rule for owed product feedback.
+// The text the model received must hold it exactly once: a changed rule, a lost status command or a second copy
+// elsewhere fails the proof's first step, and a wording change in the skill means updating this copy.
+const READY = ['## 7. Summary', '',
+  'Report, in this order: the triage table; what changed per file, with triage numbers; the exact verification',
+  'commands, pass or fail; the replies posted, and any that failed; and a sign-off naming the addressed,',
+  'not applicable, accepted, and blocked rows, the residual risks, and whether the pull request is ready for another review.',
+  'On a draft, when config.json `github.markReady` is `"auto"`, the default, or the Human asked in this session,',
+  'once a review of the current head signed off with no blocked row and `aidrian pr checks <n>` exits 0 or 4, run',
+  '`aidrian pr product-feedback status <n>`, and the re-check when only that is owed, then `aidrian pr reviewed-head <n>`,',
+  'by step 0\'s file § Before `gh pr ready`; on exit 0, mark it ready with `gh pr ready <n>`, and after a 4 judge its checks again there. With `"ask"` and no such request, report convergence; the author marks it ready.',
+  'A fix pushed after that review sends the loop back to step 1. Pending, failing, or owed: leave it a draft and say why.',
+].join('\n');
+
 export function verifySkillText(text) {
-  const start = text.search(/^## \d+\. Summary$/mu);
-  assert.notEqual(start, -1, 'the skill text has no Summary step');
-  const rest = text.slice(start + 1);
-  const next = rest.search(/^## /mu);
-  const section = next === -1 ? rest : rest.slice(0, next);
-  assert.match(section, /aidrian pr product-feedback status <n>(?:(?!\n[ \t]*\n)[^])*?Pending, failing, or owed: leave it a draft/u);
+  assert.equal(text.split(READY).length - 1, 1, 'the skill text must hold pr-review-loop\'s ready decision exactly once');
 }
 
 function prepare(project, auto) {

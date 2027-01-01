@@ -3708,7 +3708,7 @@ leaves out `PreCompact`, which can block and has no guard row.
 With Node present and an eligible start or `PreCompact` route, the bridge tries to register the checklist callback.
 Otherwise, when there is a notice or the bridge has started a `session.deleted` subscription, even one still pending,
 it tries to register the notice-only callback, with the notices and no checklist; otherwise it tries neither.
-A callback chosen for a subscription alone carries nothing at first, and later the notice of a subscription that failed.
+Each request it serves carries whatever notices the bridge holds by then.
 OpenCode can refuse the hook the bridge tries: a refused one registers no callback, is traced as `unregistered`, and the
 bridge tries no other in its place.
 

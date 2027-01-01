@@ -240,6 +240,10 @@ test('the live proof rejects an unloaded bridge, a missing refusal, a lost error
   const config = '[probe]\n\tcontrol = test';
   const proof = (steps, seen = results, file = config) => verify(steps, calls, seen, file, '<cwd>');
   proof(trace);
+  // A later run's calls carry their own root session's start time, which the probe takes, and a call with none fails.
+  const later = (change) => calls.map((pre) => ({ ...pre, opencode: { ...pre.opencode, ...change(pre.opencode) } }));
+  verify(trace, later(({ started_at: at }) => ({ started_at: at + 60_000 })), results, config, '<cwd>');
+  assert.throws(() => verify(trace, later(() => ({ started_at: undefined })), results, config, '<cwd>'), /root session started/u);
   assert.throws(() => proof([]), /registration/u);
   assert.throws(() => proof(trace.filter(({ step }) => step !== 'refuse')), /registration/u);
   assert.throws(() => proof(trace, []), assert.AssertionError);

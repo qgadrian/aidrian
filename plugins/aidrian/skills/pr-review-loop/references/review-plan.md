@@ -349,10 +349,13 @@ Never from a subagent: the `findings-filed` rule refuses it there.
 When a later head fixed a finding the gate says an attest releases, first release it over the pass the gate names, then ask the gate again.
 This route is the session's own next step, before any hand-over to the Human: the `orchestration` skill's
 `references/review-rules.md` § Disposition actions makes the merge the Human's only as the last resort.
-Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-residuals`: full autonomy is on,
-and the review left findings, medium or lower at their peak, that only the Human or a fresh judge lets merge: residuals
-the table accepted, or, when `route.command` holds `--security`, security findings. At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest: the
-gate's `route` is `file-findings` only once the residuals stand. Ask the Human nothing.
+Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-residuals`: full autonomy is on, or the
+team's `github.autoMerge.allow` stands in for it on this route alone, and the review left findings, medium or lower at their peak, that only the Human or a fresh judge lets merge: residuals
+the table accepted, or, when `route.command` holds `--security`, security findings.
+At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest.
+The gate's `route` is `file-findings` only once the residuals stand, and only under full autonomy.
+Under the team's consent alone, a head at the round cap gets no `file-residuals` route, whatever the cap lists: it waits for the Human.
+Ask the Human nothing.
 Never from a subagent: the `findings-filed` rule refuses it there.
 
 - Run `route.command`, `aidrian pr file-residuals <n> --brief`, with `--security` when it has it, exactly as printed and as its own command. It reserves the head's one brief of that kind on the pull request, then prints `brief`
@@ -372,8 +375,8 @@ Never from a subagent: the `findings-filed` rule refuses it there.
   reason, and park the merge as a decision for the Human.
 - On `route` `await-bot` instead, run `route.command`, then ask the gate again: on a received review as at the cap.
 - Then ask `aidrian pr auto-merge <n> --check --json` again, and go on by its `route`: another
-  `file-residuals` is the other kind's, with a judge and an issue of its own, done the same way. At the cap, it is
-  `file-findings` next, and § At the cap: full autonomy files the findings follows.
+  `file-residuals` is the other kind's, with a judge and an issue of its own, done the same way. At the cap, under full
+  autonomy, it is `file-findings` next, and § At the cap: full autonomy files the findings follows.
 
 ## At the cap: a judge's waiver
 

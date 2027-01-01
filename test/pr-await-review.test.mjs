@@ -39,6 +39,7 @@ import {
   cardState,
 } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { ownComment } from '../plugins/aidrian/lib/forges/index.mjs';
 import { appendRow } from '../plugins/aidrian/lib/jsonl.mjs';
 import { inboxPath, lessons } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
@@ -423,7 +424,7 @@ const onPr42 = (n) => {
 };
 
 /** Fake forge: a scripted sequence of snapshots, plus a record of POSTs. */
-const fakeForge = (frames, { head = 'bbb', draft = false, created = T(0), headCommittedAt = T(1) } = {}) => {
+const fakeForge = (frames, { head = 'bbb', draft = false, created = T(0), headCommittedAt = T(1), viewer = () => 'session-bot' } = {}) => {
   let tick = 0;
   const posts = [];
   const frame = () => frames[Math.min(tick, frames.length - 1)];
@@ -431,6 +432,7 @@ const fakeForge = (frames, { head = 'bbb', draft = false, created = T(0), headCo
     posts,
     advance: () => { tick += 1; },
     repo: () => 'acme/notes',
+    viewer,
     change: () => ({ number: 42 }),
     postComment: (repo, n, body) => { posts.push({ p: `repos/${repo}/issues/${n}/comments`, fields: { body } }); return {}; },
     pull: (_repo, n) => (onPr42(n), { draft, created_at: created, head: { sha: frame().head ?? head, ref: 'feat', repo: { full_name: 'acme/notes' } } }),
@@ -1130,8 +1132,8 @@ test('a raised limit is recorded in the request and kept by later runs only unde
   const rounds = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, user: BOT, submitted_at: T(1), commit_id: 'aaa', state: 'COMMENTED' }));
   assert.ok(requestCommentBody('bbb', 15).includes('<!-- pr-await-review: max-rounds=15 -->'));
   assert.ok(!requestCommentBody('bbb', 3).includes('max-rounds'), 'the default is never recorded');
-  const raised = { user: { login: 'someone' }, created_at: T(1), body: requestCommentBody('aaa', 15) };
-  const quoted = { user: { login: 'someone' }, created_at: T(1), body: 'see `<!-- pr-await-review: max-rounds=99 -->`' };
+  const raised = { user: { login: 'someone' }, author_association: 'MEMBER', created_at: T(1), body: requestCommentBody('aaa', 15) };
+  const quoted = { user: { login: 'someone' }, author_association: 'MEMBER', created_at: T(1), body: 'see `<!-- pr-await-review: max-rounds=99 -->`' };
   assert.equal(recordedMaxRounds([raised, quoted]), 15, 'a marker outside a request raises nothing');
   assert.equal(recordedMaxRounds([]), null);
 
@@ -1149,11 +1151,55 @@ test('a raised limit is recorded in the request and kept by later runs only unde
   assert.ok(forge.posts[0].fields.body.includes('max-rounds=15'), 'the raised limit rides on every later request');
 });
 
+// #258: anyone can post a request with a marker on a public repository, so a recorded cap counts only from a request a
+// member or the session's own account posted (forges/index.mjs ownComment).
+test('a recorded cap counts only from a member`s or the session`s own request, under the Human`s override', async () => {
+  const rounds = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, user: BOT, submitted_at: T(1), commit_id: 'aaa', state: 'COMMENTED' }));
+  const request = (who, association, cap = 999) => ({ user: { login: who }, author_association: association, created_at: T(1), body: requestCommentBody('aaa', cap) });
+  const wait = async (comments, viewer) => {
+    const forge = fakeForge([{ reviews: rounds(12), issueComments: comments }], { head: 'bbb', viewer });
+    const r = await awaitReview({ pr: '42', repo: null, reviewer: DEFAULT_REVIEWER, request: true, keepRecordedCap: true, timeoutSec: 60, intervalSec: 60 }, { forge, ...clock() });
+    return r.recorded_cap_unread ? [r.status, forge.posts.length, r.recorded_cap_unread] : [r.status, forge.posts.length];
+  };
+  // An outsider's 999 raises nothing: the cap the run was given holds, and nothing is asked.
+  assert.deepEqual(await wait([request('mallory', 'NONE')]), ['round_limit', 0]);
+  // The session's own account, in another letter case, counts with no membership.
+  assert.deepEqual(await wait([request('Session-Bot', 'NONE', 15)]), ['timed_out', 1]);
+  // A login that cannot be read matches no one: a member's marker still counts, an outsider's does not.
+  const broken = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
+  // The result names the failed read, since the cap it reports may not be the one recorded.
+  assert.deepEqual(await wait([request('mallory', 'NONE')], broken), ['round_limit', 0, "the session's account login could not be read (gh: HTTP 403 Resource not accessible by integration)"]);
+  assert.deepEqual(await wait([request('amy', 'COLLABORATOR', 15)], broken), ['timed_out', 1], 'no comment needed the login, so nothing failed');
+  assert.deepEqual(await wait([request('mallory', 'NONE')], () => null), ['round_limit', 0, "the forge named no login for the session's account"]);
+});
+
+test('ownComment reads the login once, only for a comment no member wrote, and an empty or failed read matches no one', () => {
+  let calls = 0;
+  const counted = (login) => ownComment({ viewer: () => (calls += 1, login) });
+  const member = { user: { login: 'amy' }, author_association: 'OWNER', body: requestCommentBody('aaa', 15) };
+  const outsider = { user: { login: 'mallory' }, author_association: 'NONE', body: requestCommentBody('aaa', 20) };
+  assert.equal(recordedMaxRounds([member, member], counted('session-bot')), 15);
+  assert.equal(calls, 0, 'every marked request is a member`s: the login is never read');
+  const own = counted('session-bot');
+  assert.equal(recordedMaxRounds([member, outsider, outsider], own), 15);
+  assert.equal(calls, 1, 'read once for the predicate');
+  assert.equal(own.viewerFailure(), null);
+  const empty = ownComment({ viewer: () => '' });
+  assert.equal(empty({ user: { login: '' }, author_association: 'NONE' }), false, 'an empty login never matches an empty read');
+  assert.equal(empty({ user: { login: 'mallory' }, author_association: 'NONE' }), false);
+  assert.match(empty.viewerFailure(), /named no login/u);
+  const failed = ownComment({ viewer: () => { throw new Error('gh: HTTP 403'); } });
+  assert.equal(failed(outsider), false);
+  assert.equal(failed(member), true);
+  assert.match(failed.viewerFailure(), /could not be read \(gh: HTTP 403\)/u);
+  assert.equal(recordedMaxRounds([outsider]), null, 'with no predicate, only a member`s request counts');
+});
+
 // #235: an approved `--max-rounds 6` after an earlier request recorded 10 ran to 10. A run of `await-review --request` under
 // the Human's override, at the default cap of 3, on a pull request with `reviews` bot reviews and that recorded 10.
 async function underOverride(t, reviews, args) {
   const config = { github: { reviewer: DEFAULT_REVIEWER, maxReviewRounds: 3, reviewGate: { enabled: false } } };
-  const recorded = { user: { login: 'someone' }, created_at: T(1), body: requestCommentBody('aaa', 10) };
+  const recorded = { user: { login: 'someone' }, author_association: 'MEMBER', created_at: T(1), body: requestCommentBody('aaa', 10) };
   const log = t.mock.method(console, 'log', () => {});
   const rounds = Array.from({ length: reviews }, (_, i) => ({ id: i + 1, user: BOT, submitted_at: T(1), commit_id: 'aaa', state: 'COMMENTED' }));
   const forge = fakeForge([{ reviews: rounds, issueComments: [recorded] }], { head: 'bbb' });

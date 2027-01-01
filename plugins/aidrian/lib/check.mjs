@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { commandConfig, VERSION, versionFloorProblem } from './config.mjs';
+import { DEFAULTS } from './config-defaults.mjs';
 import { autoMergeConsent } from './config-local.mjs';
 import { place, scanDecisions } from './decisions-cli.mjs';
 import { decisionWarnings, escalateDocWarnings, lowerMode } from './decisions.mjs';
@@ -88,6 +89,9 @@ function checkoutWarnings(project, config) {
   const inside = insideCheckout(project, config, () => ({}));
   if (inside.problem && !inside.unread) warnings.push(inside.problem);
   // A machine opted in under a ceiling the team keeps closed merges nothing: a warning, since the local file is valid.
+  // A config.json that was not read (loadConfig's DEFAULTS itself: missing, not parsed, or of another version) says
+  // nothing the team allows or refuses, and its own error already names the failed read: no warning of the team's keys.
+  if (config === DEFAULTS) return warnings;
   if (project.localAutoMerge === 'on' && !config.github.autoMerge.allow) warnings.push('auto-merge is on locally but the team does not allow it');
   if (project.localUnattendedWaiver === 'on' && !config.github.unattendedWaiver.allow) warnings.push('unattended waiver is on locally but the team does not allow it');
   if (project.localFullAutonomy === 'on' && !config.autonomy.full.allow) warnings.push('full autonomy is on locally but the team does not allow it');

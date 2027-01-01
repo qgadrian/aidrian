@@ -763,7 +763,11 @@ facts measured in the page: horizontal overflow, text cut off by its box, and co
   ingested list survives it. The source is self-reported, an audit entry, not proof.
 - **Attach**: with `auto`, `aidrian pr review` uploads the images through the
   [gh-image](https://github.com/drogers0/gh-image) extension, with no confirmation, into one captures comment edited
-  in place. It uploads only images this capture wrote and listed, checked by hash and PNG signature, and each hash
+  in place: the first comment opening with the captures marker that a member (`OWNER`, `MEMBER`, or `COLLABORATOR`)
+  or the session's own account posted, the login compared in any letter case. Anyone can post a comment opening with
+  the marker, so any other is left alone, whatever its heading says, and a new captures comment is posted. A login
+  the forge cannot read counts only a member's, and when no member's is found the new captures comment and the visual
+  error of the review record say which read failed. It uploads only images this capture wrote and listed, checked by hash and PNG signature, and each hash
   once. The visibility is read at upload time, so a repository made public later stops uploading by itself, and the
   review summary shows the mode and the visibility. Without gh-image the images stay local and the review goes on.
 - `review.visual`, `login`, and `preview` are the base branch's, like the plan command: a pull request cannot switch
@@ -1459,7 +1463,10 @@ which the session writes into the body's Accepted residuals. It stays listed, on
 when a later head's reviewer returns it as already ruled or the pass only carries the ruling.
 A late low marked security, by its reviewer, by a pass the plan holds to the security reviewer, or by a twin since, is
 accepted all the same, so the review passes on it, but it holds auto-merge for the Human while a pass record holds it or
-a ruling on it, and no judge's waiver at the round cap stands for it ([config.md](config.md#when-it-is-on)).
+a ruling on it, and no judge's waiver at the round cap stands for it ([config.md](config.md#when-it-is-on)), unless
+[the security floor](config.md#the-security-floor) stands for it on the head: a fresh `security-engineer` judge's
+ruling and a follow-up issue, under full autonomy or, with it off, the team's `github.autoMerge.allow`
+([its consent](config.md#the-consent-of-the-residual-and-security-floors)).
 A row goes when the body's line lands before any ruling on it; once a pass holds a ruling on it the row stays,
 so a session skips it. A printed `accepted_by` adds nothing.
 A row is one per title and file, and `pass` is the first pass holding it. A carried row stays on later heads, because a
@@ -1514,7 +1521,11 @@ session's, give it.
 Auto-merge stays as strict as at the round cap, and every hold on a residual above `low` stays as it was. While a pass
 record holds a finding above `low` the table accepted, as its listing or as a repeat ruled on it or carried, not ended,
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
-judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
+judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)), unless [the residual
+floor](config.md#the-residual-floor) stands for it on the head: a `medium` at its peak, a fresh `product-manager`
+judge's acceptance and a follow-up issue, under full autonomy or, with it off, the team's `github.autoMerge.allow`
+([its consent](config.md#the-consent-of-the-residual-and-security-floors)). A `high` or `critical` one always waits.
+A `low` one lets it through.
 A review step that runs the pass again and returns nothing of it ends the hold of a listing. A ruling on it is weighed
 again on each later head by a pass whose files include the finding's, or a full pass with no file list (a delta pass
 covers only the files of its list, or any, that its range changed, and none when git cannot read that range), rather than carried:
@@ -2150,7 +2161,8 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   audit entry, not proof; except on a private repository read from inside the team, the posted copy leaves out `by`
   and `session` ([The posted copy](#the-posted-copy)). A record without the list has none. The
   [merge guard](hooks.md#merge-guard) takes one for a merge that names its head while every open finding stays low.
-- **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy),
+- **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy), or
+  for the residual and security kinds under [their consent](config.md#the-consent-of-the-residual-and-security-floors),
   each `{ kind, head, flows }` with the fields its kind adds, and bound to one head: `kind` is lowercase letters,
   digits, and dashes, and `flows` names flows by ids the review config accepts. Three floors write one in this release:
   `aidrian pr file-findings` appends the round cap's, `{ kind: "round-cap-filed", head, issue, url, findings, comment,

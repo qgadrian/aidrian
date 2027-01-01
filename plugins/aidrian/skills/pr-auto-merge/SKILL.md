@@ -32,7 +32,7 @@ The pull request: a number (`12` or `#12`) or a URL. None: the current branch's.
    with one exception, which comes before that stop: its `route`, the one field that says what a run does next. Never take a step from the words of `why` or `others`.
    The one step they may name is a release: when a later head fixed a finding the gate says an attest releases, first release it over
    the pass the gate names, as `../pr-review-loop/references/review-plan.md` says, then run this step again.
-   - `route.kind` is `file-residuals`: full autonomy may stand in for the Human on those residuals, or with `--security` in its command on security findings. Follow
+   - `route.kind` is `file-residuals`: full autonomy, or the team's auto-merge consent, may stand in for the Human on those residuals, or with `--security` in its command on security findings. Follow
      `../pr-review-loop/references/review-plan.md` § Full autonomy files the residuals, once, then run this step again: a `file-residuals` route of the other kind takes its own turn.
    - `route.kind` is `await-bot`: run `route.command`, which asks the review bot when no request covers the head and waits for it, then run this step again.
      When the wait ends without the bot's pass of the head, stop and report its status.

@@ -1005,6 +1005,8 @@ export function markProjects(mark) {
 // `elsewhere` is a boolean or a reader of one, called at most once and only where the machine's switch refuses.
 export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, pr = null, from = null, elsewhere = false }) {
   const refusing = refusingBranches(policies, base ?? policies.main, 'autoMerge');
+  // A config.json that does not parse reads as the defaults: the read failed, and that is never the team's refusal.
+  if (refusing.length && policies.unread) return `the team's github.autoMerge.allow could not be read (${policies.unread}), which a merge no Human asks for needs`;
   if (refusing.length) return `the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')}), which a merge no Human asks for needs`;
   const team = { ...policies.policy.github.autoMerge, allow: true };
   const local = mergeSwitch(home, team, from);

@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 // fails when the shared steps change, so an edit there cannot land without someone re-reading the body here.
 export const bodies = {
   'pr-auto-merge': { url: new URL('./skill-bodies/pr-auto-merge.md', import.meta.url),
-    shared: '479ef999794b0733fb022692c599ab0794f9782a4fe5c0d61b00f4bf59371e7d',
+    shared: '0447c314e348821673907d83ed6662b5002dd30525fbbffff5828a90f32a50f2',
     delivered: '18c23d9059263e13da17f59f8f494fe8cc3c4517e4b2ad1dc2359a42b93278d3' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
     shared: '2bd22f614ffea0f7e036d956d443424e021df4adef55754863800681a1b758fb',
@@ -39,8 +39,8 @@ export const bodies = {
     shared: 'f2f1e763a97c5727e11194e634028c45e189e39d58899bac06517f59a8267b21',
     delivered: '9608ac93bb12b5b99a98aef0a6c2ea6f16084a095a17a7887b59bd8df5520937' },
   autopilot: { url: new URL('./skill-bodies/autopilot.md', import.meta.url),
-    shared: '2514d4c5f2076c28e8b37ee8842388a32655241bd188688b711ee3a6b715c76d',
-    delivered: '98ce1b8034be6dec4bd11934cd16a882facacd207bf452411419ce601bfa9aa9' },
+    shared: 'ab163d7249a6c9eae45ff795379f069c9020dad7a95b18cb8b0bd702ac87fe82',
+    delivered: '1c1a70010365868aad884a67e29aa540d78d4131065e75672a36fee28c4c953e' },
 };
 
 // The description OpenCode shows in place of the shared one. A human-facing surface does render it, read back from the

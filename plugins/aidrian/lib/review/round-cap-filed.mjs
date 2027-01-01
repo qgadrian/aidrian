@@ -152,11 +152,15 @@ export const botOf = (policies, trail, head) => (unsetBot(policies) ? { kind: 'u
 // kind is one a wait may clear); or a sign-off of the Human's is
 // owed on that head, recomputed now from the trail's changed files and both branches' policies (waiver.mjs
 // signoffOwed), since the stand-in decides the round cap alone and never a sign-off. `signoffs` replaces the sign-off
-// store in tests. A read that fails is a problem too, never a throw.
-export function standInProblem({ state, head, base, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs = null }) {
+// store in tests. A read that fails is a problem too, never a throw. `consent`, given by the residual and security
+// stand-ins alone (full-autonomy.mjs residualConsent), takes full autonomy's place in that check; the round cap's
+// stand-in gives none, so it asks for full autonomy itself.
+export function standInProblem({ state, head, base, autonomy, consent = null, policies, trail, forge, repo, host, pr, prefix, signoffs = null }) {
   const moved = baseMovedProblem(trail, base);
   if (moved) return { problem: moved };
-  if (!autonomy?.on) return { problem: `full autonomy is off (${autonomy?.why ?? 'it was not read'})` };
+  if (consent) {
+    if (!consent.on) return { problem: consent.why };
+  } else if (!autonomy?.on) return { problem: `full autonomy is off (${autonomy?.why ?? 'it was not read'})` };
   const bot = botOf(policies, trail, head);
   if (bot) return { problem: `it never stands in for the review bot, and ${bot.why}`, bot };
   if (typeof prefix !== 'string') return { problem: 'the project\'s folder in the repository cannot be read, so the flows the Human signs off cannot be told' };
@@ -174,7 +178,7 @@ export function standInProblem({ state, head, base, autonomy, policies, trail, f
 // the review trail's comments, or, when the trail gives only its first page of them, read by its id through `forge`,
 // held to pull request `pr` of `repo`: a read that fails is `unread`, no stale filing. It stands only while its body is
 // still `posted`, the one the writer posted for this head, issue, and finding ids (commentBody, or the residual stand-in's
-// residual-filed.mjs residualComment), line endings aside; null when the entry cannot give it.
+// residual-filed.mjs residualComment, any of a list of them), line endings aside; null when the entry cannot give it.
 export function commentProblem({ trail, entry, posted, forge, repo, host, pr }) {
   let found = (Array.isArray(trail?.comments) ? trail.comments : []).find((comment) => String(comment?.id) === String(entry.comment));
   if (!found && trail?.commentsComplete === false && Number.isSafeInteger(entry.comment)) {
@@ -190,7 +194,7 @@ export function commentProblem({ trail, entry, posted, forge, repo, host, pr }) 
   const viewer = typeof trail.viewer === 'string' ? trail.viewer.toLowerCase() : null;
   if (!viewer || String(found.login ?? '').toLowerCase() !== viewer) return { problem: 'the comment that names the stand-in is not by the gh user' };
   const body = typeof found.body === 'string' ? found.body.replace(/\r\n/gu, '\n').trim() : '';
-  if (posted === null || body !== posted) return { problem: 'the comment that names the stand-in no longer says what was filed: this head, the issue, and every finding id the entry records' };
+  if (posted === null || ![posted].flat().includes(body)) return { problem: 'the comment that names the stand-in no longer says what was filed: this head, the issue, and every finding id the entry records' };
   return null;
 }
 

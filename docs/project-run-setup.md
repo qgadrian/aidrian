@@ -16,7 +16,7 @@ Supporting a nested project would move the session, its write guard, its sandbox
 or, under [full autonomy](config.md#the-continuation-start-floor), a background continuation takes it and reports what blocks.
 Every `blocker` line ends with `(setup: <repository>/blob/main/docs/project-run-setup.md#<section>)`, the section below
 that clears it, where `<repository>` is the plugin's repository as its manifest names it, so a project's checkout,
-which has no copy of this doc, still reaches it; the `ask labels` line ends so too. Fix each blocker, then run the
+which has no copy of this doc, still reaches it; the `ask tracker` and `ask labels` lines end so too. Fix each blocker, then run the
 preflight again; nothing starts until it prints none.
 The keys are in [Project run](config.md#project-run); how a start confines its session is
 [Project start](providers/claude-code.md#project-start) on Claude Code and [on Codex](providers/codex.md#project-start).
@@ -27,6 +27,7 @@ The keys are in [Project run](config.md#project-run); how a start confines its s
 | [Driver permission mode](#driver-permission-mode) | driver session | Claude Code | none: the start refuses |
 | [Trust the runs folder](#trust-the-runs-folder) | machine and project | Claude Code | `trust` |
 | [Forge token in the keychain](#forge-token-in-the-keychain) | machine and project | Claude Code | `access`, `note token` |
+| [The tracker connection](#the-tracker-connection) | machine | both | `ask tracker` |
 | [The decision label](#the-decision-label) | tracker team | both | `ask labels` |
 | [Recorded decisions](#recorded-decisions) | team once, then each issue before the run | both | `recorded-decision` of `init --check` |
 | [Local binding](#local-binding) | team | both | `note local-binding` |
@@ -204,6 +205,19 @@ such as a repository with no default branch, a list route that gives no list, or
 Each probe parses
 the answer in its own process and hands back only the fields the read needs. The writes are not probed, since a probe
 writes nothing.
+
+## The tracker connection
+
+A project run writes its issues through the tracker's own tools, such as Linear's `save_issue` and `save_comment`.
+Some Linear connections name their tools in PascalCase instead (`CreateIssue`, `UpdateIssue`, `PostComment`,
+`ListIssues`, `ListIssueLabels`), and a run cannot be driven through them: they name an issue by UUID, take a status
+as an object, move labels by delta, and list no statuses. The guard refuses a project run each of them, with that gap
+named ([Tracker](config.md#tracker)). The preflight cannot read the tracker itself, so for a tracker whose
+adapter lists such names it prints `ask tracker:`, which the driver answers from the tools its own connection
+offers. A connection missing either write tool the line names, `save_issue` or `save_comment` for Linear, is a
+blocker, and so is one that offers only the PascalCase tools. Connect the tracker's server that offers both of the
+run's write tools, or run the issues without a project run.
+Driving a project run through the PascalCase tools would take a separate redesign of how a run names, moves, and labels an issue.
 
 ## The decision label
 

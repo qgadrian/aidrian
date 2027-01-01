@@ -1177,7 +1177,9 @@ first one closed are security findings too; the twin match reads the finding ind
 a repository that is not private, unless [`review.publish.publicSecurity`](#publishing) is `"full"`, the posted record
 holds no file or line for a security finding, in its own entries, the index, or an extra round's looping and drifting evidence, and its residual
 row names it by id ([The record](#the-record)). The match errs toward withholding: a nearby finding under the same file
-can be read as a twin.
+can be read as a twin. A record posted to a repository that is not private holds no looping evidence entry at all,
+only the `looping` signal, each entry counted as withheld: an entry's rounds and match tie two findings together, and
+a body twin of a security finding is not itself marked, so it posts its own place in its round and pass.
 
 **Names on the pull request.** A reviewer, an agent, a stage, a pass id, and a flow and invariant pair are posted only
 where the plan or the config defines them: the plan note the step keeps, which holds every pass an engine plan of the
@@ -1455,8 +1457,11 @@ conditions the round meets:
   A round whose fix history has a head it cannot read measures only the fixes it can: the total is a lower bound.
 - **`looping`**, but only for a finding back at a spot already fixed, which is § Proportion's own wording: one an
   itemized round between its two sightings reported as gone. A finding every round since still reports never left; it
-  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. A round in
-  between whose findings are not itemized, such as one that passed, cannot say either way, so it raises nothing.
+  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. The rounds in
+  between are read without bodies, so a round whose only twin of the finding pairs [by body](#extra-rounds), under a
+  new id and title and more than 3 lines away, reads as having reported it gone, and the finding counts as back. A
+  round in between whose findings are not itemized, such as one that passed, cannot say either way, so it raises
+  nothing.
   `proportion.evidence.returned` lists the loops that count, each with its two rounds, file, and line.
 
 `converging` and `drifting` are reported and never raised.
@@ -1742,8 +1747,17 @@ The stop changes neither the cap nor the rules below: an extra round over a red 
      A review-bot answer with no inline comment counts one open finding, a floor, since it may hold more.
      A floor decides only what it proves: a floor at least the previous exact count is a red flag,
      an exact count under the previous floor converges, and anything else leaves the signal unknown.
-   - **looping**: a finding comes back after a fix, in the same file within 3 lines, or under the same title (its words of
-     four letters or more, without markup, in any order).
+   - **looping**: a finding comes back after a fix, in the same file within 3 lines, under the same title (its words of
+     four letters or more, without markup, in any order), or in the same file with the same body, so a finding reworded
+     at a moved line still loops. Two bodies are the same when each holds at least 6 distinct words of five letters or
+     more, and the words they share are at least 60% of the smaller body's. Each round keeps a finding's first 600
+     characters of body for this match, as its `excerpt`, never as its `body`, so a reader of the whole finding, such as
+     the security stand-in at the cap, takes the pass's report. The judge's copy of the round history leaves the excerpt
+     out, and no posted copy of the record holds it, since a text check over the cut alone can pass where the whole body
+     failed. A machine that builds on a copy fills the excerpt back from the same round of its own record, by the
+     finding's id and mint mark, so on another machine a round holds no excerpt, and the body match there pairs nothing. The body match reads the review step's own rounds
+     alone: the bot's rounds that `aidrian pr await-review --request` counts keep each inline comment's title and
+     place, never its body.
    - **drifting**: a finding after round 1 sits in a file the pull request did not change at its first round.
    - **bloating**: the fixes since round 1 added more than 50% of the lines of code (outside `review.nonBehaviour` files) the pull request first added, and more
      than 40 lines. A fix is how the pull request's own diff (each head against its merge base with the base branch)
@@ -2652,7 +2666,8 @@ that holds no text loosens no hold. A finding's `file` is kept only as a path of
 at the reviewed head, and its `line` only as a positive line number within that file; otherwise neither is recorded,
 the finding keeps its id, and the pass's `dropped` notes name the id, never the value. A check that cannot run, as on a
 checkout without the reviewed head, records neither. The looping signal at the [round cap](#extra-rounds) matches by
-id, by place, or by title where both titles are held, and its reason names the id, never the title.
+id, by place, by title where both titles are held, or by body in the same file in the review step's own rounds, and its
+reason names the id, never the title.
 
 A step marks the record as floored before it mints an id, and notes on `dispatched`, for each agent pass, its stage,
 whether the plan requires the security reviewer for it, the delta base its input named, and the ids it listed.
@@ -2694,7 +2709,8 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   holds no text for is never closed by omission, and a step that stops on an open, blocking finding with no text closes
   nothing.
 - *No reopening.* An id closed as `fixed` or `not_reported` is final: a finding reported after it, by id or by title and
-  file, is a new finding with a new id. The looping signal still ties the two, by place or by title.
+  file, is a new finding with a new id. The looping signal still ties the two, by place, by title, or, in the
+  review step's own rounds, by body.
 - *Closing range.* A closed entry gets `closed_in: { from, to }`, two full SHAs: `to` is the head of the result that
   closed it, and `from` the head that last recorded it open or accepted when that is an ancestor of `to`, else the
   merge base. A fix in a quiet push gets that push alone, and a rebased head gets a range git can show. An entry closed
@@ -2831,7 +2847,9 @@ which the review step alone writes, are kept from the comment.
   - *Private.* The machine builds on the copy, and keeps what its own record holds: a finding's text, place, and
     security mark by its id and mint mark together, an index entry's fields, its recording reviewer included, from its
     own index entry, and a string outside a finding by its entry's head and time. A closed entry takes no finding's body
-    or evidence. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
+    or evidence. A round's finding fills from the same round of this machine's record (its head and date) alone, so it
+    gets back its own excerpt, and a pass's finding never fills from a round. A looping evidence entry that a copy which
+    is not private left out never comes back. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
     A private copy still passes the text checks, and a slice's contracts and cross-slice notes post whole or not at
     all: a pass whose holds or not_affected verdict lost its evidence, or a slice that lost its report, and that this
     machine's own same-head result does not fill, is not counted as finished, so it runs again here. Missing verdict

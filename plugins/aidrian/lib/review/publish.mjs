@@ -404,7 +404,7 @@ function namesBy(state, names) {
 // line as any other finding's, and nothing more: no title, body, evidence, or reason, as for every finding there;
 // anything else withholds them on a reading that is not private (R5).
 // What stays on this machine on every repository never posts: an index entry's recording reviewer, the title of an
-// entry closed as fixed or not reported again, and the ids a dispatch note listed (Q2-A3).
+// entry closed as fixed or not reported again, the ids a dispatch note listed (Q2-A3), and a round finding's excerpt.
 export function postedCopy(record, post = {}) {
   const state = withoutEvidence(record);
   const checker = post.checker ?? plainChecker();
@@ -450,7 +450,14 @@ function withoutLocal(state) {
   // What stopped the review at the round cap, and the judge's agent id and recording session of each waiver, are this
   // machine's alone: auto-merge reads them here, never from a posted copy.
   if (isObject(view?.outcome)) delete view.outcome.cap;
-  for (const round of Array.isArray(view?.rounds) ? view.rounds : []) if (isObject(round)) delete round.cap;
+  for (const round of Array.isArray(view?.rounds) ? view.rounds : []) {
+    if (!isObject(round)) continue;
+    delete round.cap;
+    // A round finding's excerpt is a cut of its pass finding's body (run.mjs noteFindings), kept for the looping signal
+    // alone. A text check over the cut alone can pass where the whole body failed, when the cut splits a withheld
+    // phrase, so no copy posts it: this machine fills it back from its own round (fillWithheld).
+    for (const finding of Array.isArray(round.findings) ? round.findings : []) if (isObject(finding)) delete finding.excerpt;
+  }
   for (const entry of Array.isArray(view?.waivers) ? view.waivers : []) {
     if (!isObject(entry)) continue;
     delete entry.judge_id;
@@ -741,8 +748,8 @@ function allowlisted(state, post, counter) {
     }
     return out;
   };
-  // An extension's looping or drifting evidence entry: its file and line only when its id names a finding the
-  // projection does not read as security (J1).
+  // An extension's drifting evidence entry: its file and line only when its id names a finding the projection does not
+  // read as security (J1).
   const evidenceEntry = (head) => (source) => {
     if (!isObject(source)) return drop();
     const out = object(source, { round: int, earlier_round: int, id: findingId, match: word(new Set(['id', 'place', 'title'])), file: () => undefined, line: () => undefined, title: () => drop() });
@@ -792,7 +799,13 @@ function allowlisted(state, post, counter) {
         evidence: (evidence) => object(evidence, {
           converging: (each) => object(each, { round: int, open: int, previous_round: int, previous_open: int }),
           bloating: (each) => object(each, { fix_added: int, fix_added_all: int, original_added: int, limit: int }),
-          looping: list(evidenceEntry(head)),
+          // No looping entry posts here, each counted; the signal does. An entry's rounds and match tie two findings
+          // together, and when either is a security finding no filter of the entry can tell every way that ties the
+          // security finding's round to the other's file (R2-7 of pull request 1512).
+          looping: (value) => {
+            counter.n += Array.isArray(value) ? value.length : 1;
+            return undefined;
+          },
           drifting: list(evidenceEntry(head)),
         }),
       }),
@@ -963,25 +976,42 @@ function uniqueVerdicts(verdicts) {
 // filled from `local`, this machine's own record: a finding's title, body, evidence, reasons, file, line, and security
 // mark by its id and mint mark together (Q2-A2), and a string outside a finding by the entry's own key, with the head and
 // the date it holds. A finding whose mint mark differs from this machine's finding of that id, or that has none, gets
-// nothing, so a restarted record that reuses an id, or another machine that minted the same id, gets nothing either. An
+// nothing, so a restarted record that reuses an id, or another machine that minted the same id, gets nothing either. A
+// round's finding fills from the same round of `local` alone, and a pass's never from a round (R1-1, R2-6). An
 // index entry fills from this machine's index entry alone, so it gets back its local `reviewer`, and a closed entry
 // never takes a finding's body or evidence. The security mark is set when either copy holds it. A pass the checks left
 // incomplete, a verdict's evidence or a slice's report, is marked (`evidenceWithheld`, `notesWithheld`) so the review
 // step runs it again. Returns `remote`.
 export function fillWithheld(remote, local) {
   if (!isObject(remote) || !isObject(local)) return remote;
-  const mine = new Map();
-  for (const finding of recordedFindings(local)) {
-    if (!isFindingId(finding.id) || !isMint(finding.mint)) continue;
-    const key = `${finding.id}:${finding.mint}`;
-    if (!mine.has(key)) mine.set(key, finding);
+  // Two sources that never cross. A round finding fills from the same round of this machine's record alone (the same
+  // head and date), so it gets back its own excerpt; every other finding fills from this machine's pass results and
+  // index, never from a round, whose excerpt a pass would then post as its own.
+  const keyOf = (finding) => (isFindingId(finding?.id) && isMint(finding?.mint) ? `${finding.id}:${finding.mint}` : null);
+  const byKey = (findings) => {
+    const map = new Map();
+    for (const finding of findings) {
+      const key = keyOf(finding);
+      if (key && !map.has(key)) map.set(key, finding);
+    }
+    return map;
+  };
+  const listed = (findings) => (Array.isArray(findings) ? findings : []).filter(isObject);
+  const localRounds = listed(local.rounds);
+  const remoteRounds = listed(remote.rounds);
+  const mine = byKey(recordedFindings({ ...local, rounds: [] }));
+  const ownRound = new Map();
+  for (const round of remoteRounds) {
+    const same = localRounds.find((each) => sameHead(each.head, round.head) && each.at === round.at);
+    const theirs = byKey(listed(same?.findings));
+    for (const finding of listed(round.findings)) ownRound.set(finding, theirs.get(keyOf(finding)) ?? null);
   }
   const ownEntry = (entry) => {
     const own = isObject(local.index) && isFindingId(entry.id) ? local.index[entry.id] : null;
     return isObject(own) && isMint(entry.mint) && own.mint === entry.mint ? own : null;
   };
   const entries = new Set(Object.values(isObject(remote.index) ? remote.index : {}));
-  const ownFinding = (finding) => (isFindingId(finding.id) && isMint(finding.mint) ? mine.get(`${finding.id}:${finding.mint}`) : null);
+  const ownFinding = (finding) => (ownRound.has(finding) ? ownRound.get(finding) : keyOf(finding) ? mine.get(keyOf(finding)) : null);
   for (const finding of recordedFindings(remote)) {
     const own = entries.has(finding) ? ownEntry(finding) : ownFinding(finding);
     // A finding this machine never recorded is marked adopted, on this machine's record only (no posted copy keeps the

@@ -1815,6 +1815,18 @@ test('a round holding a blocking finding and a pre_existing one counts only the 
   assert.deepEqual([result.status, result.open[0].open, round.open, round.findings.map((each) => each.file)], ['fix_required', 1, 1, ['src/app.js']]);
 });
 
+test('a round finding keeps its body cut to 600 characters as its excerpt, never as its body, for the looping signal', async (t) => {
+  // process-proof: noteFindings is private to the review step, which writes the round record from a real pull request checkout.
+  const r = repo(t, { change: (write) => write('src/app.js', `export const app = 2;\n${'// pad\n'.repeat(29)}`) });
+  const long = `${'The remote is bound to the wrong repository. '.repeat(20)}`;
+  await r.step({ exec: async () => found({ ...finding, body: long }, { ...finding, line: 20, title: 'the name reads as a number', body: 'short' }) });
+  const round = readLocalState(r.project, 7).rounds.at(-1);
+  assert.ok(long.length > 600);
+  assert.deepEqual(round.findings.map((each) => each.excerpt), [long.slice(0, 600), 'short']);
+  // A reader of the whole finding, such as the stand-in's residual, takes a round finding's body first (R3-9).
+  assert.deepEqual(round.findings.map((each) => 'body' in each), [false, false]);
+});
+
 test('a counts-only attest over a kept list that leaves the outside finding out keeps the inside finding open on the next step', async (t) => {
   const flows = { booking: { files: ['src/booking/**'] } };
   // process-proof: the next step reads the kept list and the change from real commits after a counts-only attest.

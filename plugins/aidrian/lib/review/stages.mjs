@@ -3,7 +3,7 @@
 // reviewers. Every return goes through the step's outcome writers on `s`, which lib/review/run.mjs defines.
 
 import { markerFor } from '../review-gate.mjs';
-import { ANSWERED, keepsRecordedCap } from '../pr-await-review.mjs';
+import { ANSWERED, cleanBotAnswer, keepsRecordedCap } from '../pr-await-review.mjs';
 import { sameCommit } from './state.mjs';
 import { computeVerdict } from '../pr-checks.mjs';
 import { namesCheck } from '../check-names.mjs';
@@ -141,8 +141,7 @@ export async function runStages(s) {
   // `settled_finding` stay on it too: an answer held open is read again below, and the second is what the step reports (run.mjs finish).
   const recordBot = (pass, bot) => {
     // An approving review with no inline comment is clean too, as the bot history reads it (extension.mjs botRounds).
-    const approves = bot.signal?.kind === 'review' && bot.signal.state === 'APPROVED' && !(bot.signal.line_comments >= 1);
-    const clean = bot.signal?.kind === 'thumbs_up' || (bot.signal?.kind === 'comment' && bot.signal.clean === true) || approves;
+    const clean = cleanBotAnswer(bot.signal);
     const open = clean ? 0 : Math.max(1, bot.signal?.line_comments ?? 0);
     const holds = !clean && bot.signal?.holds_finding === true;
     // With no inline comment to count, the one open finding is a floor: the answer may hold more (extension.mjs signals).
@@ -232,9 +231,10 @@ export async function runStages(s) {
           // affects (findings.mjs execReading): one it accepts is recorded accepted, blocks nothing, and `residuals` names
           // it for the pull request body. cleanOutput (reviewers.mjs) already limits a reviewer's output to the schema's
           // keys; this strip is the step's own rule for any exec outcome, so the three these rules set are dropped first:
-          // a printed `state: 'fixed'` closes nothing.
+          // a printed `state: 'fixed'` closes nothing. So is a printed `pre_existing`: whether a finding lies outside the
+          // change is the step's to say (findings.mjs scopeFindings), from `s.ownPaths`.
           const securityPass = state.planNote?.passes?.[pass.id]?.security === true;
-          const list = outcome.findings.map(({ state: _state, disposition: _disposition, accepted_by: _acceptedBy, ...finding }) => execReading(finding, { round: state.rounds.length, table: dispositionTable, securityPass }));
+          const list = outcome.findings.map(({ state: _state, disposition: _disposition, accepted_by: _acceptedBy, pre_existing: _preExisting, ...finding }) => execReading(finding, { round: state.rounds.length, table: dispositionTable, securityPass }));
           // A finding the reviewer returned as already ruled (lib/review/settled.mjs) counts among the findings, never as
           // open, and stays on the record as `ruled`, which the summary comment lists and the next head reads as settled.
           // The carried rulings the pass was offered, an anchored residual's among them, stay as `carried` whether or not
@@ -243,12 +243,13 @@ export async function runStages(s) {
           const ruled = Array.isArray(outcome.ruled) ? outcome.ruled : [];
           const carried = withEndedWaivers(state, ruled, Array.isArray(outcome.carried) ? outcome.carried : []);
           // Every finding gets its id, its security mark, and its checked file and line from the one function that
-          // writes them (findings.mjs recordFindings), which stores the pass's result.
+          // writes them (findings.mjs recordFindings), which stores the pass's result. `exec` tells it from a counts-form
+          // attest, so a residual line of the body may accept its findings (settled.mjs acceptByBody).
           recordFindings(state, pass.id, {
-            head, reviewer: pass.reviewer, seconds, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, findings: list.length + ruled.length, open: list.filter(blocks).length, list, verdicts: outcome.verdicts,
+            head, exec: true, reviewer: pass.reviewer, seconds, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, findings: list.length + ruled.length, open: list.filter(blocks).length, list, verdicts: outcome.verdicts,
             ...(ruled.length ? { ruled } : {}), ...(carried.length ? { carried } : {}),
             ...(pass.role ? { contracts: outcome.contracts ?? [], cross_notes: outcome.cross_notes ?? [] } : {}), dropped: outcome.dropped,
-          }, { mint: state.floored === true, securityPass, paths: s.paths.at(head), listed: listed.get(pass.id), plan: planPasses(plan), stage: stage.name, reviewer: pass.reviewer, range: closingRange(root, s.base) });
+          }, { mint: state.floored === true, securityPass, paths: s.paths.at(head), listed: listed.get(pass.id), plan: planPasses(plan), stage: stage.name, reviewer: pass.reviewer, range: closingRange(root, s.base), changed: s.ownPaths });
           recorded = true;
         }
         const outOfQuota = outcomes.find(([, outcome]) => outcome.status === 'quota');

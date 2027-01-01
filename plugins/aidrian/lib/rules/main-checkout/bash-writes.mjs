@@ -40,7 +40,8 @@ const FOLDERS_LIMIT = 16;
 // `cds`, the directory changes before it on its line, inline shells' callers included, each
 // { from, to, program, shown }: `from` the folders before the change, `to` its folder token (null for none, `-`, `+N`,
 // or `popd`), and `shown` the change as a deny reason names it; and `via`, the folder tokens of each `env -C` or git
-// `-C` that moved the target after the last of them, in order.
+// `-C` that moved the target after the last of them, in order. A variable target also carries `quotedTilde`, the
+// lexer's mark of a quoted or escaped leading `~`.
 // By default a `cd` makes the shell's folder unknown, as bashTargets reads it. `followCd` follows each `cd` to a named
 // folder, and, since a `cd` that fails leaves the shell where it was, keeps the folders before it as well. `shells` also
 // reads the command line of each `sh -c` or `bash -c`, which, like a substitution, starts where its command runs.
@@ -92,7 +93,7 @@ export function bashWrites(command, cwd, { followCd = false, shells = false, she
     .map(({ token, place: { dirs, unsure, cds, via }, program }) => {
       const { dynamic } = token;
       const text = expandHome(token);
-      if (dynamic && /[$`]/u.test(text)) return { text, files: [], dirs, unsure, expansion: true, cds, via, program };
+      if (dynamic && /[$`]/u.test(text)) return { text, files: [], dirs, unsure, expansion: true, cds, via, program, quotedTilde: token.quotedTilde === true };
       if (dynamic) return { text, files: [], dirs, unsure, glob: true, cds, via, program };
       if (path.isAbsolute(text)) return { text, files: [text], unsure: false, cds, via, program };
       return { text, files: dirs.map((dir) => joinSpelled(dir, text)), unsure, cds, via, program };

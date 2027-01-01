@@ -10,7 +10,7 @@ import { stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { closingRange, findingsFile, shellQuote } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { listedTo, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
-import { emptyState, readLocalState, recordFile, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, readLocalState, recordFile, stateFromComment, summaryBody, summaryHeader, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { check as checkSignoff } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
 import { loadTable } from '../plugins/aidrian/lib/finding-disposition.mjs';
@@ -853,6 +853,201 @@ test('two writers: a record that lost the write that mapped a finding`s thread p
   assert.deepEqual(local.index['R1-1'].thread, { reviewId: 900, commentId: 1000 }, 'the write keeps the mapping it merged back');
   assert.deepEqual(Object.keys(local.index), ['R1-1']);
   assert.deepEqual(stateFromComment(summaryComment(r).body, 7).index['R1-1'].thread, { reviewId: 900, commentId: 1000 });
+});
+
+// A medium the table accepts on its reviewer's axes (findings.mjs execReading): `received`, until a security mark
+// ends the acceptance (findings.mjs holdUnacceptable).
+const contrivedFinding = { ...finding, title: 'cache key collides', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+// Marks R1-1 security in this machine's record file alone, in its index, as a write the step never read: the pass
+// results stay as they were, so the step's merge takes no pass, only the mark (state.mjs mergeIndex).
+function markIndexOnly(r) {
+  const file = recordFile(r.project, 7, 'o/r');
+  const record = JSON.parse(readFileSync(file, 'utf8'));
+  record.index['R1-1'].security = true;
+  Object.assign(record, { revision: record.revision + 1, updatedAt: new Date(Date.now() + 1000).toISOString() });
+  writeFileSync(file, JSON.stringify(record, null, 2));
+}
+// A clean merge of a new base commit into the pull request's branch, so the next step carries the review.
+function mergeBase(r) {
+  // process-proof: the base branch needs its own commit for the merge to be a two-parent merge.
+  r.git('switch', '-q', 'main');
+  r.write('src/lib.js', 'export const lib = 1;\n');
+  r.commit('on main');
+  // process-proof: the pull request's branch must be checked out again to take the merge.
+  r.git('switch', '-q', 'feat');
+  // process-proof: the carry reads git's remerge of a real two-parent merge commit.
+  r.git('merge', '-q', '--no-edit', 'main');
+}
+// The step after `marked`, which a mark made block again, saved as the retry: the record's outcome and the posted
+// copy's are that retry, never `received` beside the open finding, and the next step hands the finding back.
+async function retriedOnMark(r, marked, label) {
+  assert.deepEqual([marked.status, marked.retry_recommended, marked.recorded_meanwhile], ['incomplete', true, ['engine:codex-local']], label);
+  const local = readLocalState(r.project, 7);
+  assert.deepEqual([local.outcome.status, local.passes['engine:codex-local'].open, local.index['R1-1'].security], ['incomplete', 1, true], `${label}: no received outcome beside the open finding`);
+  assert.equal(stateFromComment(summaryComment(r).body, 7).outcome.status, 'incomplete', `${label}: the posted copy holds the retry too`);
+  const next = await r.step({ exec: async () => found(contrivedFinding) });
+  assert.equal(next.status, 'fix_required', `${label}: the next step decides on the marked record`);
+}
+
+test('a security mark merged in after the stages decided received makes the step the retry: from the posted copy, from this machine`s record, and on a clean merge', async (t) => {
+  // The posted copy another machine wrote while the reviewer ran marks the finding (run.mjs mergePosted).
+  // process-proof: the posted copy is the summary comment a real step wrote on a real head, and the mark reaches it between two steps.
+  const posted = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  inlineForge(posted);
+  assert.equal((await posted.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  posted.write('src/app.js', 'export const app = 3;\n');
+  posted.commit();
+  await retriedOnMark(posted, await posted.step({ exec: async () => {
+    const remote = readLocalState(posted.project, 7);
+    remote.index['R1-1'].security = true;
+    remote.revision += 3;
+    summaryComment(posted).body = summaryBody(remote, null, 'x', OPEN);
+    return found(contrivedFinding);
+  } }), 'the posted copy');
+
+  // Another write of this machine's record while the reviewer ran marks it in the index alone (run.mjs settle).
+  // process-proof: the index-only mark is a second write of this machine's record file on disk, which the step reads back under its lock.
+  const local = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await local.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  local.write('src/app.js', 'export const app = 3;\n');
+  local.commit();
+  await retriedOnMark(local, await local.step({ exec: async () => (markIndexOnly(local), found(contrivedFinding)) }), 'this machine`s record');
+
+  // A clean merge from the base branch carries the review, and the same write lands after its carry check (step.mjs).
+  // process-proof: a clean merge carries a review only when git's own merge of a real base commit changes nothing, marked locally.
+  const merged = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await merged.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  mergeBase(merged);
+  const { pull } = merged.forge;
+  merged.forge.pull = (...args) => (markIndexOnly(merged), pull(...args));
+  // With no summary to refresh, the carry posts a new one, whose header names the status the step saved.
+  merged.comments.splice(merged.comments.indexOf(summaryComment(merged)), 1);
+  const carried = await merged.step({ exec: () => assert.fail('no reviewer runs on a carried review') });
+  merged.forge.pull = pull;
+  assert.equal(summaryComment(merged).body.split('\n').find((line) => line.startsWith('### ')), summaryHeader('incomplete'), 'the posted summary says the retry, not received');
+  await retriedOnMark(merged, carried, 'a clean merge');
+
+  // A clean merge again, and the mark is another machine's write of the posted copy after the step read the pull
+  // request's comments: the carry reads the posted index again before it settles (run.mjs mergePosted).
+  // process-proof: a clean merge whose mark is another machine's posted copy needs a real reviewed head and a real base to merge.
+  const mergedPosted = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  inlineForge(mergedPosted);
+  assert.equal((await mergedPosted.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  mergeBase(mergedPosted);
+  const postedPull = mergedPosted.forge.pull;
+  mergedPosted.forge.pull = (...args) => {
+    const remote = readLocalState(mergedPosted.project, 7);
+    remote.index['R1-1'].security = true;
+    remote.revision += 3;
+    summaryComment(mergedPosted).body = summaryBody(remote, null, 'x', OPEN);
+    return postedPull(...args);
+  };
+  const carriedPosted = await mergedPosted.step({ exec: () => assert.fail('no reviewer runs on a carried review') });
+  mergedPosted.forge.pull = postedPull;
+  assert.equal(stateFromComment(summaryComment(mergedPosted).body, 7).index['R1-1'].security, true, 'the carry`s write of the posted copy keeps the mark');
+  await retriedOnMark(mergedPosted, carriedPosted, 'a clean merge, marked in the posted copy');
+});
+
+test('a security mark merged in during a step that reuses a pass result from an earlier head makes the step the retry: index only, and from the posted copy', async (t) => {
+  // An empty commit: the pass's result on the earlier head is reused (step.mjs resultFor), and no reviewer runs. The
+  // mark lands after the step read the record, so the reused result, whose count it raises, is one resultFor would
+  // no longer reuse.
+  const reusedThenMarked = async (r, mark, label) => {
+    assert.equal((await r.step({ exec: async () => found(contrivedFinding) })).status, 'received', label);
+    // process-proof: a new head with no change is what makes the step reuse the earlier head's pass result under its bounded delta.
+    r.git('commit', '-q', '--allow-empty', '-m', 'empty');
+    const { pull } = r.forge;
+    r.forge.pull = (...args) => (mark(), pull(...args));
+    const step = await r.step({ exec: () => assert.fail(`${label}: the earlier head's result is reused`) });
+    r.forge.pull = pull;
+    await retriedOnMark(r, step, label);
+  };
+  // process-proof: the reused result needs a real reviewed head, and the index-only mark a real record file on disk.
+  const local = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  await reusedThenMarked(local, () => markIndexOnly(local), 'index only');
+  // process-proof: the reused result needs a real reviewed head, and the posted mark a real summary comment that step wrote.
+  const posted = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  inlineForge(posted);
+  await reusedThenMarked(posted, () => {
+    const remote = readLocalState(posted.project, 7);
+    remote.index['R1-1'].security = true;
+    remote.revision += 3;
+    summaryComment(posted).body = summaryBody(remote, null, 'x', OPEN);
+  }, 'the posted copy');
+});
+
+// ---- The tail of a finished step (run.mjs closeOut), shared by the clean-merge carry ----
+
+// Another machine's write of the posted copy that marks R1-1 security, after this step read the pull request.
+function markPosted(r) {
+  const remote = readLocalState(r.project, 7);
+  remote.index['R1-1'].security = true;
+  remote.revision += 3;
+  summaryComment(r).body = summaryBody(remote, null, 'x', OPEN);
+}
+// The contrived medium at the medium finding's place: the same finding, which the table now accepts.
+const acceptedMedium = { ...mediumFinding, likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+
+test('the tail with inline posting off reads the posted copy again, and takes in its security mark', async (t) => {
+  // process-proof: the posted copy is the summary comment a real step wrote on a real head, under the default publish settings.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  await retriedOnMark(r, await r.step({ exec: async () => (markPosted(r), found(contrivedFinding)) }), 'inline off');
+});
+
+test('the tail whose read of the posted copy fails keeps the posted record, and saves the retry, not received', async (t) => {
+  // process-proof: the kept record is the summary comment a real step wrote on a real head.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: async () => found(contrivedFinding) })).status, 'received');
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  const before = summaryComment(r).body;
+  const { conversationComments } = r.forge;
+  const step = await r.step({ exec: async () => {
+    r.forge.conversationComments = () => { throw new Error('HTTP 502'); };
+    return found(contrivedFinding);
+  } });
+  r.forge.conversationComments = conversationComments;
+  assert.deepEqual([step.status, step.retry_recommended], ['incomplete', true]);
+  assert.match(step.summary_error, /the posted review record could not be read again before the publish \(HTTP 502\)/u);
+  assert.match(step.reason, /could not be read again/u);
+  assert.equal(summaryComment(r).body, before, 'the posted record is left as it was');
+  assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete', 'this machine`s merge guard reads no received');
+});
+
+test('a clean-merge carry that takes in a security mark deletes the existing public comment with the finding`s text', async (t) => {
+  // process-proof: the carry needs a real reviewed head, a real base to merge, and the comment a real step posted.
+  const r = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  const posts = inlineForge(r);
+  r.forge.visibility = () => 'PUBLIC';
+  assert.deepEqual((await r.step({ exec: async () => found(mediumFinding) })).inline_review.threads, ['R1-1']);
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  assert.equal((await r.step({ exec: async () => found(acceptedMedium) })).status, 'received');
+  assert.ok(posts.reviewComments.some((each) => each.id === 1000 && each.body.includes('It should stay 1.')), 'the public comment holds the text');
+  mergeBase(r);
+  const { pull } = r.forge;
+  r.forge.pull = (...args) => (markPosted(r), pull(...args));
+  const carried = await r.step({ exec: () => assert.fail('no reviewer runs on a carried review') });
+  r.forge.pull = pull;
+  assert.ok((carried.comment_deletes?.deleted ?? []).some((each) => each.finding === 'R1-1' && each.id === 1000), JSON.stringify(carried.comment_deletes));
+  assert.ok(!posts.reviewComments.some((each) => each.body.includes('It should stay 1.')), 'no comment with the text is left on the pull request');
+});
+
+test('a finding a security mark opens again in the tail is not answered as accepted on its thread', async (t) => {
+  // process-proof: the thread is the one a real step posted, and the mark reaches the posted copy while the next step runs.
+  const r = repo(t, { baseConfig: INLINE, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  const posts = inlineForge(r);
+  assert.deepEqual((await r.step({ exec: async () => found(mediumFinding) })).inline_review.threads, ['R1-1']);
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit();
+  const step = await r.step({ exec: async () => (markPosted(r), found(acceptedMedium)) });
+  assert.notEqual(step.status, 'received');
+  assert.ok(!(step.replies?.replied ?? []).includes('R1-1'), JSON.stringify(step.replies));
+  assert.ok(!posts.reviewComments.some((each) => each.in_reply_to_id === 1000), 'no acceptance reply on the thread');
+  assert.equal(readLocalState(r.project, 7).index['R1-1'].state, 'open');
 });
 
 test('two writers: a comment another write posts after the step read the marked posts, merged in and marked security, is read and deleted, not called gone', async (t) => {

@@ -58,8 +58,8 @@ export function readThreads(forge, repo, n, roots) {
 // Answers each finding's thread (review.publish.replies, with inline on). `s` is the step context (lib/review/step.mjs),
 // with `deletes`, the step's deleteOwn result, and `viewer`, its one read of the forge's current user.
 // - A closed finding (fixed, not reported again, or accepted) gets one reply, the marker line and the attribution line,
-//   then `Fixed in <compare link>.`, `Not reported again in <compare link>.`, or `Accepted as <disposition>.`
-//   (publish.mjs replyLines), checked by the text checks and escaped as every post is (R3), and no reviewer text. Then
+//   then `Fixed in <compare link>.`, `Not reported again in <compare link>.`, `Outside this pull request's change.` for
+//   one accepted as outside the change (findings.mjs isOutside), or `Accepted as <disposition>.` (publish.mjs replyLines), checked by the text checks and escaped as every post is (R3), and no reviewer text. Then
 //   the thread is resolved, when nobody else has replied in it (R8). The entry's thread records `replied` and the
 //   reply's `replyId`, and `resolved`, each only once its own forge call succeeded (A5), and the reply joins the step's
 //   read of the marked posts. One a step could not answer is tried again by the next.

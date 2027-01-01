@@ -207,12 +207,13 @@ export function resolvedPath(file) {
 const EXPANDED = Object.freeze(['HOME', 'XDG_CONFIG_HOME', 'ZDOTDIR', 'TMPDIR']);
 
 // `text` with each of EXPANDED expanded from `env`, an absolute value alone, unless the command `command` sets that
-// variable itself; a leading `~` is the home folder `env` names. The rest is kept as spelled.
-export function expandKnown(text, env, command) {
+// variable itself; a leading `~` is the home folder `env` names, unless `home` is false, as for a word whose `~` the
+// lexer marks quoted (shell-lex.mjs quotedTilde). The rest is kept as spelled.
+export function expandKnown(text, env, command, { home = true } = {}) {
   const sets = (name) => new RegExp(String.raw`(?<![\w$])${name}\+?=|\b(?:export|unset|declare|typeset|local|readonly|read)\b[^;&|\n]*\b${name}\b`, 'u').test(command);
   const value = (name) => (EXPANDED.includes(name) && typeof env[name] === 'string' && path.isAbsolute(env[name]) && !sets(name) ? env[name] : null);
   const out = text.replace(/\$\{(\w+)\}|\$(\w+)/gu, (whole, braced, bare) => value(braced ?? bare) ?? whole);
-  return /^~(?=\/|$)/u.test(out) && value('HOME') ? `${value('HOME')}${out.slice(1)}` : out;
+  return home && /^~(?=\/|$)/u.test(out) && value('HOME') ? `${value('HOME')}${out.slice(1)}` : out;
 }
 
 // The path `text` from the folder `dir` as a command or a tool spells it, with no `..` folded away: `text` itself when it

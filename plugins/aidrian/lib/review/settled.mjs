@@ -9,7 +9,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, flagged, holdsMerge, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, TABLE_ACCEPTED } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, flagged, holdsMerge, isFindingId, isOutside, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, TABLE_ACCEPTED } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -156,15 +156,17 @@ export function residualTexts(body, section) {
 // The same finding's key across passes: its title and its file.
 export const where = (finding) => JSON.stringify([trim(finding.title), trim(finding.file)]);
 
-// Marks, on every result `aidrian pr attest` recorded with its findings one by one, each finding a reviewer recorded as
-// accepted that the table rates fix_now (findings.mjs bodyAcceptable) as accepted by the body (BODY_ACCEPTED) while a
+// Marks, on every result recorded with its findings one by one, by `aidrian pr attest --findings-file` (`itemized`) or
+// from an exec reviewer by the step (`exec`), each finding a body line may accept (findings.mjs bodyAcceptable: one a
+// reviewer recorded as accepted that the table rates fix_now, or an uncited dropped low) as accepted by the body
+// (BODY_ACCEPTED) while a
 // line of the body's residuals section `section` names it, as a pass reads a residual line (namedBy, over the record's
 // raised findings, every item read, past MAX_RESIDUALS too), and takes the mark off once none does. When `inside()` is
 // false, a pull request from outside, no line accepts anything; it is asked only once a finding could be accepted. Each
 // line is resolved once, into the title-and-file keys it names. Each changed result's `open` follows, and an index entry
 // keeps the mark only while a pass's list holds its finding with it, so a finding a later result left out loses it.
 // Returns the ids of the passes whose results changed. The step runs it before any result is read, so the body it reads
-// on that step decides.
+// on that step decides. A counts-form attest's result, which has neither key, keeps the list it kept and its own count.
 export function acceptByBody(state, body, section, { inside = () => true } = {}) {
   let keys = null;
   const named = (finding) => {
@@ -179,7 +181,7 @@ export function acceptByBody(state, body, section, { inside = () => true } = {})
   const changed = [];
   const passes = Object.entries(isObject(state?.passes) ? state.passes : {});
   for (const [id, result] of passes) {
-    if (!isObject(result) || result.itemized !== true || !Array.isArray(result.list)) continue;
+    if (!isObject(result) || (result.itemized !== true && result.exec !== true) || !Array.isArray(result.list)) continue;
     let moved = false;
     for (const finding of result.list.filter(isObject)) {
       const accepts = named(finding);
@@ -546,4 +548,17 @@ export function ruledLines(state) {
     ];
   });
   return lines.length ? ['', RULED_HEADING, ...lines] : [];
+}
+
+export const PRE_EXISTING_HEADING = '**Outside this change (not counted):**';
+
+// The summary comment's lines on the findings each pass holds outside the pull request's own change (`pre_existing`,
+// findings.mjs scopeFindings), read from the posted copy as ruledLines reads it: a blank line, the heading, then per pass
+// one line with their count, and each one's title, file, and severity; nothing when no pass holds one.
+export function preExistingLines(state) {
+  const lines = Object.entries(state?.passes ?? {}).flatMap(([id, result]) => {
+    const outside = (Array.isArray(result?.list) ? result.list : []).filter(isOutside);
+    return outside.length ? [passLine(id, result, 'outside this change, never counted open', outside, (each) => `${named(each, 'title')} (${fileOf(each)}, ${severityOf(each.severity) ?? 'unknown severity'})`)] : [];
+  });
+  return lines.length ? ['', PRE_EXISTING_HEADING, ...lines] : [];
 }

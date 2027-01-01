@@ -4,7 +4,8 @@
 //   1. The policy is the base branch's: `github.extraRounds` ("off", "ask", "auto") and `github.maxExtraRounds`, the hard
 //      ceiling on grants. "off", or the ceiling reached, is round_limit as before.
 //   2. Mechanical signals from the round history, computed here: converging (fewer open findings than the round before),
-//      looping (a finding back at the same place or under the same title after a fix), drifting (a finding outside the
+//      looping (a finding back at the same place or under the same title after a fix, or in the same file with the
+//      same body words), drifting (a finding outside the
 //      files the pull request first changed), bloating (fix commits adding more than BLOAT_PERCENT of the pull request's
 //      first diff, counting code only: docs and other prose files that review.nonBehaviour lists add no bloat).
 //      A red flag is no dead end: it goes to the judge as evidence, and an extra round over it needs the Human.
@@ -430,9 +431,11 @@ function noteUnreviewed(entry, last, head) {
   return { head, from: last.head, fix: last.reviewed_fix ?? last.fix ?? null };
 }
 
+// The judge's copy of a round: its findings without their body excerpts, which only the looping signal reads, so the judge's
+// input does not grow.
 const trimRound = (round) => ({
   ...round,
-  findings: Array.isArray(round.findings) ? round.findings.slice(0, MAX_FINDINGS) : null,
+  findings: Array.isArray(round.findings) ? round.findings.slice(0, MAX_FINDINGS).map(({ excerpt, ...rest }) => rest) : null,
   ...(Array.isArray(round.findings) && round.findings.length > MAX_FINDINGS ? { findings_cut: round.findings.length - MAX_FINDINGS } : {}),
 });
 

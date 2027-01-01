@@ -78,8 +78,8 @@ export function settledMatch(finding, value, settled) {
   return { entry: null, note: `names an accepted residual, which settles only a ${RESIDUAL_CAP} finding ${quoted}` };
 }
 
-// The `accepted_by` of a fix_now finding a reviewer recorded as accepted that a residual line of the pull request body
-// names: only the review step sets it, from the body it reads (settled.mjs acceptByBody), and clears it once the body
+// The `accepted_by` of a finding a residual line of the pull request body names and may accept (bodyAcceptable): a
+// fix_now one a reviewer recorded as accepted, or an uncited dropped low (droppedLow). Only the review step sets it, from the body it reads (settled.mjs acceptByBody), and clears it once the body
 // drops the line. A findings file or a reviewer's output never gives it.
 export const BODY_ACCEPTED = 'residual';
 
@@ -94,12 +94,22 @@ export const TABLE_ACCEPTED = 'table';
 export const waivable = (finding) => isObject(finding) && severityOf(finding.severity) !== null && noHigher(finding.severity, PRIOR_CAP)
   && !securitySeverity(finding.severity) && !flagged(finding.security);
 
-// Whether a finding is one a body's residual line may accept: recorded as accepted by its reviewer, rated fix_now by the
-// table, and waivable. A finding with no axes yet (needs_axis) is classified first; a high, critical, or security one is fixed.
-export const bodyAcceptable = (finding) => isObject(finding) && finding.state === 'accepted' && finding.disposition === 'fix_now' && waivable(finding);
+// Whether a finding is an uncited dropped low: of low severity, citing no rule, not fixed, and given drop_unless_cited
+// by its stored disposition (a findings file's, which folds in `cites` and the round), or else by the table on its
+// reviewer's own axes (an exec reviewer's, tableReading, read with no round). One with no axes has no reading, so it is none.
+export const droppedLow = (finding) => isObject(finding) && severityOf(finding.severity) === 'low'
+  && !(typeof finding.cites === 'string' && finding.cites.trim() !== '') && finding.state !== 'fixed'
+  && (typeof finding.disposition === 'string' ? finding.disposition : tableReading(finding)) === 'drop_unless_cited';
+
+// Whether a finding is one a body's residual line may accept, when waivable: one its reviewer recorded as accepted that
+// the table rates fix_now, or an uncited dropped low (droppedLow), open or accepted, an exec reviewer's included. A
+// finding with no axes yet (needs_axis) is classified first; a high, critical, or security one, and an open fix_now, is fixed.
+export const bodyAcceptable = (finding) => isObject(finding) && waivable(finding)
+  && ((finding.state === 'accepted' && finding.disposition === 'fix_now') || droppedLow(finding));
 
 // The dispositions of the table that close an exec reviewer's finding on its own axes with no fix. drop_unless_cited is
-// not one: it is a low finding's, which blocks until the late-round rule takes it, as one with no axes does.
+// not one: it is a low finding's, which blocks until the late-round rule takes it, or a residual line of the body names
+// it (bodyAcceptable), as one with no axes does until it is classified.
 const TABLE_ACCEPTS = new Set(['accepted_residual', 'acceptable_as_is']);
 
 // The disposition the table gives a finding on its reviewer's own likelihood, affects, and cost, read as a bot finding of
@@ -145,10 +155,13 @@ export function execReading(finding, { round, table = loadTable(), securityPass 
 // that cannot be accepted, unless the step found a residual line of the body that accepts it (BODY_ACCEPTED). One the
 // table accepted on its reviewer's axes (TABLE_ACCEPTED) blocks again once it is no longer waivable, such as one a
 // security twin marked since. One that repeats a settled finding never does: `already_ruled` survives parseFindings
-// only when it names an entry of the settled list and the finding's own disposition can be accepted (ruling).
+// only when it names an entry of the settled list and the finding's own disposition can be accepted (ruling). Nor does
+// one outside the pull request's own change (isOutside: `pre_existing`, which scopeFindings alone sets, on a finding
+// that does not stay blocking anywhere, so a mark or a fix_now a later write gives blocks at once).
 export function blocks(finding) {
   if (typeof finding.already_ruled === 'string' && finding.already_ruled.trim() !== '') return false;
   if (finding.state === 'fixed') return false;
+  if (isOutside(finding)) return false;
   if (finding.accepted_by === BODY_ACCEPTED && bodyAcceptable(finding)) return false;
   if (finding.accepted_by === TABLE_ACCEPTED && !waivable(finding)) return true;
   if (!ACCEPTABLE.has(finding.disposition)) return true;
@@ -284,21 +297,113 @@ export const securitySeverity = (severity) => SECURITY_SEVERITIES.has(severityOf
 // A finding that seeds the stored mark: marked already, or critical or high.
 const securitySeed = (finding) => finding.security === true || securitySeverity(finding.severity);
 
+// Whether a recorded finding lies outside the pull request's own change (docs/review.md#findings-outside-the-change): it
+// names a file, which recordResult kept only as a path git tracks at the reviewed head, so in git's root-relative form;
+// `changed` is the Set of the files of the change against the current base, read from commits; and the file is not in
+// it. A fixed finding, one with no file, and one that stays blocking anywhere (staysBlocking) never is, nor is any
+// finding when `changed` is no Set, as when the read failed: every doubt keeps the finding open.
+export const outsideChange = (finding, changed) => changed instanceof Set && isObject(finding) && finding.state !== 'fixed'
+  && typeof finding.file === 'string' && finding.file !== '' && !changed.has(finding.file)
+  && !staysBlocking(finding);
+
+// A security finding: marked security, or rated critical or high.
+const securityFinding = (finding) => flagged(finding.security) || securitySeverity(finding.severity);
+
+// The dispositions that keep a medium-or-higher finding blocking outside the change: one the table says to fix, and one
+// not rated yet (needs_axis), since every doubt keeps a finding open.
+const HELD_DISPOSITIONS = new Set(['fix_now', 'needs_axis']);
+
+// Whether a finding's disposition keeps it blocking at medium or higher: held (HELD_DISPOSITIONS), or none at all, as an
+// exec reviewer's finding the table did not accept is stored (execReading), read as not rated.
+const heldDisposition = (disposition) => typeof disposition !== 'string' || HELD_DISPOSITIONS.has(disposition);
+
+// A finding that stays blocking wherever its file is: a security finding, or one of medium severity or higher that the
+// table says to fix or has not rated (heldDisposition). Only a low finding, or a medium one the table rated and does
+// not say to fix, may lie outside the change.
+const staysBlocking = (finding) => securityFinding(finding)
+  || (heldDisposition(finding.disposition) && noHigher('medium', finding.severity));
+
+// Whether a recorded finding, or an index entry, reads as outside the pull request's own change: flagged `pre_existing`
+// and not one that stays blocking. A mark or a disposition can arrive after the classifier ran, as a security twin's
+// (tieTwins) or a later round's reading (rereadAt) does, and such a finding blocks from that write on, whatever its flag
+// says, until the next step's scopeFindings takes it off.
+export const isOutside = (finding) => isObject(finding) && finding.pre_existing === true && !staysBlocking(finding);
+
+// The one place `pre_existing` is set or cleared: on each finding of `result.list` that outsideChange names it is set,
+// and on every other one it is taken off. The result's `open` moves by the change in how many block, never by a recount,
+// so a count attested over a kept list keeps its meaning, and never below the listed findings that block (boundOpen).
+// A result with no list, such as the bot's, is left as it is. Returns whether any finding changed.
+export function scopeFindings(result, changed) {
+  if (!isObject(result) || !Array.isArray(result.list)) return false;
+  let moved = false;
+  let delta = 0;
+  for (const finding of result.list) {
+    if (!isObject(finding)) continue;
+    const outside = outsideChange(finding, changed);
+    if (outside ? finding.pre_existing === true : !Object.hasOwn(finding, 'pre_existing')) continue;
+    const before = blocks(finding);
+    if (outside) finding.pre_existing = true;
+    else delete finding.pre_existing;
+    delta += Number(blocks(finding)) - Number(before);
+    moved = true;
+  }
+  if (delta !== 0 && Number.isInteger(result.open)) result.open = Math.max(0, result.open + delta);
+  if (moved) boundOpen(result);
+  return moved;
+}
+
+// Raises `result.open` to the listed findings that block. Its callers call it only on a result whose list holds or held
+// a `pre_existing` finding, so any other result's count is left as it is. The delta scopeFindings applies is not idempotent by itself: an
+// attest that gives counts alone over a kept list (record.mjs) may already leave the outside finding out, and the flag,
+// which that write drops, is set again by the next step, which subtracts it a second time; a finding that gains the
+// security mark after it was flagged blocks again, and its subtraction is never undone by a delta. The listed blockers
+// are the floor in both cases, so a finding inside the change never reads as not open. Returns whether it raised it.
+function boundOpen(result) {
+  if (!isObject(result) || !Array.isArray(result.list) || !Number.isInteger(result.open)) return false;
+  const floor = result.list.filter(isObject).filter(blocks).length;
+  if (result.open >= floor) return false;
+  result.open = floor;
+  return true;
+}
+
 // Two findings this many lines apart in one file are at the same place, as split reviews dedupe them.
 export const NEAR_LINES = 3;
 
-// A finding's title as words: no markup, badges, links, or case, words of four letters or more, sorted. Two titles that
-// differ only in wording order or markup are the same title.
-export function normalizeTitle(title) {
-  if (typeof title !== 'string') return '';
-  const plain = title
+// A text's distinct words of at least `shortest` letters: no markup, badges, links, or case.
+function termsOf(text, shortest) {
+  if (typeof text !== 'string') return new Set();
+  const plain = text
     .replace(/!\[[^\]]*\]\([^)]*\)/gu, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')
     .replace(/<[^>]*>/gu, ' ')
     .toLowerCase()
     .replace(/[^\p{L}\p{N} ]+/gu, ' ');
-  return [...new Set(plain.split(/\s+/u).filter((word) => word.length > 3))].sort().join(' ');
+  return new Set(plain.split(/\s+/u).filter((word) => word.length >= shortest));
 }
+
+// A finding's title as words: no markup, badges, links, or case, words of four letters or more, sorted. Two titles that
+// differ only in wording order or markup are the same title.
+export function normalizeTitle(title) {
+  return [...termsOf(title, 4)].sort().join(' ');
+}
+
+// Two bodies say the same thing when, in one file, each body's `excerpt`, which a round keeps (run.mjs noteFindings),
+// holds at least BODY_MIN_TERMS distinct words of BODY_SHORTEST letters or more, and the words they share are at least
+// BODY_SHARE of the smaller excerpt's. Words under five letters
+// ("this", "that", "when") would inflate the overlap; a body of a line or two matches nothing. A word counts its letters
+// alone, so ids and numbers two unrelated reports both list ("12345") never pair them.
+const BODY_SHORTEST = 5;
+const BODY_MIN_TERMS = 6;
+const BODY_SHARE = 0.6;
+const bodyTerms = (text) => new Set([...termsOf(text, BODY_SHORTEST)].filter((word) => word.replace(/\P{L}+/gu, '').length >= BODY_SHORTEST));
+const sameBody = (a, b) => {
+  if (typeof a.file !== 'string' || a.file === '' || a.file !== b.file || typeof a.excerpt !== 'string' || typeof b.excerpt !== 'string') return false;
+  const ours = bodyTerms(a.excerpt);
+  const theirs = bodyTerms(b.excerpt);
+  if (ours.size < BODY_MIN_TERMS || theirs.size < BODY_MIN_TERMS) return false;
+  const shared = [...ours].filter((word) => theirs.has(word)).length;
+  return shared >= BODY_SHARE * Math.min(ours.size, theirs.size);
+};
 
 const samePlace = (a, b) => typeof a.file === 'string' && a.file === b.file && Number.isInteger(a.line) && Number.isInteger(b.line) && Math.abs(a.line - b.line) <= NEAR_LINES;
 // The same title, only where both titles are held: a finding without its text matches no title.
@@ -310,19 +415,22 @@ const sameTitle = (a, b) => {
 // reworded ruling is its finding's twin, both ways.
 const idsOf = (finding) => [finding.id, finding.ruled_id, ...(Array.isArray(finding.aliases) ? finding.aliases : [])].filter(isFindingId);
 
-// How two findings are twins, or null: `id` when they share an id, an alias, or the id a ruling names, `place` at the same file and lines within
-// NEAR_LINES, `title` under the same normalized title where both titles are held. The looping signal
-// (lib/review/extension.mjs) and the security mark's reach (twinClosure) both read this one match.
+// How two findings are twins, or null, in this order: `id` when they share an id, an alias, or the id a ruling names,
+// `place` at the same file and lines within NEAR_LINES, `title` under the same normalized title where both titles are
+// held, `body` in the same file with bodies that share most of their words (sameBody), so a finding reworded at a moved
+// line still pairs. The looping signal (lib/review/extension.mjs) and § Proportion's returned loops read this match;
+// the security mark's reach (twinClosure) pairs by id, place, and title alone.
 export function twinMatch(a, b) {
   const theirs = new Set(idsOf(b));
   if (idsOf(a).some((id) => theirs.has(id))) return 'id';
   if (samePlace(a, b)) return 'place';
   if (sameTitle(a, b)) return 'title';
+  if (sameBody(a, b)) return 'body';
   return null;
 }
 
-// Every finding of `findings` that `seed` picks, and every twin of one (twinMatch), to a fixed point: a twin of a twin
-// counts too.
+// Every finding of `findings` that `seed` picks, and every twin of one by id, place, or title (twinMatch's pairings
+// but `body`), to a fixed point: a twin of a twin counts too.
 export function twinClosure(findings, seed) {
   const out = new Set(findings.filter(seed));
   const index = { id: new Map(), file: new Map(), title: new Map() };
@@ -363,14 +471,21 @@ export function recordedFindings(state) {
   return [...passes, ...rounds, ...index].filter(isObject);
 }
 
-// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not, and each
-// one above low an attest kept in `carried` (recordResult). Only the passes count: the step sets and clears the mark in
-// their lists on each step (settled.mjs acceptByBody), while a round's copy, or the index entry of a finding a later
-// result left out, keeps the mark it had.
+// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not, not fixed
+// (isBodyAccepted), and each one above low an attest kept in
+// `carried` (recordResult). Only the passes count: the step sets and clears the mark in their lists on each step
+// (settled.mjs acceptByBody), while a round's copy, or the index entry of a finding a later result left out, keeps the
+// mark it had.
 export function bodyAccepted(state) {
   return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject).flatMap((result) => [...listOf(result.list), ...listOf(result.carried)])
-    .filter((finding) => isObject(finding) && finding.state === 'accepted' && finding.accepted_by === BODY_ACCEPTED);
+    .filter(isBodyAccepted);
 }
+// Whether a finding carries a residual line's acceptance the gates read: marked BODY_ACCEPTED and not fixed, whether it
+// still qualifies or not, as holdUnacceptable reads the mark: one that lost an axis or gained a security mark since, such
+// as in a shared copy whose text check withheld `affects`, holds for the Human (heldForHuman) until the next step takes
+// the mark off. bodyAccepted and holdsMerge both read this one predicate, so what a gate holds for the Human an attest
+// that replaces the result carries too.
+const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && finding.state !== 'fixed';
 
 // The first of those above low severity, or that no longer qualifies (bodyAcceptable), such as one a security twin
 // marked since, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` and a judge's
@@ -406,7 +521,7 @@ const stepHeld = (finding) => finding.ended !== true
     || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security)));
 // Whether a pass's entry holds the merge for the Human: the step accepted it (stepAcceptedHeld), or a residual line of
 // the body did (bodyAcceptedHeld).
-export const holdsMerge = (finding) => stepHeld(finding) || (finding.accepted_by === BODY_ACCEPTED && finding.state === 'accepted' && heldForHuman(finding));
+export const holdsMerge = (finding) => stepHeld(finding) || (isBodyAccepted(finding) && heldForHuman(finding));
 // The id of the finding a hold is for: the one it names, or its own. And a filter that passes each such finding once, by
 // that id, or by title and file where it has none.
 export const heldId = (finding) => [finding?.ruled_id, finding?.id].find(isFindingId);
@@ -433,7 +548,7 @@ const FULL_SHA = /^[0-9a-f]{40}$/u;
 export const CLOSED_STATES = Object.freeze(['fixed', 'not_reported']);
 export const isClosed = (entry) => CLOSED_STATES.includes(entry?.state);
 // What an index entry keeps of its finding: the title is its only text. `reviewer`, the recording pass's, stays local.
-const ENTRY_KEYS = ['title', 'file', 'line', 'severity', 'likelihood', 'affects', 'cost', 'cites', 'disposition', 'accepted_by'];
+const ENTRY_KEYS = ['title', 'file', 'line', 'severity', 'likelihood', 'affects', 'cost', 'cites', 'disposition', 'accepted_by', 'pre_existing'];
 
 const indexOf = (state) => {
   if (!isObject(state.index)) state.index = {};
@@ -441,10 +556,15 @@ const indexOf = (state) => {
 };
 
 // The state an index entry takes from a finding recorded in a pass result's `group`: a listing as fixed closes it, a
-// ruling or a carried ruling is accepted, and a listing is accepted only when it reads as accepted and no longer blocks.
+// ruling or a carried ruling is accepted, and a listing is accepted only when it reads as accepted and no longer blocks,
+// when a residual line of the body accepts it (BODY_ACCEPTED) and it no longer blocks, whatever its state,
+// or lies outside the pull request's own change (isOutside): accepted is no closed state, so a later write of the
+// finding without the flag, or with the security mark, opens the entry again.
 function entryState(finding, group) {
   if (group !== 'list') return 'accepted';
   if (finding.state === 'fixed') return 'fixed';
+  if (isOutside(finding)) return 'accepted';
+  if (finding.accepted_by === BODY_ACCEPTED && !blocks(finding)) return 'accepted';
   return finding.state === 'accepted' && !blocks(finding) ? 'accepted' : 'open';
 }
 
@@ -622,6 +742,8 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //     the step's call that gives ids to findings attest stored without one.
 //   - when it is a ruling, names the finding it repeats by `ruled_id`: a raised finding the record holds by that title
 //     and file (a pass's listing, then a round's entry, never another ruling), else the one its prior ruling named.
+//   - never keeps a `pre_existing` it was given, unless `kept`; with `changed`, the Set of the files of the pull
+//     request's own change, a listing outside it takes the flag (scopeFindings), which the step's exec writes pass.
 //   - goes into the index under its id (A3): open, accepted, or closed as fixed with `closed_in` from `range(seen, to)`.
 // An attest, the one caller that gives `released`, keeps in `carried` every entry of the result it replaces that holds the
 // merge (holdsMerge), once a finding, unless its own result holds it too: leaving a finding out of an attest ends no hold.
@@ -664,9 +786,31 @@ function endReleased(state) {
 export function normalizeFindings(state) {
   endReleased(state);
   tieTwins(state);
+  holdMarkedOutside(state);
   holdUnacceptable(state);
   holdBotFinding(state);
   return state;
+}
+
+// A finding flagged outside the change that stays blocking anywhere (staysBlocking: the security mark, a critical or
+// high severity, or a medium one now read fix_now) blocks (isOutside), as one a security twin marked after the step
+// classified it (tieTwins) does: on every write, each result
+// whose list holds such a flag counts its listed blockers at least (boundOpen), and the finding's index entry takes the
+// mark and the state its finding now reads as. The flag itself stays until the next step's scopeFindings takes it off.
+function holdMarkedOutside(state) {
+  const index = indexOf(state);
+  for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
+    if (!isObject(result) || !Array.isArray(result.list)) continue;
+    const marked = result.list.filter((finding) => isObject(finding) && finding.pre_existing === true && staysBlocking(finding));
+    if (!marked.length) continue;
+    boundOpen(result);
+    for (const finding of marked) {
+      const entry = isFindingId(finding.id) ? index[finding.id] : null;
+      if (!isObject(entry) || isClosed(entry)) continue;
+      if (finding.security === true) entry.security = true;
+      if (entry.state === 'accepted') entry.state = entryState(finding, 'list');
+    }
+  }
 }
 
 // A finding the review bot's answer holds stays open, one at least, whatever count an attest or a list read again gives
@@ -679,7 +823,7 @@ function holdBotFinding(state) {
 
 // Counts every finding of `state` a residual line of the body accepted (BODY_ACCEPTED) that no longer qualifies for it
 // (bodyAcceptable), such as one a security twin marked after its line accepted it, as blocking: each result recorded one
-// by one that holds one sets its `open` count, and the finding's index entry opens. The mark stays, so bodyAcceptedHeld
+// by one (`itemized`, or an exec reviewer's, `exec`) that holds one sets its `open` count, and the finding's index entry opens. The mark stays, so bodyAcceptedHeld
 // keeps auto-merge and a judge's waiver held on every write outside a step, until the next step's acceptByBody takes it
 // off and the outcome is computed again. The count stays raised after the mark comes off, so a clean merge from the base
 // branch after such a write carries no `received` review (step.mjs): a pass with `open` above 0 refuses the carry.
@@ -691,7 +835,7 @@ function holdUnacceptable(state) {
   for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
     if (!isObject(result)) continue;
     const list = listOf(result.list);
-    if ((result.itemized === true && list.some(bodyEnded)) || list.some(tableEnded)) result.open = list.filter(isObject).filter(blocks).length;
+    if (((result.itemized === true || result.exec === true) && list.some(bodyEnded)) || list.some(tableEnded)) result.open = list.filter(isObject).filter(blocks).length;
   }
   for (const entry of Object.values(indexOf(state))) {
     if ((bodyEnded(entry) || tableEnded(entry)) && entry.state === 'accepted') entry.state = 'open';
@@ -733,7 +877,7 @@ export function freshId(state, oldId) {
 // The random id of one recording of a result. The review step gives one to a result an older release recorded with none.
 export const recordingId = () => randomBytes(8).toString('hex');
 
-function recordResult(state, passId, result, { mint = false, securityPass = false, paths = null, kept: checked = false, listed = null, plan = null, stage = null, reviewer = null, range = null, released = null } = {}) {
+function recordResult(state, passId, result, { mint = false, securityPass = false, paths = null, kept: checked = false, listed = null, plan = null, stage = null, reviewer = null, range = null, released = null, changed = null } = {}) {
   const index = indexOf(state);
   const before = isObject(state.passes?.[passId]) ? state.passes[passId] : null;
   const where = Array.isArray(plan) ? listing(state, plan) : null;
@@ -754,7 +898,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   const dropped = [];
   const fresh = () => mintId(state);
   const one = (raw, group) => {
-    const { id, mint: mark, aliases, ruled_id: _named, security, returned_id: returned, ...finding } = raw;
+    // `pre_existing` is the classifier's alone (scopeFindings): a fresh write drops the one it is given, and a re-record
+    // of the engine's own stored result (`kept`) keeps it.
+    const { id, mint: mark, aliases, ruled_id: _named, security, returned_id: returned, pre_existing: scoped, ...finding } = raw;
     const kept = isFindingId(id) && isMint(mark) && held.get(id)?.mint === mark ? held.get(id) : null;
     // A ruling carries a prior ruling's id, and a finding a prior finding's: a ruling never takes the id of the finding
     // it repeats, whose title it shares, nor an id it returned.
@@ -775,7 +921,7 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     const marked = flagged(security) || match?.security === true || securitySeverity(finding.severity) || (securityPass && group !== 'carried');
     // A saved ruling read again keeps the id it names when a private copy withheld the text that would name it again.
     const keptTarget = kept && ruling === false && isFindingId(kept.ruled_id) && kept.ruled_id === _named ? { ruled_id: kept.ruled_id } : {};
-    const out = { ...(identity ?? {}), ...finding, ...keptTarget, ...(marked ? { security: true } : {}) };
+    const out = { ...(identity ?? {}), ...finding, ...keptTarget, ...(marked ? { security: true } : {}), ...(checked && scoped === true ? { pre_existing: true } : {}) };
     const name = identity?.id ?? 'a finding with no id';
     if (asked && !named && idLike(returned)) dropped.push(`${name}: its returned id is not an open finding its input listed, so it was read as no id`);
     if (checked) return out;
@@ -819,6 +965,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   // the index included, so a marked finding that lives only in that result or in a closed entry still ties its repeat.
   const recordedNow = new Set(Object.values(groups).flat());
   for (const finding of twinClosure([...recordedFindings(state), ...recordedNow], securitySeed)) if (recordedNow.has(finding)) finding.security = true;
+  // With `changed`, the files of the pull request's own change, each listing outside it is `pre_existing`, after the
+  // security mark, which keeps one open.
+  if (changed instanceof Set) scopeFindings(recorded, changed);
   state.passes[passId] = recorded;
   const at = { pass: passId, stage: stage ?? stageOf(state, passId), reviewer: reviewer ?? reviewerOf(state, passId, result), head: result.head, range };
   for (const group of GROUPS) for (const finding of listOf(groups[group])) {

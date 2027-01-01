@@ -41,7 +41,7 @@
 // when `retry_recommended` is true), 3 blocked_quota, 4 round_limit, 5 review_required, 10 extension_check,
 // 11 extension_ask, 1 error. Read-only except the
 // --request comment and,
-// at round_limit, a lesson in the local lesson inbox (lib/lesson-signals.mjs). With no review bot (config.json
+// at round_limit when the bot's last answer was not clean, a lesson in the local lesson inbox (lib/lesson-signals.mjs). With no review bot (config.json
 // `github.reviewer` null or "none", or `--reviewer none`) it ends at once as `no_reviewer`: it runs no gh, posts nothing,
 // and waits for nothing.
 // The default timeout is 840 s: a foreground Claude Code Bash call stops at 900 s, gh calls included.
@@ -54,6 +54,7 @@ import { sessionIdentity } from './hosts/index.mjs';
 import { repoFlag } from './remotes.mjs';
 import { cardState, isReviewSummaryCard, recordsEarlierOnly, REVIEW_SUMMARY_CARD_MARKER, sameBot } from './review/bot-card.mjs';
 import { holdToBase } from './review/in-force.mjs';
+import { remoteNamesOnly } from './review/pushed.mjs';
 import { RECEIPT_MARKER, REQUEST_COMMENT, REQUEST_INSTRUCTIONS, REQUEST_TEXT } from './review/request-text.mjs';
 
 export { RECEIPT_MARKER };
@@ -469,7 +470,8 @@ const snapshot = (forge, repo, n) => {
 };
 
 // The local view of the push, through git in the current folder. `pushedHead(repo, branch)` is the upstream commit of
-// the checked-out branch when that upstream is `branch` on a remote of GitHub repository `repo`, else null.
+// the checked-out branch when that upstream is `branch` on a remote that fetches from and pushes only to github.com's
+// repository `repo` (remoteNamesOnly), else null.
 // `behind(a, b)` is whether commit a is a known, strict ancestor of commit b; a commit git does not have is never behind.
 export const localGit = (cwd = process.cwd()) => {
   const line = (args) => {
@@ -480,9 +482,7 @@ export const localGit = (cwd = process.cwd()) => {
     pushedHead: (repo, branch) => {
       const local = line(['symbolic-ref', '--quiet', '--short', 'HEAD']);
       const remote = local && line(['config', `branch.${local}.remote`]);
-      const url = remote && line(['remote', 'get-url', remote]);
-      const named = url?.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/iu)?.[1];
-      if (!repo || !branch || !named || named.toLowerCase() !== repo.toLowerCase()) return null;
+      if (!repo || !branch || !remoteNamesOnly(line, remote, `github.com/${repo}`)) return null;
       if (line(['config', `branch.${local}.merge`]) !== `refs/heads/${branch}`) return null;
       return line(['rev-parse', '--verify', '--quiet', '@{u}']);
     },
@@ -715,8 +715,16 @@ async function botRevalidate({ project, config, forge, base, record, reviewer, e
   return true;
 }
 
+// Whether a bot answer (latestBotSignal) leaves nothing open: a 👍, a clean comment, or an approving review with no
+// inline comment, as the bot history reads it (extension.mjs botRounds). The review stage records a pass by it (stages.mjs recordBot).
+export const cleanBotAnswer = (signal) => signal?.kind === 'thumbs_up' || (signal?.kind === 'comment' && signal.clean === true)
+  || (signal?.kind === 'review' && signal.state === 'APPROVED' && !(signal.line_comments >= 1));
+
+// Whether the bot's last answer may still hold work: anything but a clean one, no answer at all included.
+export const lastBotRoundOpen = (signal) => !cleanBotAnswer(signal);
+
 // The CLI body: prints the result JSON and returns its exit code; a usage or gh error prints one line and returns 1.
-// At round_limit, `project` gets a lesson; `deps` replaces awaitReview's forge, clock, and sleep, and `env`, in tests.
+// At round_limit after a last bot round that was not clean, `project` gets a lesson; `deps` replaces awaitReview's forge, clock, and sleep, and `env`, in tests.
 export async function runAwaitReview(args, config, project = null, deps = {}) {
   try {
     const gate = project && config.github.reviewGate.enabled ? await reviewGate(project, config) : null;
@@ -816,7 +824,7 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
       if (result.requested) markRequestsSent(project, result.pr, result.head_sha ?? null, result.repo);
       if (ANSWERED.has(result.status) && result.head_sha) answerOwed(project, result.pr, 'request', { head: result.head_sha, by: result.reviewer ?? 'bot', repo: result.repo });
     }
-    if (result.status === 'round_limit' && project) {
+    if (result.status === 'round_limit' && project && lastBotRoundOpen(result.signal)) {
       const { recordSignal, roundLimitSignal } = await import('./lesson-signals.mjs');
       const where = sessionIdentity();
       const signal = roundLimitSignal({ repo: result.repo, pr: result.pr, maxRounds: result.max_rounds, rounds: result.codex_rounds, ...where });

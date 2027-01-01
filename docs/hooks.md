@@ -4076,8 +4076,9 @@ Two checks read it:
   fit and nothing settles which, the edit is judged as if the body were new. An edit judges only the clauses its pull
   request's current body does not already hold.
   The deny ends with what the record shows for each of its first three claims: the facts of the nearest recorded run,
-  which is a pass of the command at those files, else one of the same program with other words there, else the
-  command's last pass at other files in a known folder, else its last run. It states that run's status, its pass and fail counts, zero
+  which is a pass of the command at those files, else its newest row there when that row may still be going (below),
+  else a pass of the same program with other words there, else the command's last pass at other files in a known
+  folder, else its last run. It states that run's status, its pass and fail counts, zero
   recorded passes as such, and the full id of its commit: the one the claim names when the run matches its tree, else
   the one among HEAD's last 100 that holds its files, or that none was found or git could not list them; with no run,
   what leaves no row. For a run that can support a pass claim, at a commit found, one instruction follows: cite one
@@ -4090,9 +4091,9 @@ Two checks read it:
   to the background at the call's time limit. The record cannot tell whether that run ended, or whether it records its
   own end, so the deny leaves that step to the agent, which saw what the host said: if the run is still going and
   records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, wait until its last line reads
-  `aidrian test changed: exit 0, recorded as passed …` or `aidrian test run: exit 0, recorded as passed …`, then run
+  `aidrian test changed: exit …` or `aidrian test run: exit …`, then write the claim from the result it recorded and run
   the gh command again; otherwise report that outcome, or get a passing run. The deny's usual steps stay beside it, and
-  the same gh command passes once that run's passing row lands. An unjudged one at other files gets no wait, since its
+  a claim that states that run's recorded pass passes once its row lands. An unjudged one at other files gets no wait, since its
   end clears no claim here. Where the deny advises the wrapper, it shows a setting before `aidrian`, as
   `CI=1 aidrian test run -- npm test`, since the wrapper runs its words with no shell.
   For any other, as a failed or unjudged one, one of zero passes, or none, it says to report that outcome or get a

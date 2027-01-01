@@ -1215,13 +1215,15 @@ const NO_CITE = 'Report that outcome, or get a passing run.';
 // host's word and the command, can choose. The end lines are what test-run.mjs prints.
 const NO_RESULT = "no counts or exit 0 establish a pass, and its call may have come back before its run ended, as one does when the host moves a run to the background at the call's time limit";
 const WAIT = 'If the host says that run is still going and it records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, ' +
-  'wait until its last line reads `aidrian test changed: exit 0, recorded as passed …` or `aidrian test run: exit 0, recorded as passed …`, then run this gh command again. ' +
+  'wait until its last line reads `aidrian test changed: exit …` or `aidrian test run: exit …`, then write the claim from the result it recorded and run this gh command again. ' +
   'Otherwise, report that outcome, or get a passing run.';
 // Why a run is at no commit whatever git holds, and what to do about it, or null for any other run.
 function placeless(run) {
   if (unplaced(run)) return { fact: 'its folder could not be told from its command', advice: RUN_PLACED };
   return run.filesChanged ? { fact: 'its files changed while it ran', advice: RUN_STILL } : null;
 }
+// Whether a run at `tree` has no verdict and no counts, at a commit git holds: one whose call may have come back before it ended.
+const pending = (run, tree) => run.status === 'unjudged' && typeof run.pass !== 'number' && typeof run.fail !== 'number' && !placeless(run) && atTree(run, tree);
 export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => null, named = () => null }) {
   if (unresolved) return `this occurrence is unverified (${unresolved} association), not a failed run. State an independent direct claim with its own evidence.`;
   const own = runs.filter((run) => run.command === key);
@@ -1229,7 +1231,10 @@ export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => n
   const runner = key.split(' ')[0];
   const others = runs.filter((run) => run.command !== key && run.command.split(' ')[0] === runner);
   const passedHere = (run) => passed(run) && atTree(run, tree);
-  const nearest = own.findLast(passedHere) ?? others.findLast(passedHere) ?? own.findLast((run) => passed(run) && !placeless(run)) ?? own.at(-1);
+  // The claimed command's newest row at the claim's tree, when it may still be going, comes before any other pass.
+  const latestHere = own.findLast((run) => atTree(run, tree));
+  const nearest = own.findLast(passedHere) ?? (latestHere && pending(latestHere, tree) ? latestHere : undefined) ?? others.findLast(passedHere)
+    ?? own.findLast((run) => passed(run) && !placeless(run)) ?? own.at(-1);
   if (!nearest) {
     return 'the record holds no finished run of it: a run in the background with no `aidrian test run --` before it, inside ' +
       `\`sh -c\` or \`$( )\`, or in another session leaves no row. ${NO_CITE}`;
@@ -1245,7 +1250,7 @@ export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => n
     commit ? `at commit ${commit}` : unfound,
     ...(nearest.pass === 0 ? ['it recorded zero passes, which supports no pass'] : []),
   ];
-  if (nearest.status === 'unjudged' && !held && !placeless(nearest) && atTree(nearest, tree)) return `${[...facts, NO_RESULT].join('; ')}. ${WAIT}`;
+  if (pending(nearest, tree)) return `${[...facts, NO_RESULT].join('; ')}. ${WAIT}`;
   if (nearest.status === 'unjudged') {
     facts.push(held ? 'the command exited nonzero despite passing counts' : 'no counts or confirmed successful exit establish a pass');
   }

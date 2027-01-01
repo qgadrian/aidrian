@@ -634,7 +634,7 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
   // that records its own end beside the usual steps. The same gh command passes once that run's own passing row lands.
   const noResult = "no counts or exit 0 establish a pass, and its call may have come back before its run ended, as one does when the host moves a run to the background at the call's time limit";
   const wait = 'If the host says that run is still going and it records its own end, as `aidrian test changed` and `aidrian test run -- <command>` do, ' +
-    'wait until its last line reads `aidrian test changed: exit 0, recorded as passed …` or `aidrian test run: exit 0, recorded as passed …`, then run this gh command again. ' +
+    'wait until its last line reads `aidrian test changed: exit …` or `aidrian test run: exit …`, then write the claim from the result it recorded and run this gh command again. ' +
     'Otherwise, report that outcome, or get a passing run.';
   // The usual steps stay, for a run the host did not say is going: the record cannot tell.
   const lead = 'To get a result, run the command in the foreground to its end';
@@ -648,6 +648,12 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
     assert.ok(!reason.includes(cite), reason);
     assert.ok(reason.includes(lead) && reason.includes(outlasts), `${command}: the usual steps stay: ${reason}`);
     assert.equal(judge(line, [...going, run({ command })]), null, `${command}: the same gh command passes once the run's passing row lands`);
+  }
+  // A pass of another tree, or of other words at HEAD's, hides no run of the claimed command that may still be going there.
+  const pending = run({ status: 'unjudged', pass: null, fail: null });
+  for (const other of [older, run({ command: 'npm test -- smoke' })]) {
+    const reason = judge('- `npm test`: 12 pass', [other, pending]) ?? '';
+    assert.ok(reason.includes(`the nearest recorded run is of \`npm test\`: unjudged, no counts; at commit ${head}; ${noResult}. ${wait}`), reason);
   }
   // A run at another tree is told no wait: its end clears no claim at HEAD.
   const elsewhere = judge('- `npm test`: 12 pass', [run({ status: 'unjudged', pass: null, fail: null, tree: firstTree, trackedTree: firstTree })]) ?? '';

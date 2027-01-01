@@ -406,10 +406,10 @@ test('the installed command runs a real test in its own process, and aidrian tes
   assert.match(changed.stdout, /\nℹ pass 3\nℹ fail 0\n$/u);
   assert.deepEqual(recorded('changed').map(({ command, status, pass, untrackedCode }) => [command, status, pass, untrackedCode]), [['aidrian test changed --base HEAD', 'passed', 3, ['new.test.mjs']]]);
 
-  // The end lines a pull request body deny tells an agent to wait for are the ones each command prints as it passes.
+  // The end lines a pull request body deny tells an agent to wait for are the ones each command prints as it ends.
   const going = { command: 'node --test', status: 'unjudged', pass: null, fail: null, tree: 't', trackedTree: 't', untrackedCode: [] };
   const said = claimFacts({ key: 'node --test', counts: [], commits: [] }, [going], { tree: 't', commitOf: () => 'abc' });
-  const lines = [...said.matchAll(/`(aidrian test \w+: exit 0, recorded as passed) …`/gu)].map((each) => each[1]);
+  const lines = [...said.matchAll(/`(aidrian test \w+: exit) …`/gu)].map((each) => each[1]);
   assert.equal(lines.length, 2, said);
   for (const [line, stderr] of [[lines[0], changed.stderr], [lines[1], ran.stderr]]) {
     assert.ok(stderr.split('\n').some((each) => each.startsWith(`${line} `)), `${line}\n${stderr}`);

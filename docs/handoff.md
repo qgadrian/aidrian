@@ -1350,7 +1350,8 @@ a `reason:` line, exit 0, for a session that:
 - has no session id the host tells the command;
 - runs on a host that cannot end a session from inside it: Codex, where a background session exits once its turn ends,
   and OpenCode, where a session the background route started stays open after its work
-  ([Idle sessions](#idle-sessions));
+  ([Idle sessions](#idle-sessions)). For this reason alone, a third line follows:
+  `safe to close: this session's work is done; close it if it is still open.`;
 - a Human attends, as the host tells it;
 - has no transcript the host keeps where the Stop hook can trust it (the adapter's `trustedTranscript`), as on Claude
   Code under a `CLAUDE_CONFIG_DIR` of its own or a `HOME` that is not the account's, so the stop could never confirm
@@ -1363,6 +1364,12 @@ a `reason:` line, exit 0, for a session that:
   and once a stop has taken it, the command may run again.
 
 An issue a project run's driver started is no next hop: a driver that ends its run as the last hop still ends.
+
+The `session-continue` skill ends its final report with the `safe to close:` line when the command prints it, so the
+person reading the session sees that closing it loses nothing. The line never says the session ended, and never tells
+anyone to close one that exited already. No other reason prints it: a session a Human typed into, or one whose successor
+decides how it ends, is not the person's to close. When the command exits with an error, the skill says so and ends the
+report with the same line, since the work is done and the session may stay open.
 
 A request the store cannot record exits 1. A subagent may not run it, and neither a subagent nor a session no Human
 attends may run it with a variable the command line sets, since a session id it chooses would end another session

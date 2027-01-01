@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { endOwnSession, lastHopFinal, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { endOwnSession, lastHopFinal, projectStore, SAFE_TO_CLOSE } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffContinueDenial, handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { ENDING_SKEW, noteEnding, noteFrom, noteLastEnding, noteStarted, openStore, readFollow, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stopOwnBackground } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
@@ -132,6 +132,25 @@ test('a session the handoff route did not start in the background, or one a Huma
     assert.equal(answer.out[0], 'end: stays', name);
     assert.match(answer.out[1], reason, name);
     assert.equal(takeEnding(hop.store, SESSION), null, `${name}: no request is noted`);
+  }
+});
+
+test('on a host that cannot end a session from inside it, the command ends with the safe-to-close line, and for no other reason', (t) => {
+  const hop = lastHop(t);
+  const env = { ...hop.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_0123456789abcdefABCDEF' };
+  for (const name of Object.keys(env)) if (name.startsWith('CLAUDE')) delete env[name];
+  const answer = endOwnSession({ env, cwd: hop.dir, home: TEST_HOME });
+  assert.equal(answer.exitCode, 0);
+  assert.deepEqual(answer.out, ['end: stays', 'reason: this host cannot end a session from inside it', SAFE_TO_CLOSE]);
+  assert.equal(SAFE_TO_CLOSE, 'safe to close: this session\'s work is done; close it if it is still open.');
+  // The skill's text for an error names the very same line.
+  const skill = readFileSync(path.resolve(import.meta.dirname, '../plugins/aidrian/skills/session-continue/SKILL.md'), 'utf8');
+  assert.ok(skill.includes(`\`${SAFE_TO_CLOSE}\``), 'session-continue quotes the line for a command that errs');
+  const others = [lastHop(t, { floor: false }), lastHop(t, { env: { CLAUDE_CODE_SESSION_ATTENDED: '1' } }), lastHop(t, { own: false })];
+  for (const other of others) {
+    const stays = other.end();
+    assert.equal(stays.out[0], 'end: stays');
+    assert.equal(stays.out.length, 2, `${stays.out[1]}: only the host limit prints the safe-to-close line`);
   }
 });
 

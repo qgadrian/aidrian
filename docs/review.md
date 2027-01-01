@@ -1742,7 +1742,9 @@ The stop changes neither the cap nor the rules below: an extra round over a red 
      characters of body for this match; the judge's copy of the round history leaves the body out, and no posted copy
      of the record holds it, since a text check over the cut alone can pass where the whole body failed. A machine that
      builds on a copy fills the body back from its own record, by the finding's id and mint mark, so on another machine
-     a round holds no body, and the body match there pairs nothing.
+     a round holds no body, and the body match there pairs nothing. The body match reads the review step's own rounds
+     alone: the bot's rounds that `aidrian pr await-review --request` counts keep each inline comment's title and
+     place, never its body.
    - **drifting**: a finding after round 1 sits in a file the pull request did not change at its first round.
    - **bloating**: the fixes since round 1 added more than 50% of the lines of code (outside `review.nonBehaviour` files) the pull request first added, and more
      than 40 lines. A fix is how the pull request's own diff (each head against its merge base with the base branch)
@@ -2651,8 +2653,8 @@ that holds no text loosens no hold. A finding's `file` is kept only as a path of
 at the reviewed head, and its `line` only as a positive line number within that file; otherwise neither is recorded,
 the finding keeps its id, and the pass's `dropped` notes name the id, never the value. A check that cannot run, as on a
 checkout without the reviewed head, records neither. The looping signal at the [round cap](#extra-rounds) matches by
-id, by place, by title where both titles are held, or by body in the same file, and its reason names the id, never the
-title.
+id, by place, by title where both titles are held, or by body in the same file in the review step's own rounds, and its
+reason names the id, never the title.
 
 A step marks the record as floored before it mints an id, and notes on `dispatched`, for each agent pass, its stage,
 whether the plan requires the security reviewer for it, the delta base its input named, and the ids it listed.
@@ -2694,7 +2696,8 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   holds no text for is never closed by omission, and a step that stops on an open, blocking finding with no text closes
   nothing.
 - *No reopening.* An id closed as `fixed` or `not_reported` is final: a finding reported after it, by id or by title and
-  file, is a new finding with a new id. The looping signal still ties the two, by place, by title, or by body.
+  file, is a new finding with a new id. The looping signal still ties the two, by place, by title, or, in the
+  review step's own rounds, by body.
 - *Closing range.* A closed entry gets `closed_in: { from, to }`, two full SHAs: `to` is the head of the result that
   closed it, and `from` the head that last recorded it open or accepted when that is an ancestor of `to`, else the
   merge base. A fix in a quiet push gets that push alone, and a rebased head gets a range git can show. An entry closed

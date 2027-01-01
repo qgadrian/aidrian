@@ -752,7 +752,7 @@ function allowlisted(state, post, counter) {
   // projection does not read as security (J1).
   const evidenceEntry = (head) => (source) => {
     if (!isObject(source)) return drop();
-    const out = object(source, { round: int, earlier_round: int, id: findingId, match: word(new Set(['id', 'place', 'title'])), file: () => undefined, line: () => undefined, title: () => drop() });
+    const out = object(source, { round: int, earlier_round: int, id: findingId, match: word(new Set(['id', 'place', 'title', 'body'])), file: () => undefined, line: () => undefined, title: () => drop() });
     const named = isFindingId(source.id) && known.has(source.id) && !secureIds.has(source.id);
     if (named && typeof source.file === 'string' && path(head)(source.file)) {
       out.file = source.file;

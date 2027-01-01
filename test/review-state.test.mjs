@@ -1389,6 +1389,16 @@ test('the posted copy: twins of a security finding post no place, in their own e
   assert.deepEqual([kept.passes['engine:codex-local'].list[0].file, kept.extensions[0].signals.evidence.looping[0].file], ['src/a.js', 'src/a.js']);
 });
 
+test('the posted copy keeps every match a looping evidence entry names, the body match too', (t) => {
+  const { root, head } = checkout(t);
+  for (const match of ['id', 'place', 'title', 'body']) {
+    const state = sentinelRecord(head);
+    state.extensions[0].signals.evidence.looping[0].match = match;
+    const { copy } = postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: checker(), root, names: [] });
+    assert.equal(copy.extensions[0].signals.evidence.looping[0].match, match, `${match}: the posted entry keeps how the finding looped`);
+  }
+});
+
 test('a machine that builds on a higher-revision posted copy keeps every field the projection withheld, and a restarted record gets none', (t) => {
   const { root, head } = checkout(t);
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-fill-')));

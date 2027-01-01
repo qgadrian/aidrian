@@ -844,9 +844,9 @@ test('a commit\'s pointer counts only a regular file at exactly the config.json 
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-config-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => {
-    // process-proof: each literal path must reach a real commit tree, whose entry modes only git's own ls-tree reports.
     // Without the pathspec settings the lookup below is asked under, so each `:(literal)` add reads as magic.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_(?:LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS$/u.test(key)));
+    // process-proof: each literal path must reach a real commit tree, whose entry modes only git's own ls-tree reports.
     const out = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env });
     assert.equal(out.status, 0, out.stderr);
   };

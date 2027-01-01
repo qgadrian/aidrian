@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { claudeConfigDirs, claudeTranscripts, NOT_FOUND, NOT_IN_TRANSCRIPT, NOT_RECORDED } from '../plugins/aidrian-opencode-mod/claude-transcript.mjs';
+import { claudeConfigDirs, claudeTranscripts, NOT_FOUND, NOT_IN_TRANSCRIPT, NOT_RECORDED, UNREADABLE } from '../plugins/aidrian-opencode-mod/claude-transcript.mjs';
 import { transcriptKey } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 const row = (uuid, ttl) => JSON.stringify({
@@ -89,6 +89,24 @@ test('a failed read names what failed, and is tried again at the next ask', asyn
 
   writeFileSync(path.join(dir, 'projects', '-work-sess', 'sess.jsonl'), `${[row('r1', '1h'), row('late', '5m')].join('\n')}\n`);
   assert.deepEqual(await reader.lifetime('sess late'), { key: 'sess late', ttl: 300_000 }, 'a reply not yet written is found once it is');
+});
+
+test('a root that cannot be read is named unreadable, never not found, and the other roots are still searched', async () => {
+  const denied = (error = Object.assign(new Error('denied'), { code: 'EACCES' })) => Promise.reject(error);
+  const good = configDir({ 'sess.jsonl': [row('r1', '1h')] });
+  const lockedRoot = '/locked/claude';
+  // readdir of one root is refused; the other root holds the transcript.
+  const fsWithLockedRoot = { open, stat, readdir: (dir, options) => (dir.startsWith(lockedRoot) ? denied() : readdir(dir, options)) };
+  assert.deepEqual(await claudeTranscripts({ dirs: () => [lockedRoot, good], fs: fsWithLockedRoot }).lifetime('sess r1'), { key: 'sess r1', ttl: 3_600_000 });
+  assert.deepEqual(await claudeTranscripts({ dirs: () => [lockedRoot, '/nonexistent/claude'], fs: fsWithLockedRoot }).lifetime('sess r1'), { key: 'sess r1', failure: UNREADABLE });
+
+  // A candidate file that cannot be examined is a failed read too.
+  const fsWithLockedFile = { open, readdir, stat: (file) => (file.endsWith('sess.jsonl') ? denied() : stat(file)) };
+  assert.deepEqual(await claudeTranscripts({ dirs: () => [good], fs: fsWithLockedFile }).lifetime('sess r1'), { key: 'sess r1', failure: UNREADABLE });
+
+  // A root that is not there, or not a folder, stays not found.
+  const notFolder = path.join(good, 'projects', '-work-sess', 'sess.jsonl');
+  assert.deepEqual(await claudeTranscripts({ dirs: () => ['/nonexistent/claude', notFolder] }).lifetime('sess r1'), { key: 'sess r1', failure: NOT_FOUND });
 });
 
 test('only the end of the transcript is read, and a wider end once when the reply is not in it', async () => {

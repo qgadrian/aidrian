@@ -33,6 +33,9 @@ export function claudeConfigDirs(extra, env = process.env, home = homedir()) {
 
 const defaultFs = { open, readdir, stat };
 
+// The errors that say a path is not there, as against one that could not be read.
+const ABSENT = new Set(['ENOENT', 'ENOTDIR']);
+
 async function readTail(fs, path, bytes) {
   const handle = await fs.open(path, 'r');
   try {
@@ -56,15 +59,23 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
   const paths = new Map();
   const measured = new Map();
 
+  // The session's transcript as `{ path }`, or `{ failure }`: not found when every root answered that it has no copy,
+  // unreadable when no copy was found and a root or a candidate could not be read, as with a permission-denied folder.
+  // A root that cannot be read never stops the search of the others.
   async function locate(session) {
     const known = paths.get(session);
-    if (known) return known;
+    if (known) return { path: known };
+    let unreadable = false;
+    const missing = (error) => {
+      if (!ABSENT.has(error?.code)) unreadable = true;
+    };
     for (const dir of dirs?.() ?? []) {
       const projects = join(dir, 'projects');
       let folders;
       try {
         folders = await fs.readdir(projects, { withFileTypes: true });
-      } catch {
+      } catch (error) {
+        missing(error);
         continue;
       }
       for (const folder of folders) {
@@ -72,20 +83,21 @@ export function claudeTranscripts({ dirs, fs = defaultFs, tailBytes = TAIL_BYTES
         const path = join(projects, folder.name, `${session}.jsonl`);
         try {
           if (!(await fs.stat(path)).isFile()) continue;
-        } catch {
+        } catch (error) {
+          missing(error);
           continue;
         }
         paths.set(session, path);
-        return path;
+        return { path };
       }
     }
-    return null;
+    return { failure: unreadable ? UNREADABLE : NOT_FOUND };
   }
 
   async function read(key) {
     const [session, reply] = key.split(' ');
-    const path = await locate(session);
-    if (!path) return { key, failure: NOT_FOUND };
+    const { path, failure } = await locate(session);
+    if (!path) return { key, failure };
     let answer;
     try {
       let tail = await readTail(fs, path, tailBytes);

@@ -2098,6 +2098,9 @@ estimates for the direct `anthropic` provider, which has no transcript. These se
 provider caching. With neither, the row says `TTL unknown`, and names the read that failed when one
 did: `TTL unknown · transcript not found`, `· reply not in transcript`, `· transcript unreadable`, or
 `· lifetime not recorded`, or `· transcript reader unavailable` when the reader itself could not load.
+`transcript not found` means every config folder answered that it holds no copy; a folder or file that
+could not be read, such as one denied permission, is `transcript unreadable` when no readable copy turned
+up in another folder.
 A failed read is never shown as a lifetime, and a reply still being read never shows the lifetime of
 the reply before it. The countdown runs from the request start and the server can evict early, so
 `left` is a maximum.

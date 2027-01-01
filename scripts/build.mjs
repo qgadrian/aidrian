@@ -398,7 +398,14 @@ export { routeMatcher };
 // build, naming its event and command: a hook skipped here would run on Claude Code and Codex and never on OpenCode.
 export function renderRoutes(hooksFile = HOOKS_FILE) {
   const where = rel(hooksFile);
-  const { hooks } = JSON.parse(readFileSync(hooksFile, 'utf8'));
+  let hooks;
+  try {
+    ({ hooks } = JSON.parse(readFileSync(hooksFile, 'utf8')));
+  } catch (error) {
+    // The parser's own message repeats the file's text raw, so only a fixed one is passed on, with no cause to print.
+    if (error instanceof SyntaxError) throw new Error(`${where}: it is no JSON document`);
+    throw error;
+  }
   let routes;
   try {
     routes = manifestRoutes(hooks);

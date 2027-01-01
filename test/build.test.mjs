@@ -401,6 +401,13 @@ test('an event this plugin does not know fails the route build, naming it escape
   }
 });
 
+test('a hooks.json that is no JSON document fails the route build in fixed words, never the parser`s', (t) => {
+  const file = scratchHooks(t, {});
+  writeFileSync(file, '{"hooks": x\u001b[31m}');
+  assert.throws(() => renderRoutes(file), (error) => error.message.endsWith(': it is no JSON document') &&
+    error.cause === undefined && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(error.message));
+});
+
 test('a matcher with a lookaround or a backreference fails the route build, as Codex\'s Rust regex rejects it', (t) => {
   for (const matcher of ['^Bash(?=$)', 'Bash(?!x)', '(?<=mcp__)x', '(?<!a)Bash', '(a)\\1', '(?<n>a)\\k<n>']) {
     assert.throws(() => routeMatcher(matcher), /holds a lookaround or a backreference, which Codex's Rust regex, that reads hooks\.json too, rejects/, matcher);

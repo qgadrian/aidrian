@@ -431,11 +431,11 @@ function noteUnreviewed(entry, last, head) {
   return { head, from: last.head, fix: last.reviewed_fix ?? last.fix ?? null };
 }
 
-// The judge's copy of a round: its findings without their bodies, which only the looping signal reads, so the judge's
+// The judge's copy of a round: its findings without their body excerpts, which only the looping signal reads, so the judge's
 // input does not grow.
 const trimRound = (round) => ({
   ...round,
-  findings: Array.isArray(round.findings) ? round.findings.slice(0, MAX_FINDINGS).map(({ body, ...rest }) => rest) : null,
+  findings: Array.isArray(round.findings) ? round.findings.slice(0, MAX_FINDINGS).map(({ excerpt, ...rest }) => rest) : null,
   ...(Array.isArray(round.findings) && round.findings.length > MAX_FINDINGS ? { findings_cut: round.findings.length - MAX_FINDINGS } : {}),
 });
 

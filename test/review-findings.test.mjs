@@ -976,8 +976,8 @@ test('no id is minted past the digit limit: recordFindings stores the finding wi
 
 test('twinClosure: a body-only twin of a security finding does not take the security mark', () => {
   const body = 'The remote reader binds every request to the origin repository instead of the repository passed by the caller.';
-  const marked = { id: 'R1-1', file: 'src/remote.mjs', line: 49, title: 'Remote reader ignores the repo flag', body, security: true };
-  const reworded = { id: 'R2-1', file: 'src/remote.mjs', line: 72, title: 'Calls always target origin', body };
+  const marked = { id: 'R1-1', file: 'src/remote.mjs', line: 49, title: 'Remote reader ignores the repo flag', excerpt: body, security: true };
+  const reworded = { id: 'R2-1', file: 'src/remote.mjs', line: 72, title: 'Calls always target origin', excerpt: body };
   assert.equal(twinMatch(marked, reworded), 'body', 'the looping signal ties them');
   assert.deepEqual([...twinClosure([marked, reworded], (each) => each.security === true)], [marked], 'the mark reaches by id, place, and title alone');
 });

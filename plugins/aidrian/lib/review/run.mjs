@@ -121,8 +121,10 @@ function withPosts(s, result) {
   return result;
 }
 
-// The most characters of a finding's body a round keeps: what the looping signal compares (findings.mjs sameBody). It
-// holds a finding's claim and remedy, and keeps a 50-finding round's added size at 30 KB or less before compression.
+// The most characters of a finding's body a round keeps, as its `excerpt`: what the looping signal compares (findings.mjs
+// sameBody). It holds a finding's claim and remedy, and keeps a 50-finding round's added size at 30 KB or less before
+// compression. It is never the round finding's `body`: a reader that wants the whole finding, such as the stand-in's
+// residual (residual-filed.mjs residualsAt), takes a round finding's body first, and the cut would pass for the report.
 const ROUND_BODY = 600;
 
 // The current round's open findings, kept on its entry in the record, so the check at the cap can read each round's
@@ -149,7 +151,7 @@ function noteFindings({ state, head }, extra) {
       ...(isFindingId(each.id) ? { id: each.id, mint: each.mint, ...(Array.isArray(each.aliases) && each.aliases.length ? { aliases: each.aliases } : {}) } : {}),
       title: each.title ?? null, file: each.file ?? null, line: Number.isInteger(each.line) ? each.line : null, severity: each.severity ?? null,
       ...(each.security === true ? { security: true } : {}), pass: each.sources?.[0] ?? null,
-      ...(typeof each.body === 'string' && each.body !== '' ? { body: each.body.slice(0, ROUND_BODY) } : {}),
+      ...(typeof each.body === 'string' && each.body !== '' ? { excerpt: each.body.slice(0, ROUND_BODY) } : {}),
     })), ...violated].slice(0, 50)
     : null;
 }

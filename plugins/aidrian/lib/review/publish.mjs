@@ -31,7 +31,7 @@ import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { FLOW_ID, NAME } from './config.mjs';
 import { fileAt } from './diff.mjs';
-import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure, twinMatch } from './findings.mjs';
+import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
 import { DEPTHS, ONLY_NON_BEHAVIOUR } from './plan.mjs';
 
 // The words that report a withholding, whatever matched: never the matched text, its pattern, or the list it is on.
@@ -404,7 +404,7 @@ function namesBy(state, names) {
 // line as any other finding's, and nothing more: no title, body, evidence, or reason, as for every finding there;
 // anything else withholds them on a reading that is not private (R5).
 // What stays on this machine on every repository never posts: an index entry's recording reviewer, the title of an
-// entry closed as fixed or not reported again, the ids a dispatch note listed (Q2-A3), and a round finding's body.
+// entry closed as fixed or not reported again, the ids a dispatch note listed (Q2-A3), and a round finding's excerpt.
 export function postedCopy(record, post = {}) {
   const state = withoutEvidence(record);
   const checker = post.checker ?? plainChecker();
@@ -453,10 +453,10 @@ function withoutLocal(state) {
   for (const round of Array.isArray(view?.rounds) ? view.rounds : []) {
     if (!isObject(round)) continue;
     delete round.cap;
-    // A round finding's body is a cut of its pass finding's (run.mjs noteFindings), kept for the looping signal alone.
-    // A text check over the cut alone can pass where the whole body failed, when the cut splits a withheld phrase, so
-    // no copy posts it: this machine fills it back by id and mint (fillWithheld), as a public copy's.
-    for (const finding of Array.isArray(round.findings) ? round.findings : []) if (isObject(finding)) delete finding.body;
+    // A round finding's excerpt is a cut of its pass finding's body (run.mjs noteFindings), kept for the looping signal
+    // alone. A text check over the cut alone can pass where the whole body failed, when the cut splits a withheld
+    // phrase, so no copy posts it: this machine fills it back from its own round (fillWithheld).
+    for (const finding of Array.isArray(round.findings) ? round.findings : []) if (isObject(finding)) delete finding.excerpt;
   }
   for (const entry of Array.isArray(view?.waivers) ? view.waivers : []) {
     if (!isObject(entry)) continue;
@@ -748,28 +748,12 @@ function allowlisted(state, post, counter) {
     }
     return out;
   };
-  // An extension's looping or drifting evidence entry: its file and line only when its id names a finding the
-  // projection does not read as security (J1), and no finding of that id is a twin, by any match, body included, of
-  // one it does. twinClosure pairs no body, so the body twin of a security finding is not marked and posts its own place
-  // in its round and pass. A looping entry of such a finding, or of a security finding, is left out whole, counted:
-  // its round, its earlier round, and its match would tie the protected finding's round to the place the other side
-  // posts, and a `body` match only pairs two findings in one file (R2-7 of pull request 1512).
-  const recorded = recordedFindings(state);
-  const nearProtected = new Map();
-  const twinsProtected = (id) => {
-    if (!nearProtected.has(id)) {
-      const mine = recorded.filter((finding) => finding.id === id);
-      nearProtected.set(id, [...placeless].some((secured) => mine.some((finding) => twinMatch(finding, secured))));
-    }
-    return nearProtected.get(id);
-  };
-  const evidenceEntry = (head, pairs = false) => (source) => {
+  // An extension's drifting evidence entry: its file and line only when its id names a finding the projection does not
+  // read as security (J1).
+  const evidenceEntry = (head) => (source) => {
     if (!isObject(source)) return drop();
-    // A looping entry with no valid id, from an older record or a counter past its digits, cannot be told apart from a
-    // protected one, so it is left out whole, counted, whenever the copy withholds any security finding's place.
-    if (pairs && (isFindingId(source.id) ? secureIds.has(source.id) || twinsProtected(source.id) : placeless.size > 0)) return drop();
-    const out = object(source, { round: int, earlier_round: int, id: findingId, match: word(new Set(['id', 'place', 'title', 'body'])), file: () => undefined, line: () => undefined, title: () => drop() });
-    const named = isFindingId(source.id) && known.has(source.id) && !secureIds.has(source.id) && !twinsProtected(source.id);
+    const out = object(source, { round: int, earlier_round: int, id: findingId, match: word(new Set(['id', 'place', 'title'])), file: () => undefined, line: () => undefined, title: () => drop() });
+    const named = isFindingId(source.id) && known.has(source.id) && !secureIds.has(source.id);
     if (named && typeof source.file === 'string' && path(head)(source.file)) {
       out.file = source.file;
       if (source.line !== undefined && source.line !== null) {
@@ -815,7 +799,13 @@ function allowlisted(state, post, counter) {
         evidence: (evidence) => object(evidence, {
           converging: (each) => object(each, { round: int, open: int, previous_round: int, previous_open: int }),
           bloating: (each) => object(each, { fix_added: int, fix_added_all: int, original_added: int, limit: int }),
-          looping: list(evidenceEntry(head, true)),
+          // No looping entry posts here, each counted; the signal does. An entry's rounds and match tie two findings
+          // together, and when either is a security finding no filter of the entry can tell every way that ties the
+          // security finding's round to the other's file (R2-7 of pull request 1512).
+          looping: (value) => {
+            counter.n += Array.isArray(value) ? value.length : 1;
+            return undefined;
+          },
           drifting: list(evidenceEntry(head)),
         }),
       }),
@@ -995,8 +985,8 @@ function uniqueVerdicts(verdicts) {
 export function fillWithheld(remote, local) {
   if (!isObject(remote) || !isObject(local)) return remote;
   // Two sources that never cross. A round finding fills from the same round of this machine's record alone (the same
-  // head and date), so it gets back its own cut of the body, never a later pass's whole body; every other finding fills
-  // from this machine's pass results and index, never from a round, whose cut a pass would then post as its body.
+  // head and date), so it gets back its own excerpt; every other finding fills from this machine's pass results and
+  // index, never from a round, whose excerpt a pass would then post as its own.
   const keyOf = (finding) => (isFindingId(finding?.id) && isMint(finding?.mint) ? `${finding.id}:${finding.mint}` : null);
   const byKey = (findings) => {
     const map = new Map();
@@ -1094,19 +1084,10 @@ export function fillWithheld(remote, local) {
     for (const key of ['judge', 'stale_judge', 'human']) {
       if (isObject(entry[key]) && isObject(theirs[key]) && entry[key].at === theirs[key].at) fillKeys(entry[key], theirs[key]);
     }
-    const keys = ['round', 'earlier_round', 'id'];
     for (const kind of ['looping', 'drifting']) {
-      const posted = entry.signals?.evidence?.[kind];
-      for (const each of Array.isArray(posted) ? posted : []) {
-        fillKeys(each, matching(theirs.signals?.evidence?.[kind], each, keys), ['file', 'line', 'title']);
+      for (const each of Array.isArray(entry.signals?.evidence?.[kind]) ? entry.signals.evidence[kind] : []) {
+        fillKeys(each, matching(theirs.signals?.evidence?.[kind], each, ['round', 'earlier_round', 'id']), ['file', 'line', 'title']);
       }
-    }
-    // A looping entry the copy left out whole, a security finding's or its twin's (evidenceEntry), comes back from this
-    // machine's own entry of the same extension, in its order, when every entry the copy kept is one of this machine's.
-    const posted = entry.signals?.evidence?.looping;
-    const mine = theirs.signals?.evidence?.looping;
-    if (Array.isArray(posted) && Array.isArray(mine) && posted.length < mine.length && posted.every((each) => matching(mine, each, keys))) {
-      entry.signals.evidence.looping = mine.map((each) => posted.find((kept) => isObject(kept) && keys.every((key) => kept[key] === each[key])) ?? clone(each));
     }
   }
   if (isObject(remote.outcome) && isObject(local.outcome) && sameHead(remote.outcome.head, local.outcome.head) && remote.outcome.at === local.outcome.at) fillKeys(remote.outcome, local.outcome);

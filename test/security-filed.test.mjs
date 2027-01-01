@@ -52,6 +52,15 @@ test('the security kind takes a late low, a body acceptance marked since, and an
   assert.match(ids(at(SECURITY, received([tableAccepted('R2-1')]))), /finding R2-1 is no security finding/u);
 });
 
+test('at the cap a round finding`s excerpt is never the report: the stand-in reads the pass`s whole body (R3-9 of pull request 1512)', () => {
+  const whole = `${'What it breaks, and how to fix it. '.repeat(30)}`;
+  const withPass = (state) => {
+    state.passes = { 'agent:code-reviewer': { head: HEAD, list: [open({ body: whole })] } };
+  };
+  const scope = at(SECURITY, capped([open({ body: undefined, excerpt: whole.slice(0, 600) })]), withPass);
+  assert.equal(scope.ok && scope.residuals[0].body, whole);
+});
+
 test('on a head that holds both kinds, each takes its own findings alone', () => {
   const both = received([tableAccepted('R2-1'), lateLow('R2-5')]);
   assert.deepEqual([ids(at(RESIDUALS, both)), ids(at(SECURITY, both))], [['R2-1 medium'], ['R2-5 low']]);

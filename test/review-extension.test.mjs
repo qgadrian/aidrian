@@ -99,7 +99,7 @@ const BOUND = [
   [42, 'R2-1', 'Calls always target origin', 'Every request the remote reader builds still binds to the origin repository, not the repository the caller passed; resolve the repository from the caller argument first.'],
   [72, 'R3-1', 'Binding to the wrong project', 'Binding: requests from the remote reader reach the origin repository whatever repository the caller passed. Resolve the repository from the caller\'s argument before any request is built.'],
 ];
-const boundRounds = (withBody) => BOUND.map(([line, id, title, body], k) => round(k + 1, 'abc'[k], [{ id, file: 'src/remote.mjs', line, title, ...(withBody ? { body } : {}) }]));
+const boundRounds = (withBody) => BOUND.map(([line, id, title, body], k) => round(k + 1, 'abc'[k], [{ id, file: 'src/remote.mjs', line, title, ...(withBody ? { excerpt: body } : {}) }]));
 
 test('signals: a finding reworded at a moved line in the same file loops by its body', () => {
   const titles = new Set(BOUND.map(([, , title]) => normalizeTitle(title)));
@@ -107,13 +107,13 @@ test('signals: a finding reworded at a moved line in the same file loops by its 
   const looped = signals({ rounds: boundRounds(true) });
   assert.equal(looped.looping, true);
   assert.deepEqual(looped.evidence.looping.map((each) => [each.round, each.earlier_round, each.id, each.match]), [[2, 1, 'R2-1', 'body'], [3, 1, 'R3-1', 'body']]);
-  assert.ok(looped.evidence.looping.every((each) => !('body' in each)), 'the evidence names the finding, never its body');
+  assert.ok(looped.evidence.looping.every((each) => !('body' in each) && !('excerpt' in each)), 'the evidence names the finding, never its body');
   assert.equal(signals({ rounds: boundRounds(false) }).looping, false, 'without the bodies nothing ties them: the body decides');
 });
 
 test('twinMatch by body: the same file, at least 6 words of five letters or more, and 60% of the smaller body shared', () => {
   const ten = 'apple banana cherry damson elderberry guava lemon mango melon olive';
-  const at = (line, body, file = 'src/a.js') => ({ file, line, title: line < 50 ? 'Unchecked input' : 'Stale cache', body });
+  const at = (line, body, file = 'src/a.js') => ({ file, line, title: line < 50 ? 'Unchecked input' : 'Stale cache', excerpt: body });
   assert.equal(twinMatch(at(1, ten), at(90, 'apple banana cherry damson elderberry guava peach plums quince raisin')), 'body', 'six of ten shared is 60%');
   assert.equal(twinMatch(at(1, ten), at(90, 'apple banana cherry damson elderberry peach plums quince raisin sultana')), null, 'five of ten shared is under 60%');
   assert.equal(twinMatch(at(1, ten), at(90, ten, 'src/b.js')), null, 'the same body in another file');
@@ -132,7 +132,7 @@ test('the judge`s copy of the round history carries no finding body; the signals
   const history = () => ({ ...passing(), rounds: boundRounds(true) });
   const check = atCap({ state: emptyState(7, 'o/r'), source: 'plan', round: 3, head: 'c', policy: { mode: 'ask', max: 2 }, history, pr: 7 });
   assert.equal(check.status, 'extension_check');
-  assert.deepEqual(check.extension.history.map((each) => each.findings.map((finding) => Object.keys(finding).includes('body'))), [[false], [false], [false]]);
+  assert.deepEqual(check.extension.history.map((each) => each.findings.map((finding) => Object.keys(finding).includes('excerpt'))), [[false], [false], [false]]);
   assert.deepEqual(check.extension.history.map((each) => each.findings[0].id), ['R1-1', 'R2-1', 'R3-1']);
   assert.equal(check.extension.signals.looping, true, 'the signals read the bodies before the copy drops them');
 });

@@ -1376,7 +1376,7 @@ test('the posted copy: twins of a security finding post no place, in their own e
     const { copy } = postedCopy(state, { reading, checker: checker(), root, names: [] });
     const all = [...Object.values(copy.passes).flatMap((result) => result.list), ...copy.rounds.flatMap((round) => round.findings)];
     assert.ok(all.every((each) => each.file === undefined && each.line === undefined && each.security === true), `${label}: ${JSON.stringify(all)}`);
-    assert.deepEqual(copy.extensions[0].signals.evidence.looping.map((entry) => [entry.id, entry.file, entry.line]), [['R9-9', undefined, undefined]], `${label}: a looping entry of a security finding, or with no id, is left out, and one whose id names no finding posts no place`);
+    assert.equal(copy.extensions[0].signals.evidence.looping, undefined, `${label}: no looping entry posts`);
     assert.equal(copy.extensions[0].signals.evidence.drifting[0].file, undefined, `${label}: nor in a drifting one`);
     // The security findings' file, which no pass's file list names, is nowhere in what any write posts (J1).
     for (const [how, body] of writes(state, head, { reading, checker: checker(), root, names: [] })) assert.ok(!body.includes('src/b.js') && !JSON.stringify(stateFromComment(body, 7)).includes('src/b.js'), `${label}, ${how}`);
@@ -1386,58 +1386,33 @@ test('the posted copy: twins of a security finding post no place, in their own e
   plain.rounds = [];
   plain.extensions[0].signals.evidence.looping[0].id = 'R1-1';
   const kept = postedCopy(plain, { reading: { visibility: 'PUBLIC', inside: true }, checker: checker(), root, names: [] }).copy;
-  assert.deepEqual([kept.passes['engine:codex-local'].list[0].file, kept.extensions[0].signals.evidence.looping[0].file], ['src/a.js', 'src/a.js']);
+  assert.equal(kept.passes['engine:codex-local'].list[0].file, 'src/a.js');
 });
 
-test('the posted copy keeps every match a looping evidence entry names, the body match too', (t) => {
-  const { root, head } = checkout(t);
-  for (const match of ['id', 'place', 'title', 'body']) {
-    const state = sentinelRecord(head);
-    state.extensions[0].signals.evidence.looping[0].match = match;
-    const { copy } = postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: checker(), root, names: [] });
-    assert.equal(copy.extensions[0].signals.evidence.looping[0].match, match, `${match}: the posted entry keeps how the finding looped`);
-  }
-});
-
-test('the posted copy: a looping entry that pairs a finding with a security finding by body is left out, so no field ties the security finding`s round to a file (R2-7)', (t) => {
+test('a copy that is not private posts no looping entry, only the signal and a count; a private copy keeps each whole (R2-7 of pull request 1512)', (t) => {
   const { root, head } = checkout(t);
   const pass = 'engine:codex-local';
   const body = 'The refund handler trusts the client total before charging, so a crafted request settles a larger amount than the basket holds.';
-  const secured = { severity: 'high', security: true };
-  const record = (earlier, later = {}) => {
-    const state = sentinelRecord(head);
-    const second = { id: 'R2-4', mint: '00000004', title: 'Reader binds early', body, file: 'src/a.js', line: 35, severity: 'medium', ...later };
-    state.passes[pass].list = [second];
-    state.rounds = [
-      { head, at: ISO, open: 1, findings: [{ id: 'R1-1', mint: '00000001', title: 'Refund total unchecked', body, file: 'src/a.js', line: 5, pass, severity: 'medium', ...earlier }] },
-      { head, at: ISO, open: 1, findings: [{ ...second, pass }] },
-    ];
-    state.extensions[0].signals.evidence = { looping: [{ round: 2, earlier_round: 1, id: 'R2-4', file: 'src/a.js', line: 35, match: 'body' }] };
-    return state;
-  };
-  const posted = (state) => postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: checker(), root, names: [] }).copy;
-  // Either side a security finding: the earlier one, reworded in the later round, or the later one, which rewords an
-  // earlier finding whose place posts.
-  for (const [label, state, protectedRound] of [['earlier', record(secured), 1], ['later', record({}, secured), 2]]) {
-    const copy = posted(state);
-    const [round] = copy.rounds.filter((_, i) => i + 1 === protectedRound);
-    assert.deepEqual(round.findings.map((each) => [each.file, each.line, each.security]), [[undefined, undefined, true]], `${label}: the security finding posts no place`);
-    const loops = copy.extensions[0].signals.evidence.looping;
-    assert.deepEqual(loops, [], `${label}: no entry names a round, an earlier round, or a match that ties the two findings`);
-    assert.ok(!JSON.stringify(copy.extensions).includes('"body"') && !JSON.stringify(copy.extensions).includes('earlier_round'), `${label}: ${JSON.stringify(copy.extensions[0].signals)}`);
+  // The earlier finding, a security one, reworded at a moved line in the later round: the pair the body match ties.
+  const state = sentinelRecord(head);
+  const second = { id: 'R2-4', mint: '00000004', title: 'Reader binds early', body, file: 'src/a.js', line: 35, severity: 'medium' };
+  state.passes[pass].list = [second];
+  state.rounds = [
+    { head, at: ISO, open: 1, findings: [{ id: 'R1-1', mint: '00000001', title: 'Refund total unchecked', excerpt: body, file: 'src/a.js', line: 5, pass, severity: 'high', security: true }] },
+    { head, at: ISO, open: 1, findings: [{ ...second, excerpt: body, pass }] },
+  ];
+  const loops = [{ round: 2, earlier_round: 1, id: 'R2-4', file: 'src/a.js', line: 35, match: 'body' }, { round: 2, earlier_round: 1, file: 'src/a.js', line: 35, match: 'place' }];
+  state.extensions[0].signals.evidence = { looping: loops };
+  const post = (reading, record = state) => postedCopy(record, { reading, checker: checker(), root, names: [] });
+  for (const [label, reading] of NOT_PRIVATE.filter(([, each]) => each)) {
+    const { copy, withheld } = post(reading);
+    assert.equal(copy.extensions[0].signals.looping, true, `${label}: the signal posts`);
+    assert.equal(copy.extensions[0].signals.evidence.looping, undefined, `${label}: no entry names a round, an earlier round, or a match`);
+    const none = structuredClone(state);
+    none.extensions[0].signals.evidence.looping = [];
+    assert.equal(withheld - post(reading, none).withheld, loops.length, `${label}: each entry counted as withheld`);
   }
-  // An entry with no valid id, as an older record or an id counter past its digits leaves, cannot be checked against
-  // the security finding, so with one in the copy it is left out whole too.
-  for (const id of [undefined, null, 'R2-x']) {
-    const state = record(secured);
-    state.extensions[0].signals.evidence.looping[0].id = id;
-    assert.deepEqual(posted(state).extensions[0].signals.evidence.looping, [], `no id (${id}): the entry is left out`);
-    const open = record({});
-    open.extensions[0].signals.evidence.looping[0].id = id;
-    assert.deepEqual(posted(open).extensions[0].signals.evidence.looping.map((each) => [each.match, each.earlier_round, each.file]), [['body', 1, undefined]], `no id (${id}), no security finding: the entry stays, placeless`);
-  }
-  const [entry] = posted(record({})).extensions[0].signals.evidence.looping;
-  assert.deepEqual([entry.round, entry.earlier_round, entry.match, entry.file, entry.line], [2, 1, 'body', 'src/a.js', 35], 'no security finding on either side: the entry and its place stay');
+  assert.deepEqual(post({ visibility: 'PRIVATE', inside: true }).copy.extensions[0].signals.evidence.looping, loops, 'a private copy keeps every entry');
 });
 
 test('a machine that builds on a higher-revision posted copy keeps every field the projection withheld, and a restarted record gets none', (t) => {
@@ -1461,7 +1436,8 @@ test('a machine that builds on a higher-revision posted copy keeps every field t
   assert.equal(adopted.waivers[0].reason, `${S} waiver`, 'a string outside a finding, by its entry`s key');
   assert.equal(adopted.extensions[0].human.by, `${S} human`);
   assert.deepEqual([adopted.delegations[0].by, adopted.delegations[0].session], [`${S} person`, `${S} session`], 'a delegation`s withheld fields, by its head, kind, and time');
-  assert.deepEqual([adopted.extensions[0].signals.evidence.looping[0].file, adopted.extensions[0].signals.evidence.looping[0].line], ['src/a.js', 3], 'an evidence entry`s place');
+  assert.equal(adopted.extensions[0].signals.evidence.looping, undefined, 'no looping entry comes back from this machine`s record (R3-8)');
+  assert.equal(adopted.extensions[0].signals.looping, true, 'the signal stays');
   assert.equal(untextedBlocking(adopted), null);
 
   // A restarted record reuses the id: other mint marks, another waiver time.

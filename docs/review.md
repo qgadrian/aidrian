@@ -1170,11 +1170,9 @@ first one closed are security findings too; the twin match reads the finding ind
 a repository that is not private, unless [`review.publish.publicSecurity`](#publishing) is `"full"`, the posted record
 holds no file or line for a security finding, in its own entries, the index, or an extra round's looping and drifting evidence, and its residual
 row names it by id ([The record](#the-record)). The match errs toward withholding: a nearby finding under the same file
-can be read as a twin. A looping entry of a security finding, or of a finding that pairs with one by any match, the
-body match included, is left out of that record, counted as withheld. A body twin is not itself marked, so it posts its
-own place in its round and pass, and a body match pairs only findings in one file: the entry's rounds and match would
-tell which file the security finding is in. A looping entry with no valid finding id, from an older record or an id
-counter past its digits, cannot be checked, so while the record withholds any security finding it is left out too.
+can be read as a twin. A record posted to a repository that is not private holds no looping evidence entry at all,
+only the `looping` signal, each entry counted as withheld: an entry's rounds and match tie two findings together, and
+a body twin of a security finding is not itself marked, so it posts its own place in its round and pass.
 
 **Names on the pull request.** A reviewer, an agent, a stage, a pass id, and a flow and invariant pair are posted only
 where the plan or the config defines them: the plan note the step keeps, which holds every pass an engine plan of the
@@ -1746,10 +1744,11 @@ The stop changes neither the cap nor the rules below: an extra round over a red 
      four letters or more, without markup, in any order), or in the same file with the same body, so a finding reworded
      at a moved line still loops. Two bodies are the same when each holds at least 6 distinct words of five letters or
      more, and the words they share are at least 60% of the smaller body's. Each round keeps a finding's first 600
-     characters of body for this match; the judge's copy of the round history leaves the body out, and no posted copy
-     of the record holds it, since a text check over the cut alone can pass where the whole body failed. A machine that
-     builds on a copy fills the body back from the same round of its own record, by the finding's id and mint mark,
-     so on another machine a round holds no body, and the body match there pairs nothing. The body match reads the review step's own rounds
+     characters of body for this match, as its `excerpt`, never as its `body`, so a reader of the whole finding, such as
+     the security stand-in at the cap, takes the pass's report. The judge's copy of the round history leaves the excerpt
+     out, and no posted copy of the record holds it, since a text check over the cut alone can pass where the whole body
+     failed. A machine that builds on a copy fills the excerpt back from the same round of its own record, by the
+     finding's id and mint mark, so on another machine a round holds no excerpt, and the body match there pairs nothing. The body match reads the review step's own rounds
      alone: the bot's rounds that `aidrian pr await-review --request` counts keep each inline comment's title and
      place, never its body.
    - **drifting**: a finding after round 1 sits in a file the pull request did not change at its first round.
@@ -2831,9 +2830,8 @@ which the review step alone writes, are kept from the comment.
     security mark by its id and mint mark together, an index entry's fields, its recording reviewer included, from its
     own index entry, and a string outside a finding by its entry's head and time. A closed entry takes no finding's body
     or evidence. A round's finding fills from the same round of this machine's record (its head and date) alone, so it
-    gets back its own cut of the body, and a pass's finding never fills from a round. A looping entry the copy left out
-    for a security finding comes back from this machine's entry of the same extension, when every entry the copy kept is
-    one of its own. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
+    gets back its own excerpt, and a pass's finding never fills from a round. A looping evidence entry that a copy which
+    is not private left out never comes back. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
     A private copy still passes the text checks, and a slice's contracts and cross-slice notes post whole or not at
     all: a pass whose holds or not_affected verdict lost its evidence, or a slice that lost its report, and that this
     machine's own same-head result does not fill, is not counted as finished, so it runs again here. Missing verdict

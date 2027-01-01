@@ -2704,9 +2704,10 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   `review.publish.inline` says, from the pull request's posted record, read again just before a finished step or a clean
   merge's carry posts anything or saves its outcome. When that read fails, or finds the record held at a revision newer
   than the one the step read, as the step's opening read refuses one, the step posts no inline review and answers no
-  thread (the delete sweep still runs), publishes no summary, so the posted record stays as it was, a `received` is
-  saved as the retry (`incomplete` with `retry_recommended`, the reason naming the failed read), and `summary_error`
-  says so. For an id
+  thread (the delete sweep still runs), publishes no summary, so the posted record stays as it was, and saves whatever
+  it decided, a `round_limit` or `extension_check` included, as the retry (`incomplete` with `retry_recommended`, the
+  reason naming the failed read), at the revision the step read, so the next step's opening read still refuses a hold
+  one revision past it; `summary_error` says so. For an id
   both hold as one finding (no two different mint marks), the security mark, which only widens, is kept, a `fixed` or
   `not_reported` state, with its `closed_in`, wins over one that is not, and a post another write mapped (`reviewId`,
   `commentId`, or `fallbackId`) is kept where this write maps none, and so is each reply another write set aside in

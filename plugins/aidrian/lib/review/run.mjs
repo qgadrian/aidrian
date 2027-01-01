@@ -302,10 +302,11 @@ function settle(s, result) {
   // takeRecorded), or kept in a record a clean merge carries, can make a finding it accepted block, and raise its pass's
   // `open` count. Both merge gates trust a finished outcome, so the step saves the retry, whose next step decides on
   // the marked record.
-  // A `received` whose tail could not read the posted record again (closeOut) may stand on a copy another machine's mark
-  // made stale: it is saved as the retry too.
+  // A step whose tail could not read the posted record again, or found it held newer (closeOut), decided on a copy that
+  // may be stale: whatever it decided, a cap included, is saved as the retry, at the revision the step read, so the next
+  // step's opening read still refuses a hold one revision past it (state.mjs readRecord).
   const decide = (taken) => {
-    if (s.rereadError && result.status === 'received') retryInstead(result, [], `${s.rereadError}: run the step again`);
+    if (s.rereadError && !UNDECIDED.has(result.status)) retryInstead(result, [], `${s.rereadError}: run the step again`);
     else if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
     else if (result.status === 'received') {
       const holding = blockingPasses(s, state);
@@ -313,7 +314,7 @@ function settle(s, result) {
     }
     noteOutcome(state, result, (a, b) => isAncestor(root, a, b), repo);
   };
-  writeLocalState(project, state, { repo, removed, decide, settleExtensions: true });
+  writeLocalState(project, state, { repo, removed, decide, settleExtensions: true, preserveRevision: Boolean(s.rereadError) });
   return result;
 }
 
@@ -403,7 +404,7 @@ export const preExisting = (passes, resultFor) => passes.flatMap((pass) => {
 // of this machine's own findings, by id and mint mark, and the forge's ids of their posts, which hold no text; never a
 // closed state. A read that fails, or finds a hold newer than the revision the step read (`s.readRevision`), merges
 // nothing and sets `s.rereadError`: the step then posts nothing (closeOut) and publishes no summary, which keeps the
-// posted record, and saves no `received` (settle).
+// posted record, and saves only the retry, at the revision it read (settle).
 function mergePosted(s) {
   if (!s.onPr) return;
   const own = isPrivate(s.post().reading);

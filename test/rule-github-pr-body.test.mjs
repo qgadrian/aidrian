@@ -621,7 +621,6 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
     [[run({ pass: 0 })], `passed, 0 pass, 0 fail; at commit ${head}; it recorded zero passes, which supports no pass.`],
     [[run({ status: 'failed', pass: 0 })], `failed, 0 pass, 0 fail; at commit ${head}; it recorded zero passes, which supports no pass.`],
     [[run({ status: 'failed', pass: 11, fail: 1 })], `failed, 11 pass, 1 fail; at commit ${head}.`],
-    [[run({ status: 'unjudged', pass: null, fail: null })], `unjudged, no counts; at commit ${head}; no counts or confirmed successful exit establish a pass.`],
     [[run({ status: 'unjudged', pass: 7, fail: 0 })], `unjudged, 7 pass, 0 fail; at commit ${head}; the command exited nonzero despite passing counts.`],
   ]) {
     const reason = judge('- `npm test`: 12 pass', runs);
@@ -629,4 +628,33 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
     assert.ok(reason.includes(`${said} ${noCite}`), reason);
     assert.ok(!reason.includes(cite), reason);
   }
+
+  // A call that came back before its run ended, as one the host moved to the background at its time limit, leaves a row
+  // with no counts and no exit 0: the deny says that run may still be going and names the one step that clears it. The
+  // same gh command then passes once that run's own passing row lands.
+  const noResult = "its call returned with no counts and no exit 0, as a call does when the host moves its run to the background at the call's time limit, so that run may still be going";
+  const waitOwn = (name) => `Wait until the host says that run ended and its last line reads \`aidrian test ${name}: exit 0, recorded as passed …\`, then run this gh command again; a second run started meanwhile only slows the first.`;
+  // The lead every other Tests run deny gives, which would start the second run the wait warns against.
+  const lead = 'To get a result, run the command in the foreground to its end';
+  // The background-run advice, which would start a second run as well.
+  const outlasts = 'For a run that outlasts the host';
+  const rerunRecorded = 'Such a run records nothing when it ends: run it as `aidrian test run -- <the command as written>`, wait until its last line reads `aidrian test run: exit 0, recorded as passed …`, then run this gh command again.';
+  for (const [command, advice, fields] of [['npm test', rerunRecorded, {}], ['aidrian test changed', waitOwn('changed'), {}],
+    ['npm test', waitOwn('run'), { records: true }]]) {
+    const line = `- \`${command}\`: 12 pass`;
+    const going = [run({ command, status: 'unjudged', pass: null, fail: null, ...fields })];
+    const reason = judge(line, going) ?? '';
+    assert.match(reason, new RegExp(`^Blocked: the \`## Tests run\` section says \`${command}\` passed, but no run of it`, 'u'), 'the first sentence the dispatch log keys on stays');
+    assert.ok(reason.includes(`unjudged, no counts; at commit ${head}; ${noResult}. ${advice}`), reason);
+    assert.ok(!reason.includes(noCite) && !reason.includes(cite), reason);
+    assert.ok(!reason.includes(lead), `${command}: the wait is the one step: ${reason}`);
+    assert.ok(!reason.includes(outlasts), `${command}: the wait starts no background run: ${reason}`);
+    assert.equal(judge(line, [...going, run({ command })]), null, `${command}: the same gh command passes once the run's passing row lands`);
+  }
+  // A claim whose nearest run is not going keeps the lead, though another claim's run is.
+  const mixed = judge('- `npm test`: 12 pass\n- `node --test`: 3 pass', [run({ status: 'unjudged', pass: null, fail: null }), run({ command: 'node --test', status: 'failed', pass: 2, fail: 1 })]) ?? '';
+  assert.match(mixed, /Unclaimed lines: "- `npm test`: 12 pass", "- `node --test`: 3 pass"/u, 'both claims are judged');
+  assert.ok(mixed.includes(noResult) && mixed.includes(lead) && mixed.includes(outlasts), mixed);
+  const failed = judge('- `npm test`: 12 pass', [run({ status: 'failed', pass: 11, fail: 1 })]) ?? '';
+  assert.ok(failed.includes(lead) && failed.includes(outlasts), `a failed run keeps the lead and the background-run advice: ${failed}`);
 });

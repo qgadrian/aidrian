@@ -1416,6 +1416,34 @@ test('a run in an unknown folder supports no claim held to a tree, whose refusal
   assert.equal(facts([unknown]), 'the nearest recorded run is of `node --test`: passed, 12 pass, 0 fail; its folder could not be told from its command. Run it again with a literal absolute path, `env -C <path> ...`.');
   assert.match(facts([placed, unknown]), /at commit abc\. Cite one finished run/u, 'a pass in a known folder is the one to cite');
   assert.match(facts([{ ...unknown, status: 'failed', pass: 11, fail: 1 }]), /its folder could not be told from its command\. Report that outcome, or get a passing run\.$/u);
+
+  // A run whose call came back with no counts and no exit 0 may still be going: the advice is to wait for a run that
+  // records its own end, and which one depends on whether the key is of such a run.
+  const going = { ...placed, status: 'unjudged', pass: null, fail: null };
+  const NO_RESULT = "its call returned with no counts and no exit 0, as a call does when the host moves its run to the background at the call's time limit, so that run may still be going";
+  assert.equal(facts([going]), `the nearest recorded run is of \`node --test\`: unjudged, no counts; at commit abc; ${NO_RESULT}. ` +
+    'Such a run records nothing when it ends: run it as `aidrian test run -- <the command as written>`, wait until its last line reads `aidrian test run: exit 0, recorded as passed …`, then run this gh command again.');
+  const changed = { ...claim, key: 'aidrian test changed --base origin/main' };
+  assert.equal(claimFacts(changed, [{ ...going, command: changed.key }], { tree: 't9', commitOf: () => 'abc' }),
+    `the nearest recorded run is of \`aidrian test changed --base origin/main\`: unjudged, no counts; at commit abc; ${NO_RESULT}. ` +
+    'Wait until the host says that run ended and its last line reads `aidrian test changed: exit 0, recorded as passed …`, then run this gh command again; a second run started meanwhile only slows the first.');
+  // A foreground `aidrian test run --` the host moved to the background is keyed by the command it wraps, yet records
+  // its own end: its row says so, and the wait is for that command's end line.
+  const wrapped = checkRows({ command: 'aidrian test run -- node --test', cwd: '/x', output: 'still going\n', exitZero: false,
+    tree: () => ({ tree: 'tree of /x', trackedTree: 'tree of /x', untrackedCode: [] }) });
+  assert.deepEqual(wrapped.map(({ command, status, pass, records }) => [command, status, pass, records]), [['node --test', 'unjudged', null, true]]);
+  assert.equal(facts(wrapped), `the nearest recorded run is of \`node --test\`: unjudged, no counts; at commit abc; ${NO_RESULT}. ` +
+    'Wait until the host says that run ended and its last line reads `aidrian test run: exit 0, recorded as passed …`, then run this gh command again; a second run started meanwhile only slows the first.');
+  // A call that ended with a nonzero exit is of no run still going: its row says so, and its fact is the one it had.
+  const ended = checkRows({ command: 'node --test', cwd: '/x', output: 'not in a git checkout\n', exitZero: false, exitNonzero: true,
+    tree: () => ({ tree: 'tree of /x', trackedTree: 'tree of /x', untrackedCode: [] }) });
+  assert.deepEqual(ended.map(({ status, pass, exitNonzero }) => [status, pass, exitNonzero]), [['unjudged', null, true]]);
+  assert.equal(facts(ended), 'the nearest recorded run is of `node --test`: unjudged, no counts; at commit abc; no counts or confirmed successful exit establish a pass. Report that outcome, or get a passing run.');
+  // A run at no commit whatever git holds keeps its own fact, and no instruction to wait for it.
+  for (const [row, fact] of [[{ ...unknown, status: 'unjudged', pass: null, fail: null }, 'its folder could not be told from its command'],
+    [{ ...going, filesChanged: true }, 'at commit abc']]) {
+    assert.equal(facts([row]), `the nearest recorded run is of \`node --test\`: unjudged, no counts; ${fact}; no counts or confirmed successful exit establish a pass. Report that outcome, or get a passing run.`);
+  }
 });
 
 const BODY = (lines) => `## Summary\n\n- x\n\n## Tests run\n\n${lines.join('\n')}\n`;

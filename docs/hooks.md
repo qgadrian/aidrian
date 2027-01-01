@@ -4085,8 +4085,19 @@ Two checks read it:
   count, cite it with none. For one whose
   commit was not found, it says to commit the files it ran on and cite that commit, or run it at the commit cited. For
   one whose folder is unknown, it says so in place of the commit, and to run it again with a literal absolute path. For
-  any other, as a failed or unjudged one, one of zero passes, or none, it says to report that outcome or get a passing
-  run. The run's record key only names it, since a key drops quotes and a long one is cut.
+  an unjudged one with no counts and no nonzero exit in a known folder whose files did not change, as when the call
+  came back before its run ended because the host moved the run to the background at the call's time limit, it says
+  that run may still be going, and names the one step that gets its result on record: for a run that records its own
+  end, `aidrian test changed` or a command started as `aidrian test run -- <command>` (its row holds `records: true`,
+  since its key is the wrapped command alone), wait until the host says the run ended with the line
+  `aidrian test changed: exit 0, recorded as passed …` or `aidrian test run: exit 0, recorded as passed …`, then run
+  the gh command again; for any other command, run it as `aidrian test run -- <the command as written>` and wait for
+  its `aidrian test run: exit 0, recorded as passed …` line. When every such claim's run may still be going, the deny
+  leaves out its lead to run the command in the foreground and its advice to start a run that outlasts the host in the
+  background, so the wait is its one step. The same gh command passes
+  once that run's passing row lands. A row whose call ended with a nonzero exit holds `exitNonzero: true` and is of no
+  run still going. For any other, as a failed or unjudged one, one of zero passes, or none, it says to report that
+  outcome or get a passing run. The run's record key only names it, since a key drops quotes and a long one is cut.
 - The evidence check of the subagent stop hook reads the subagent's final report the same way, at any tree, against its
   own rows since its run started: a run of the session or of another agent is that one's to report. The report is
   read in one pass over its lines, with fences found as the body rule finds them. A machine handoff's JSON, a

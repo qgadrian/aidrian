@@ -405,4 +405,15 @@ test('the installed command runs a real test in its own process, and aidrian tes
   assert.match(changed.stderr, /^aidrian test changed: exit 0, recorded as passed for session changed at tree [0-9a-f]{12}\n$/u);
   assert.match(changed.stdout, /\nℹ pass 3\nℹ fail 0\n$/u);
   assert.deepEqual(recorded('changed').map(({ command, status, pass, untrackedCode }) => [command, status, pass, untrackedCode]), [['aidrian test changed --base HEAD', 'passed', 3, ['new.test.mjs']]]);
+
+  // The end line a pull request body deny tells an agent to wait for is the one each command prints as it passes.
+  const waitFor = (key, fields = {}) => {
+    const going = { command: key, status: 'unjudged', pass: null, fail: null, tree: 't', trackedTree: 't', untrackedCode: [], ...fields };
+    const said = claimFacts({ key, counts: [], commits: [] }, [going], { tree: 't', commitOf: () => 'abc' });
+    return /its last line reads `([^`]+) …`/u.exec(said)?.[1];
+  };
+  for (const [key, stderr, fields] of [['aidrian test changed --base HEAD', changed.stderr], ['node --test', ran.stderr], ['node --test', ran.stderr, { records: true }]]) {
+    const line = waitFor(key, fields);
+    assert.ok(line && stderr.split('\n').some((each) => each.startsWith(`${line} `)), `${key}: ${line}\n${stderr}`);
+  }
 });

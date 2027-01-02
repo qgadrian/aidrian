@@ -49,6 +49,9 @@ export function fixChanges(root, from, to) {
     const paths = /^[RC]/u.test(status) ? 2 : 1;
     const path = words[at + paths];
     if (!status || path === undefined) throw new Error(`git printed a raw record it cannot read: ${JSON.stringify(words[at])}`);
+    // A path whose bytes are not UTF-8 decodes with U+FFFD, so two distinct paths may read as one and one's status
+    // would take the other's: the split is off (the stop files nothing) rather than pair them by a lossy name.
+    if (path.includes('\uFFFD') || statusOf.has(path)) throw new Error(`git printed a path that cannot be told apart without loss: ${JSON.stringify(path)}`);
     statusOf.set(path, status);
     at += 1 + paths;
   }

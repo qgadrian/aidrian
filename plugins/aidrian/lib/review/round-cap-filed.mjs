@@ -300,8 +300,8 @@ export function commentBody({ head, issue, url, ids, proportion = false }) {
 
 // The review trail of pull request `pr` and both branches' policies as the filing reads them for base `base`: the
 // trail's own branch files where they stand in (trailPolicies), else read again (branchPolicies). A trail on another
-// base throws (merge-trust.mjs baseMovedProblem). The writer and the proportion stop's bot check (extension.mjs
-// stopConsent botBlocks) both read it, so the stop and the filing judge one verdict under one bot.
+// base throws (merge-trust.mjs baseMovedProblem). The writer and the proportion stop's last check (extension.mjs
+// stopConsent botBlocks) both read it, so the stop and the filing judge one consent and one verdict under one bot.
 export function filingTrail(forge, { repo, host, pr, base, prefix }) {
   const trail = forge.reviewTrail(repo, pr, { host, paths: trailPaths(prefix) });
   const moved = baseMovedProblem(trail, base);

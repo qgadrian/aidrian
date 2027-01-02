@@ -5,6 +5,10 @@
 // since a verdict that refuses the filing keeps the fix route. review-proportion-scope.test.mjs tests the rest.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { fixChanges } from '../plugins/aidrian/lib/review/diff.mjs';
@@ -119,10 +123,37 @@ test('the stop judges the bot by the policies its review trail gives, as the fil
   const rejected = await withTrail(t, (r, head) => (r.trail = { branches, reviews: [{ bot: true, login: 'other-bot[bot]', commit: head, state: 'CHANGES_REQUESTED' }] }));
   assert.equal(rejected.status, 'fix_required', JSON.stringify(rejected.proportion ?? null));
   assert.match(rejected.proportion.stop.unfiled, /review bot's verdict refuses the filing: other-bot\[bot\] reviewed head .* as changes_requested/u);
+  // The team turned full autonomy and auto-merge off since the first overflow stage: the trail's branch files say so,
+  // and the filing's consent refuses under them, so the stop rechecks consent from that same read and files nothing.
+  const off = JSON.stringify({ version: 1, github: { maxReviewRounds: 6, extraRounds: 'off', autoMerge: { allow: false } } });
+  const declined = { default: { name: 'main', pointer: null, config: off, knowledge: null }, base: { name: 'main', pointer: null, config: off } };
+  const withdrawn = await withTrail(t, (r) => (r.trail = { branches: declined }));
+  assert.equal(withdrawn.status, 'fix_required', JSON.stringify(withdrawn.proportion ?? null));
+  assert.match(withdrawn.proportion.stop.unfiled, /consent, read again from the review trail, refuses the filing/u);
   // A trail that reads another base than the step's: the filing would refuse it, so the stop files nothing.
   const retargeted = await withTrail(t, (r) => (r.trail = { base: 'release' }));
   assert.equal(retargeted.status, 'fix_required', JSON.stringify(retargeted.proportion ?? null));
   assert.match(retargeted.proportion.stop.unfiled, /verdict could not be read \(the review trail reads its base as release, not main/u);
+});
+
+test('fixChanges throws on paths that are not UTF-8, so a deletion never takes an addition\'s status by a lossy name', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-lossy-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (args, input) => {
+    const out = spawnSync('git', args, { cwd: dir, input, encoding: 'utf8' });
+    if (out.status !== 0) throw new Error(out.stderr);
+    return out.stdout.trim();
+  };
+  // process-proof: a repository to hold the two trees, whose names no file system here may hold.
+  git(['init', '-q']);
+  // process-proof: the empty blob both trees name, deleted under one non-UTF-8 name and added under another.
+  const blob = git(['hash-object', '-w', '--stdin'], '');
+  const tree = (byte) => Buffer.concat([Buffer.from('100644 blob '), Buffer.from(blob), Buffer.from('\t'), Buffer.from([byte]), Buffer.from('\0')]);
+  // process-proof: the tree whose empty file named 0xff the fix deletes, built from raw bytes by git itself.
+  const from = git(['mktree', '-z'], tree(0xff));
+  // process-proof: the tree that adds an empty file named 0xfe, which decodes to the same U+FFFD as 0xff.
+  const to = git(['mktree', '-z'], tree(0xfe));
+  assert.throws(() => fixChanges(dir, from, to), /cannot be told apart without loss/u);
 });
 
 test('an empty first file a fix deleted turns the split off: git\'s deletion status, not its line count, says so', async (t) => {

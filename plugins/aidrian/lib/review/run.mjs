@@ -348,9 +348,9 @@ function unfiledSplit(s, split, why) {
 // so no later cap inherits the mark. The record it would leave is first held to the round cap floor's own reading
 // (round-cap-filed.mjs fileableAtCap): where that floor could not file it, as when a slice and the cross-cutting pass
 // name one mistake by two ids or the cause cannot list every finding, the round stays `fix_required`, every finding
-// to fix, and `proportion.stop.unfiled` says why. So it stays where the review bot's verdict on the head, read from
-// the forge by the filing's own read, under the policies its trail gives (extension.mjs stopConsent botBlocks), refuses
-// the filing and no wait would clear it.
+// to fix, and `proportion.stop.unfiled` says why. So it stays where the consent or the review bot's verdict on the head,
+// both read from the forge by the filing's own one read, under the policies its trail gives (extension.mjs stopConsent
+// botBlocks), refuses the filing and no wait would clear it.
 async function proportionCap(s, extra) {
   const { state, head } = s;
   noteFindings(s, extra);

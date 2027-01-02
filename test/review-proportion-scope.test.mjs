@@ -81,12 +81,12 @@ test('overflowBase: every first file, ignored ones too, a whole-file rename, and
   assert.deepEqual(base({ firstAll: ['a'], nowAll: ['a', 'o'], fixed: [same('o', 4)] }), ['a'], 'a line removed from a file the fixes brought in');
   assert.equal(base({ firstAll: ['a'], nowAll: ['a', 'b', 'c'], fixed: [] }), null, 'more new files than first ones');
   assert.equal(base({ firstAll: ['a'], nowAll: ['a', 'o'], fixed: [same('a', 1), same('o')] }), null, 'a fix removed a line from a first file');
-  assert.equal(base({ firstAll: ['a'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 2 }] }), null, 'a rename that lost lines');
+  assert.equal(base({ firstAll: ['a'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 2, deleted: false }] }), null, 'a rename that lost lines');
   assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [same('a', null)] }), null, 'a binary first file');
   assert.equal(base({ firstAll: ['a'], nowAll: [], fixed: [same('a', 0, true)] }), null, 'an empty first file deleted');
   assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [{ from: 'a', to: 'a', removed: 0 }] }), null, 'a change whose deletion status is not known');
-  assert.equal(base({ firstAll: ['a', 'b'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 0 }] }), null, 'a first file renamed onto another');
-  assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [{ from: 'o', to: 'a', removed: 0 }] }), null, 'a file renamed onto a first file');
+  assert.equal(base({ firstAll: ['a', 'b'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 0, deleted: false }] }), null, 'a first file renamed onto another');
+  assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [{ from: 'o', to: 'a', removed: 0, deleted: false }] }), null, 'a file renamed onto a first file');
   for (const missing of [{ firstAll: null }, { nowAll: null }, { fixed: null }, { firstAll: [] }, { fixed: [{ from: 'a' }] }]) {
     assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [], ...missing }), null, JSON.stringify(missing));
   }

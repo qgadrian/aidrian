@@ -1547,7 +1547,8 @@ this read, whatever the repository sets, so a copy of a first file counts as a f
 reviewed only part of the change, the rest pushed after it is no overflow: if the files the pull request changes now
 outside the first files outnumber the first files, nothing is overflow. The stop reads git's machine output
 (`--raw --numstat -z`) under the C locale, so a warning reads the same on every machine: a diff too large for git to pair
-every rename splits nothing, and so does a git read that fails.
+every rename splits nothing, and so does a git read that fails, or a path that is not UTF-8, since two such paths may
+read back as one.
 
 The session fixes `fix` and `unnamed`, leaves `overflow`, and pushes. A stage whose every open finding is overflow is
 passed on to the next, so every pass reviews the head, the review bot's included. A stage the Human chose to review in
@@ -1561,7 +1562,9 @@ an open finding in a stage the Human took over and has not signed off, since no 
 finding is open there. It also covers a review bot verdict on the head that refuses the filing and that no wait would clear,
 read from GitHub's review trail as `aidrian pr file-findings` reads it, under the policies that trail gives and on its
 base, so the stop and the filing judge one verdict by one bot. An example is a status card of the head that
-still records an earlier finding of the bot's. So does a trail that cannot be read. A verdict still pending keeps the stop, and the
+still records an earlier finding of the bot's. The consent is judged again from that same read, as the filing judges
+it: a team that turned full autonomy and `github.autoMerge.allow` off while a later stage ran keeps the fix route. So
+does a trail that cannot be read. A verdict still pending keeps the stop, and the
 merge gate waits for it.
 
 Each later stage that stops rebuilds the split over every finding open so far. When every stage passed but the

@@ -102,11 +102,11 @@ export function closingSwitch({ project, committed, forge, repo, url, base }) {
 // (round-cap-filed.mjs botOf). `unfiled` says why the stop is off where the team did not decline it: a read that failed,
 // or no review bot set. The stop then keeps the fix route and names that reason (run.mjs proportionStop); a team
 // that declined gets no `unfiled`, and § Proportion's scope decision stands as before.
-// The function's `botBlocks(head)` says why the review bot's verdict on `head`, read from pull request `pr`'s review
-// trail under the policies and on the base that trail gives, by the filing's own read (round-cap-filed.mjs
-// filingTrail), never the policies the consent was read with, refuses the filing no wait would clear, or null: a
-// verdict still pending is null, since the merge gate waits for it; a trail on another base, or a failed read, is a
-// reason too.
+// The function's `botBlocks(head)` says why the consent or the review bot's verdict on `head`, both read from pull
+// request `pr`'s review trail under the policies and on the base that trail gives, by the filing's own one read
+// (round-cap-filed.mjs filingTrail), never the policies the consent was first read with, refuses the filing no wait
+// would clear, or null: a verdict still pending is null, since the merge gate waits for it; a trail on another base,
+// or a failed read, is a reason too.
 export function stopConsent({ project, forge, repo, url, base, pr = null }) {
   let on = null;
   let read = null;
@@ -133,6 +133,10 @@ export function stopConsent({ project, forge, repo, url, base, pr = null }) {
     try {
       if (!Number.isSafeInteger(pr)) return 'the pull request\'s number is not known, so the review bot\'s verdict cannot be read';
       const { trail, policies } = filingTrail(forge, { repo, host: read.host, pr, base, prefix: read.prefix });
+      // The consent again, from the same read, as the filing checks it (round-cap-filed.mjs capConsent): a team that
+      // turned it off since the first overflow stage refuses the filing.
+      const fresh = residualConsent({ autonomy: resolveFullAutonomy({ project, policies, base }), policies, base });
+      if (!fresh.on) return `the stop's consent, read again from the review trail, refuses the filing: ${fresh.why}`;
       const bot = botOf(policies, trail, head);
       return bot && bot.kind !== 'pending' ? `the review bot's verdict refuses the filing: ${bot.why}` : null;
     } catch (error) {

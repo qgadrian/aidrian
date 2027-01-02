@@ -35,6 +35,11 @@
           "status": 0
         },
         {
+          "step": "run",
+          "script": "names-reminder.mjs",
+          "status": 0
+        },
+        {
           "step": "refuse",
           "status": "codemode"
         },
@@ -76,6 +81,11 @@
         {
           "step": "run",
           "script": "hook-session-start.mjs",
+          "status": 0
+        },
+        {
+          "step": "run",
+          "script": "names-reminder.mjs",
           "status": 0
         },
         {

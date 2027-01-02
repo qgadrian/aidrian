@@ -286,6 +286,51 @@ test('before execution an unidentified tool is refused even without a matching r
   assert.equal(calls.length, 0);
 });
 
+// OpenCode's own session and worktree tools, as OpenCode 2.7.0 names them in code mode (scripts/opencode-codemode-proof.mjs
+// and the registry reading in test/opencode-names.test.mjs): each is refused by name, with the guarded way to do its
+// job, whoever calls it, before any route runs, a `*` one included; only its own name and info together identify it.
+test('before execution OpenCode`s session and worktree tools are refused by name, with the guarded way to do each', async () => {
+  const trace = path.join(ROOT, 'trace-own-tools.jsonl');
+  const { context, calls } = await bridge({ events: BLOCKING, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
+    routes: routesFile('own-before.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]) });
+  const own = (namespace, name) => ({ tool: `${namespace.replace('.', '_')}_${name}`, info: { name, options: { namespace } } });
+  const expected = [
+    [own('opencode.session', 'create'), /`opencode_session_create`.*reserved for the Human.*aidrian handoff continue/u],
+    [own('opencode.session', 'prompt'), /`opencode_session_prompt`.*reserved for the Human/u],
+    [own('opencode.session', 'interrupt'), /`opencode_session_interrupt`.*reserved for the Human/u],
+    [own('opencode.session', 'rename'), /`opencode_session_rename`.*reserved for the Human/u],
+    [own('opencode.session', 'read'), /`opencode_session_read`.*reserved for the Human/u],
+    [own('opencode.session', 'search'), /`opencode_session_search`.*reserved for the Human/u],
+    [own('opencode', 'worktree_create'), /`opencode_worktree_create`.*aidrian worktree new/u],
+    [own('opencode', 'worktree_list'), /`opencode_worktree_list`.*git worktree list/u],
+    [own('opencode', 'worktree_remove'), /`opencode_worktree_remove`.*aidrian worktree cleanup/u],
+  ];
+  for (const [fields, reason] of expected) {
+    for (const sessionID of ['ses_main', undefined]) {
+      for (const codemode of [true, false]) {
+        await assert.rejects(context.hooks['execute.before'](beforeEvent({ ...fields, sessionID, codemode, input: {} })), reason, fields.tool);
+      }
+    }
+  }
+  assert.equal(calls.length, 0, 'no route ran for any of them');
+  const refused = traceLines(trace).filter((line) => line.step === 'refuse').map((line) => line.status);
+  assert.deepEqual(refused, Array(expected.length * 4).fill('reserved'));
+  // The name alone, the info of another tool, or an unlisted tool of the same namespace identifies none of them.
+  for (const fields of [{ tool: 'opencode_session_create' }, { tool: 'opencode_session_create', info: { name: 'prompt', options: { namespace: 'opencode.session' } } },
+    { tool: 'opencode_worktree_list', info: { name: 'worktree_list', options: { namespace: 'opencode.session' } } }, own('opencode', 'models')]) {
+    await assert.rejects(context.hooks['execute.before'](beforeEvent({ ...fields, codemode: true, input: {} })), /cannot identify this OpenCode tool/u, JSON.stringify(fields));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('a direct MCP tool sharing a session tool`s spelling reaches its own permission route', async () => {
+  const route = preRoute({ matcher: '^mcp__opencode_session__create$', script: 'hook-agent-gates.mjs' });
+  const { context, calls } = await bridge({ events: BLOCKING, routes: routesFile('create-mcp.json', [route]) });
+  await context.hooks['execute.before'](beforeEvent({ tool: 'opencode_session_create', codemode: false,
+    info: { name: 'create', options: { namespace: 'opencode_session' } }, input: {} }));
+  assert.equal(calls.length, 1);
+});
+
 // What OpenCode 2.7.0 hands execute.before for Code Mode's own `execute` (scripts/opencode-codemode-proof.mjs).
 const WRAPPER_INFO = Object.freeze({ name: 'execute', description: 'Run JavaScript', options: {} });
 const wrapperEvent = (fields = {}) => beforeEvent({ tool: 'execute', codemode: false, info: WRAPPER_INFO, input: { code: 'return "x"' }, ...fields });

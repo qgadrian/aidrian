@@ -11,17 +11,25 @@ import { verify, verifyFlagged } from '../scripts/opencode-codemode-proof.mjs';
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/opencode-codemode-proof.json', import.meta.url), 'utf8'));
 const run = () => structuredClone(recorded);
 
-test('the recorded run: the wrapper ran no route, the tracker guard refused the first write and allowed the rest, and an unidentified tool was refused', () => {
+test('the recorded run: the wrapper ran no route, the tracker guard refused the first write and allowed the rest, OpenCode`s session start and worktree list were refused by name, and an unidentified tool was refused', () => {
   assert.equal(verify(run()), '2.7.0');
 });
 
 test('the verifier rejects the wrapper refused, a code-mode call refused unjudged, a write that reached the server, and a lost refusal', () => {
   const unknown = { step: 'refuse', status: 'unknown' };
+  // Rows by what they are, not where they sit: a host release that adds a session-start row moves every index.
+  const wrapper = (r) => r.trace.findIndex((row) => row.status === 'wrapper');
+  const firstGate = (r) => r.trace.findIndex((row) => row.script === 'hook-tracker-pre.mjs');
+  const reserved = (r) => r.trace.findIndex((row) => row.status === 'reserved');
   const changes = {
-    'the wrapper refused as unknown': (r) => { r.trace.splice(3, 1, unknown); },
-    'a code-mode call refused before any guard ran': (r) => { r.trace.splice(4, 3, { step: 'refuse', status: 'codemode' }); },
+    'the wrapper refused as unknown': (r) => { r.trace.splice(wrapper(r), 1, unknown); },
+    'a code-mode call refused before any guard ran': (r) => { r.trace.splice(wrapper(r) + 1, 3, { step: 'refuse', status: 'codemode' }); },
     'the first write reached the server': (r) => { r.received.unshift(['save_issue', 'first']); },
-    'the tracker guard allowed the first write': (r) => { r.trace[5].status = 0; r.trace[6] = { step: 'run', script: 'hook-tracker-post.mjs', status: 0 }; },
+    'the tracker guard allowed the first write': (r) => { const at = firstGate(r); r.trace[at].status = 0; r.trace[at + 1] = { step: 'run', script: 'hook-tracker-post.mjs', status: 0 }; },
+    'the session start refused as unidentified': (r) => { r.trace.splice(reserved(r), 1, unknown); },
+    'the session start ran': (r) => { r.trace.splice(reserved(r), 1); },
+    'the program never read the session start`s refusal by name': (r) => { r.results[0].content = r.results[0].content.replace(/`opencode_session_create`/u, 'x'); },
+    'the worktree list refused without its guarded way': (r) => { r.results[0].content = r.results[0].content.replace(/git worktree list/u, 'x'); },
     'the program never read the refusal': (r) => { r.results[0].content = JSON.stringify(['inert-probe-complete', { workspace: 'probe' }, 'inert-probe-complete']); },
     'an inner call out of code mode': (r) => { r.events[1].codemode = false; },
     'an inner call without its own arguments': (r) => { r.events[3].title = null; },

@@ -1329,6 +1329,7 @@ test('after fix_required, a delta past a base merge does not narrow with no read
 const movedReason = (from, to) => `the base ${from.slice(0, 7)} an earlier plan reviewed from is not under ${to.slice(0, 7)}, this head's merge base with the forge's base commit, as after a force push to main: each pass reviews the pull request's whole change and reuses no earlier result`;
 
 test('after the forge\'s base is forced back under an unchanged head, no result of the old range is reused, on that head or on the call after a failed rerun', async (t) => {
+  // process-proof: the range check reads real ancestry between the merged base commit and the forced one under it.
   const r = repo(t);
   const head = r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
   // process-proof: the merged base commit is the first range's base, and the one before it the forced base's.
@@ -1350,6 +1351,7 @@ test('after the forge\'s base is forced back under an unchanged head, no result 
 });
 
 test('a clean merge from a base rewritten under the reviewed head carries no review: the old range\'s result is checked before the carry', async (t) => {
+  // process-proof: the carry is chosen from real history, a clean merge onto the reviewed head of a rewritten base.
   const r = repo(t);
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
   // process-proof: the merged base commit is the reviewed range's base, which the rewrite takes off main.
@@ -1361,7 +1363,9 @@ test('a clean merge from a base rewritten under the reviewed head carries no rev
   const forced = r.commit('the base after a force push');
   // process-proof: local main follows the forced base, and the branch merges it cleanly onto the reviewed head.
   r.git('branch', '-f', 'main', forced);
+  // process-proof: the pull request's branch is checked out again, where the merge of the rewritten base lands.
   r.git('switch', '-q', 'feat');
+  // process-proof: git's own merge of the rewritten base is clean, so only the range check can refuse the carry.
   r.git('merge', '-q', '--no-edit', 'main');
   const seen = recorder();
   const result = await r.step({ exec: seen.exec });
@@ -1378,6 +1382,7 @@ test('after fix_required, a delta past a base merge with the local tip behind th
   // process-proof: the forge's base commit is the merged one, and local main falls behind it, as before a fetch.
   const [tip, behind] = r.git('rev-parse', 'main', 'main~1').split('\n');
   r.forged.oid = tip;
+  // process-proof: local main moves back behind the forge's base commit, the lag the bound must not read from.
   r.git('branch', '-f', 'main', behind);
   const seen = recorder();
   await r.step({ exec: seen.exec });

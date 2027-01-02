@@ -1244,6 +1244,7 @@ test('baseMergeOf: a base merge whose other parent the forge\'s base commit does
 });
 
 test('a local base tip behind the forge\'s base commit reads the range from the forge\'s, so what the base alone brought is outside it', async (t) => {
+  // process-proof: a real merge of main, and main moved back behind it, give the two merge bases the range is chosen from.
   const r = repo(t);
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
   // process-proof: the forge's base commit is main's tip, which the branch merged, and the commit before it is local main's.
@@ -1258,6 +1259,7 @@ test('a local base tip behind the forge\'s base commit reads the range from the 
 });
 
 test('after a force push takes a commit the branch holds off the base, a plain fix reuses no earlier result and reviews the whole change', async (t) => {
+  // process-proof: real history holds the merged base commit the first review read from and the forced base under it.
   const r = repo(t);
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
   // process-proof: the merged base commit, the first review's base, and the one before it, the base after the force push.

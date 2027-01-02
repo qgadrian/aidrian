@@ -129,6 +129,7 @@ function repo(t, review = {}, github = {}) {
   for (const d of ['a', 'b', 'c', 'd']) write(`src/${d}/x.js`, '1\n2\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'change');
+  // process-proof: the forge reads the branch's real head at each step, which moves after a fix, beside main's base commit.
   const forge = { change: () => ({ number: 3, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', baseRefOid: main }), repo: () => 'o/r', conversationComments: () => [], reviews: () => [], reviewComments: () => [], postComment: () => {}, editComment: () => {} };
   const step = (exec) => {
     const project = projectAt(dir);

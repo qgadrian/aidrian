@@ -296,7 +296,7 @@ test('before execution OpenCode`s session and worktree tools are refused by name
   const own = (namespace, name) => ({ tool: `${namespace.replace('.', '_')}_${name}`, info: { name, options: { namespace } } });
   const expected = [
     [own('opencode.session', 'create'), /`opencode_session_create`.*reserved for the Human.*aidrian handoff continue/u],
-    [own('opencode.session', 'prompt'), /`opencode_session_prompt`.*reserved for the Human/u],
+    [own('opencode.session', 'prompt'), /`opencode_session_prompt` where session guards are on: prompting another session is reserved for the Human, who types the message into that session\.$/u],
     [own('opencode.session', 'interrupt'), /`opencode_session_interrupt`.*reserved for the Human/u],
     [own('opencode.session', 'rename'), /`opencode_session_rename`.*reserved for the Human/u],
     [own('opencode.session', 'read'), /`opencode_session_read`.*reserved for the Human/u],

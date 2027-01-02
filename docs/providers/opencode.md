@@ -1707,7 +1707,8 @@ An MCP server of another namespace that shares the spelling keeps its own routes
 
 | Tool | Decision |
 | --- | --- |
-| `opencode_session_create`, `opencode_session_prompt` | Reserved for the Human, who opens the session in OpenCode, or for `aidrian handoff continue`, whose gate holds every session it starts |
+| `opencode_session_create` | Reserved for the Human, who opens the session in OpenCode, or for `aidrian handoff continue`, whose gate holds every session it starts |
+| `opencode_session_prompt` | Reserved for the Human, who types the message into that session. `aidrian handoff continue` is no route for it: it starts a new session and delivers nothing to an existing one |
 | `opencode_session_interrupt`, `opencode_session_rename`, `opencode_session_read`, `opencode_session_search` | Reserved for the Human |
 | `opencode_session_move` | Refused as `move`, on its own path ([coordinated sessions](#coordinated-sessions-and-personal-settings)) |
 | `opencode_worktree_create` | Use `aidrian worktree new`, whose shell call the guards check |

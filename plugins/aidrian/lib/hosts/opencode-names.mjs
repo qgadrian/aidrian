@@ -59,11 +59,10 @@ export function standardToolName(tool, info) {
 // guards would read it as one a Human attends however it came to run. Each is refused by name, with the guarded way
 // to do the same job, rather than as a tool the bridge cannot identify. `move` is not here: the bridge translates a
 // session move on its own path (refuseMove). docs/providers/opencode.md, § Optional session guards, holds the table.
-const START = 'starting or prompting a session is reserved for the Human, who opens it in OpenCode, or for `aidrian handoff continue`, whose gate holds every session it starts';
 const OWN_TOOLS = Object.freeze({
   'opencode.session': Object.freeze({
-    create: START,
-    prompt: START,
+    create: 'starting a session is reserved for the Human, who opens it in OpenCode, or for `aidrian handoff continue`, whose gate holds every session it starts',
+    prompt: 'prompting another session is reserved for the Human, who types the message into that session',
     interrupt: 'interrupting another session is reserved for the Human',
     rename: 'renaming a session is reserved for the Human',
     read: 'reading another session\'s transcript is reserved for the Human',

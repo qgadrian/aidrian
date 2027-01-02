@@ -1,7 +1,8 @@
 // Where the proportion stop (plugins/aidrian/lib/review/proportion.mjs, docs/review.md#the-proportion-stop) cannot
 // prove a filing would take the overflow, it keeps the fix route, every finding in `proportion.stop.fix` and the reason
-// as `unfiled`, never a stop: a consent read that failed, and a review bot that is not set. And a bot review the Human
-// asked for, answered on the stop's head, is credited before the stop asks the round cap floor.
+// as `unfiled`, never a stop: a consent read that failed, one the review trail's policies refuse, and a review bot that
+// is not set. And a bot review the Human asked for, answered on the stop's head, is credited before the stop asks the
+// round cap floor.
 // review-proportion-moved.test.mjs tests moved code and the bot's verdict, review-proportion-scope.test.mjs the rest.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
@@ -46,6 +47,18 @@ test('a consent read that failed keeps the fix route and names the failed read; 
   assert.match(stopConsent({ project: r.project, forge: r.forge, repo: null, url: URL, base: 'main' })().unfiled, /repository or host is not known/u);
   const declined = stopRepo(t, { local: 'off', config: { ...AUTO_MERGE, github: { ...AUTO_MERGE.github, autoMerge: { allow: false } } } });
   assert.equal(stopConsent({ project: declined.project, forge: declined.forge, repo: 'o/r', url: URL, base: 'main' })().unfiled, undefined);
+});
+
+test('the stop judges its consent again from the review trail the filing reads, so a consent turned off since keeps the fix route', async (t) => {
+  // The team turned full autonomy and auto-merge off since the first overflow stage: the trail's branch files say so,
+  // and the filing's consent refuses under them, though the consent's first read, of the forge's contents, allowed it.
+  const off = JSON.stringify({ version: 1, github: { maxReviewRounds: 6, extraRounds: 'off', autoMerge: { allow: false } } });
+  const r = stopRepo(t);
+  r.trail = { branches: { default: { name: 'main', pointer: null, config: off, knowledge: null }, base: { name: 'main', pointer: null, config: off } } };
+  const { second } = await twoRounds(r, [outside()]);
+  assert.equal(second.status, 'fix_required', JSON.stringify(second.proportion ?? null));
+  assert.deepEqual([second.proportion.stop.overflow, second.proportion.stop.fix.length], [[], 1]);
+  assert.match(second.proportion.stop.unfiled, /consent, read again from the review trail, refuses the filing/u);
 });
 
 test('a bot review the Human asked for, answered clean on the stop\'s head, is credited before the stop asks to file', async (t) => {

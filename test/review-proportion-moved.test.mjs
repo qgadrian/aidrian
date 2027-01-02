@@ -123,13 +123,6 @@ test('the stop judges the bot by the policies its review trail gives, as the fil
   const rejected = await withTrail(t, (r, head) => (r.trail = { branches, reviews: [{ bot: true, login: 'other-bot[bot]', commit: head, state: 'CHANGES_REQUESTED' }] }));
   assert.equal(rejected.status, 'fix_required', JSON.stringify(rejected.proportion ?? null));
   assert.match(rejected.proportion.stop.unfiled, /review bot's verdict refuses the filing: other-bot\[bot\] reviewed head .* as changes_requested/u);
-  // The team turned full autonomy and auto-merge off since the first overflow stage: the trail's branch files say so,
-  // and the filing's consent refuses under them, so the stop rechecks consent from that same read and files nothing.
-  const off = JSON.stringify({ version: 1, github: { maxReviewRounds: 6, extraRounds: 'off', autoMerge: { allow: false } } });
-  const declined = { default: { name: 'main', pointer: null, config: off, knowledge: null }, base: { name: 'main', pointer: null, config: off } };
-  const withdrawn = await withTrail(t, (r) => (r.trail = { branches: declined }));
-  assert.equal(withdrawn.status, 'fix_required', JSON.stringify(withdrawn.proportion ?? null));
-  assert.match(withdrawn.proportion.stop.unfiled, /consent, read again from the review trail, refuses the filing/u);
   // A trail that reads another base than the step's: the filing would refuse it, so the stop files nothing.
   const retargeted = await withTrail(t, (r) => (r.trail = { base: 'release' }));
   assert.equal(retargeted.status, 'fix_required', JSON.stringify(retargeted.proportion ?? null));

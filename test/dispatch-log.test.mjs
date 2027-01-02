@@ -206,9 +206,25 @@ test('claimedPaths reads no path out of a quoted command, and still reads a deli
   assert.deepEqual(claimedPaths(message), ['docs/a.md', '/abs/dispatch/x-harness-mechanic.json']);
 });
 
-test('claimedPaths reads no path that climbs out of a folder it named', () => {
-  const message = 'Wrote made/../sub/new.md, /tmp/s/../.continue/armed-x.json, ./a/../b.md, ../docs/real.md, and ../../up.md.';
+test('claimedPaths reads no path that climbs out of a folder it named, unless the delivery word names it', () => {
+  const message = 'Wrote the notes; examples: made/../sub/new.md, /tmp/s/../.continue/armed-x.json, ./a/../b.md, ../docs/real.md, and ../../up.md.';
   assert.deepEqual(claimedPaths(message), ['../docs/real.md', '../../up.md']);
+  const quoted = 'The handoff guard still checks plain paths, so `/tmp/s/../.continue/armed-x.json` still reads as harmless.';
+  assert.deepEqual(claimedPaths(quoted), [], 'a quoted traversal example is no claim');
+  const explicit = ['Wrote docs/../out/handoff.json.', 'Handoff: `/abs/x/../dispatch/h.json`', 'Saved to made/../sub/new.md', 'Created ~/../shared/new.md.'];
+  assert.deepEqual(explicit.map((line) => claimedPaths(line)), [['docs/../out/handoff.json'], ['/abs/x/../dispatch/h.json'], ['made/../sub/new.md'], ['~/../shared/new.md']]);
+  assert.deepEqual(claimedPaths('Written for the team, in ~/../shared/new.md.'), ['~/../shared/new.md'], 'a climb out of the home folder is no named folder');
+});
+
+test('the delivery check sends a subagent back for a traversal path its delivery word names, resolved', async (t) => {
+  const { dir, hook } = project(t);
+  mkdirSync(path.join(dir, 'out'));
+  writeFileSync(path.join(dir, 'out/real.json'), '{}');
+  const stop = (agent, message) => hook('hook-subagent-stop.mjs', { cwd: dir, agent_id: agent, agent_type: 'explorer', last_assistant_message: message, stop_hook_active: false });
+  assert.equal((await stop('t1', 'Wrote docs/../out/real.json.')).status, 0, 'resolved, the file is there');
+  const sent = await stop('t2', 'Wrote docs/../out/handoff.json.');
+  assert.equal(sent.status, 2);
+  assert.match(sent.stderr, /^Your report names `docs\/\.\.\/out\/handoff\.json`, which does not exist\./);
 });
 
 test('the hooks write dispatch, stop, and session rows inside a project, and nothing outside one', async (t) => {

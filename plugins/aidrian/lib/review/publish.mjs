@@ -848,6 +848,7 @@ function allowlisted(state, post, counter) {
     return object(source, {
       head: sha,
       base: sha,
+      unconfirmed: bool,
       reviewer,
       seconds: int,
       findings: int,
@@ -921,6 +922,7 @@ function allowlisted(state, post, counter) {
     planNote: (value) => object(value, {
       head: sha,
       base: sha,
+      unconfirmed: bool,
       current: list(passId),
       passes: keyed((entry) => object(entry, { stage, reviewer, security: bool }), name(names.passes)),
       pairs: list(pairEntry({})),

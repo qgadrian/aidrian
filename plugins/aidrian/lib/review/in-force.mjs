@@ -279,9 +279,9 @@ export function commandFiles(root, command, commit) {
 }
 
 // The project config at `commit` as JSON: { raw }, raw null when the commit has none, or { unreadable: true } when the
-// file is there and does not parse.
+// file is there and does not parse. A read git gave no answer to throws (fileAt strict): it is no proof of no config.
 function rawConfigAt(project, commit) {
-  const text = fileAt(project.root, commit, project.paths.config);
+  const text = fileAt(project.root, commit, project.paths.config, undefined, true);
   if (text === null) return { raw: null };
   try {
     return { raw: JSON.parse(text) };

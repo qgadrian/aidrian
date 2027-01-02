@@ -1430,7 +1430,9 @@ So a judge's verdict for the new head, as the step's `dispatch` offers it, recor
 A later step at the cap that is no catch-up opens that check again, as a fresh one, with the mode and ceiling of the policy in force.
 
 Neither the carry, the catch-up, nor the resolution-only round applies when the base branch, from the merge base of the reviewed head
-and the merge's base parent to the base branch's current tip, changes how the project is reviewed: a rule that lands on
+and the merge's base parent to the base branch's current tip, changes how the project is reviewed. That tip, for this and for every review rule and
+checklist the step reads, is the forge's base commit of the pull request when it holds the local tip, which can lag it,
+and the local tip otherwise: a rule that lands on
 the base after the merged commit counts too, on every later step for the merge head. That covers the config's `review`
 group (a flow, a rule, a reviewer, the plan command), a file the plan command, a visual hook, or a reviewer command
 names, or a flow's invariants doc or a doc an invariant cites. It also covers what a reviewer is given to read besides
@@ -1439,8 +1441,8 @@ the diff: the text of the review gate's checklist, `github.reviewGate.checklist`
 themselves, the gate turned on or off or its checklist moved. Each is read from the committed config at both ends,
 never passed in, and a config at either end that does not parse counts as a change. Each checklist is compared by its
 text at both ends, read by the path the reviewer's input is read by, so a project below the repository root whose
-checklist is a shared file outside its folder, such as `../../docs/review.md`, counts its edits too. A checklist git
-gives no answer for at either end, as a read stopped at its time limit, is no proof it is unchanged: the comparison
+checklist is a shared file outside its folder, such as `../../docs/review.md`, counts its edits too. A checklist, or the config
+that names it, git gives no answer for at either end, as a read stopped at its time limit, is no proof it is unchanged: the comparison
 fails, naming the read, and nothing carries. The review gate the step reads is the base branch's, never the working
 copy's, for the checklist a reviewer reads, the code-reviewer pass the plan requires, and the bot request alike, so
 the file a base edit is watched in is the one the reviewer reads. The reviewed head was never judged
@@ -1489,7 +1491,9 @@ runs from the local tip, which no forge confirms: no pass reuses an earlier resu
 change is unconfirmed rather than the pull request's whole, on a first review too. Each pass result keeps the base of
 the range it reviewed, its `base`, which the next step copies from the plan note of the step that planned it. A result whose base is not
 under this range's, as after a force push took a commit the branch holds off the base, missed the files that force
-push moved into the pull request's change: no pass reuses it, on the same head either, and none reads a delta from it.
+push moved into the pull request's change: no pass reuses it, on the same head either, and none reads a delta from it. Nor does a range no forge confirms reuse a
+result a confirmed range gave, on the same head either: the plan note marks its results `unconfirmed`, and only those,
+or ones this step wrote, count while the forge base stays unreadable.
 Until every pass of the last plan holds a result for the new range, no merge carries a review or is scoped to its
 resolution, no cap catches up, no delta narrows, and the plan's reasons name both bases. The round count still reads the
 range's whole change, as a push's: a merge that brings code opens a round, one that brings only prose keeps it.

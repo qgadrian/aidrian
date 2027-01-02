@@ -1169,6 +1169,12 @@ test('a checklist git could not read at either end is no proof it is unchanged: 
     // process-proof: the tree listing that tells a missing object from a missing path runs real git.
     : spawnSync(program, args, options)));
   assert.throws(moved, /^Error: git show [0-9a-f]{7}:\.\/docs\/review\.md could not be read \(128\)$/u);
+  // A config read stopped at its limit is no absent config, which would name no checklist to compare.
+  stubGitSpawn((program, args, options) => (args.some((arg) => arg.endsWith(':./.aidrian/config.json'))
+    ? { status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
+    // process-proof: every other read of the comparison runs real git, so only the config's reads fail.
+    : spawnSync(program, args, options)));
+  assert.throws(moved, /^Error: git show [0-9a-f]{7}:\.\/\.aidrian\/config\.json could not be read \(ETIMEDOUT\)$/u);
 });
 
 test('the reviewer reads the base branch\'s gate checklist, the one a base edit to stops the carry, not the working copy\'s', async (t) => {
@@ -1388,6 +1394,38 @@ test('after fix_required, a delta past a base merge with the local tip behind th
   await r.step({ exec: seen.exec });
   const [input] = seen.inputs;
   assert.deepEqual([input.context, input.base, input.files, input.baseMerged?.merges], ['delta', tip, ['src/app.js'], [merge]], 'src/lib.js came from the base alone');
+});
+
+test('a forge base commit that turns unreadable after a received review reuses no result of the confirmed range on that head', async (t) => {
+  // process-proof: the fallback range reads local main's tip, the same merge base the confirmed range had.
+  const r = repo(t);
+  const first = await r.step({ exec: recorder().exec });
+  assert.equal(first.status, 'received');
+  r.forged.oid = null;
+  const seen = recorder();
+  assert.equal((await r.step({ exec: seen.exec })).status, 'received');
+  assert.deepEqual(seen.inputs.map((input) => [input.head, input.context]), [[first.head, 'full']], 'the pass reviews the fallback range whole');
+  // A result reviewed under the unconfirmed range counts on the next step that reads the same one.
+  const again = recorder();
+  assert.equal((await r.step({ exec: again.exec })).status, 'received');
+  assert.deepEqual(again.inputs, []);
+});
+
+test('after fix_required, a forge base commit ahead of the local tip that edits the gate checklist reviews the fix whole, with its checklist', async (t) => {
+  const r = await fixRequired(t, { baseConfig: { version: 1, github: { reviewGate: GATE } }, baseFiles: { 'docs/checklist.md': CHECKLIST } });
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit('fix');
+  r.mergeMain({ 'docs/checklist.md': `${CHECKLIST}- More.\n` });
+  // process-proof: the forge's base commit is the merged one that edits the checklist, and local main falls behind it.
+  const [tip, behind] = r.git('rev-parse', 'main', 'main~1').split('\n');
+  r.forged.oid = tip;
+  // process-proof: local main moves back behind the forge's base commit, whose checklist the local tip lacks.
+  r.git('branch', '-f', 'main', behind);
+  const seen = recorder();
+  const result = await r.step({ exec: seen.exec });
+  const inputs = [...seen.inputs, ...(result.dispatch ?? [])];
+  assert.ok(inputs.length > 0);
+  for (const input of inputs) assert.deepEqual([input.context, input.checklist?.text], ['full', `${CHECKLIST}- More.\n`], 'not the fix delta, and the forge base\'s checklist');
 });
 
 test('a first review of a range no forge confirms says so in the plan', async (t) => {

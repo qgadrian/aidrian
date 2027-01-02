@@ -261,9 +261,10 @@ export function reviewInForce(baseReview, headReview) {
   };
 }
 
-// The `review` group of the project config at `commit`, or null when that commit has no config.
+// The `review` group of the project config at `commit`, or null when that commit has no config. A read git gave no
+// answer to throws (fileAt strict), so a failed read never plans without the base's policy.
 export function baseReviewAt(project, commit) {
-  const text = fileAt(project.root, commit, project.paths.config);
+  const text = fileAt(project.root, commit, project.paths.config, undefined, true);
   if (text === null) return null;
   try {
     const raw = JSON.parse(text);
@@ -273,13 +274,14 @@ export function baseReviewAt(project, commit) {
   }
 }
 
-// The files a plan command line names that exist in the repository: a change to them is a change to the review.
+// The files a plan command line names that exist in the repository: a change to them is a change to the review. An
+// absolute path is none; a read git gave no answer to throws (fileAt strict).
 export function commandFiles(root, command, commit) {
-  return (command ?? '').split(/\s+/u).filter((word) => /[./]/u.test(word) && !word.startsWith('-') && fileAt(root, commit, word) !== null);
+  return (command ?? '').split(/\s+/u).filter((word) => /[./]/u.test(word) && !/^[-/]/u.test(word) && fileAt(root, commit, word, undefined, true) !== null);
 }
 
 // The project config at `commit` as JSON: { raw }, raw null when the commit has none, or { unreadable: true } when the
-// file is there and does not parse. A read git gave no answer to throws (fileAt strict): it is no proof of no config.
+// file is there and does not parse. A read git gave no answer to throws (fileAt strict).
 function rawConfigAt(project, commit) {
   const text = fileAt(project.root, commit, project.paths.config, undefined, true);
   if (text === null) return { raw: null };

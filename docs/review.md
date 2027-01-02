@@ -942,10 +942,9 @@ stay blocking below: the step reports it, and it never blocks its pass.
 It never counts in a pass's `open`, in a round's `open` or `findings`, or in the signals the check at the round cap
 reads, so it never causes `fix_required` or `round_limit` alone.
 
-- **The change** is every file the pull request adds, changes, or deletes against its merge base with the forge's base
-  commit of the pull request, its `baseRefOid`, as the forge's own diff runs, read from commits (`git diff --no-renames`,
-  so a rename is both paths). The same range decides reuse, dispatch, classification, and the plan. Only when this
-  checkout cannot read that commit does it run from the local base tip, a range no forge confirms, as [Rounds](#rounds) says.
+- **The change** is every file the pull request adds, changes, or deletes against the merge base with the base branch's
+  current tip, read from commits (`git diff --no-renames`, so a rename is both paths). While that local tip is not the
+  forge's base commit of the pull request, nothing earlier is reused ([A stale base](#a-stale-base)).
   After a merge from the base whose resolution the step reviews alone, it is still the whole change, never the merge
   commit's own edits: a file the pull request changed before the merge stays in it, and a file only the base added is
   outside it.
@@ -1381,13 +1380,10 @@ at once as `incomplete`; the cap (`round_limit`) and a usage-limit notice (`bloc
 bot's stage, after the earlier stages, as before. An answer for a commit other than the one under review counts for
 nothing. A flow's required checks are read for that commit too.
 
-**Merge from the base branch.** A head is a clean merge from the base branch when all five hold: it is a two-parent
+**Merge from the base branch.** A head is a clean merge from the base branch when all four hold: it is a two-parent
 merge commit; its first parent is the head of the last `received` outcome; its other parent is an ancestor of the
-base branch tip; that parent is also an ancestor of the forge's base commit of the pull request, its `baseRefOid`; and
-git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the merge commit's tree
-exactly. The local base tip can hold a commit a force push took off the base branch, and the forge's commit is the one
-the pull request merges into. A forge that reports no base commit, one that is no commit id, or one this checkout has
-not fetched carries nothing: the merge is reviewed whole, and the plan's reasons name which of the three it was. A clean merge dispatches no reviewer and opens no round, unless the record holds an
+base branch tip; and git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the
+merge commit's tree exactly. A local base tip that is not the forge's base commit carries nothing ([A stale base](#a-stale-base)). A clean merge dispatches no reviewer and opens no round, unless the record holds an
 overrule or a judge's acceptance ([A ruling on a later head](#a-ruling-on-a-later-head)), or a pass holds a finding that
 blocks once the body is read again. That is a `fix_now` finding the body no longer names, which a residual line accepted
 ([Findings one by one](#findings-one-by-one)), or one a write after the outcome opened without judging it again:
@@ -1412,8 +1408,7 @@ merge head keep that scope, through the `remerge` entry of the record.
 
 **Catch-up at the round cap.** A head at the round cap catches up with the base branch when all of these hold.
 Every commit on its first-parent chain back to the last round's head is a two-parent merge.
-Each merge's other parent is an ancestor of the base branch tip, and of the forge's base commit of the pull request,
-its `baseRefOid`; a forge base commit that is missing, malformed, or not fetched here is no catch-up.
+Each merge's other parent is an ancestor of the base branch tip, and that tip is the forge's base commit ([A stale base](#a-stale-base)).
 And the pull request's own diff, from its merge base with the base branch tip, is the same at both heads.
 That diff keeps git's three lines of context around each change, so one edit moved to another occurrence of a line reads differently.
 The `index` lines with their blob ids, and each hunk header, whole, do not count in it.
@@ -1430,9 +1425,7 @@ So a judge's verdict for the new head, as the step's `dispatch` offers it, recor
 A later step at the cap that is no catch-up opens that check again, as a fresh one, with the mode and ceiling of the policy in force.
 
 Neither the carry, the catch-up, nor the resolution-only round applies when the base branch, from the merge base of the reviewed head
-and the merge's base parent to the base branch's current tip, changes how the project is reviewed. That tip, for this and for every review rule and
-checklist the step reads, is the forge's base commit of the pull request when it holds the local tip, which can lag it,
-and the local tip otherwise: a rule that lands on
+and the merge's base parent to the base branch's current tip, changes how the project is reviewed: a rule that lands on
 the base after the merged commit counts too, on every later step for the merge head. That covers the config's `review`
 group (a flow, a rule, a reviewer, the plan command), a file the plan command, a visual hook, or a reviewer command
 names, or a flow's invariants doc or a doc an invariant cites. It also covers what a reviewer is given to read besides
@@ -1481,25 +1474,32 @@ holding a merge git cannot read this way, such as an octopus merge, reviews the 
 instead; so does every pass when the step reviews the whole change for the merge, and every pass when the base branch,
 from the earlier head's merge base to its tip, changes how the project is reviewed, as above: the earlier head was
 reviewed without that rule, so its result is no ground to narrow the review, and no pass reuses its earlier result
-there, even one whose files the range does not touch. Nor does a delta narrow past a base tip the forge does not hold:
-the merges it leaves out are those the local base tip reaches, so when that tip is not an ancestor of the forge's base
-commit of the pull request, as after a force push to the base, or the forge reports no readable base commit, every pass
-reviews the pull request's whole change, and the plan's reasons say why. That change runs from the head's merge base
-with the forge's base commit whenever it is readable, so a file the base branch dropped and the pull request still holds
-is in every pass's range, and a base commit a stale local tip lacks is not. With no readable forge base commit the range
-runs from the local tip, which no forge confirms: no pass reuses an earlier result, and the plan's reasons say the
-change is unconfirmed rather than the pull request's whole, on a first review too. Each pass result keeps the base of
-the range it reviewed, its `base`, which the next step copies from the plan note of the step that planned it. A result whose base is not
-under this range's, as after a force push took a commit the branch holds off the base, missed the files that force
-push moved into the pull request's change: no pass reuses it, on the same head either, and none reads a delta from it. Nor does a range no forge confirms reuse a
-result a confirmed range gave, on the same head either: the plan note marks its results `unconfirmed`, and only those,
-or ones this step wrote, count while the forge base stays unreadable.
-Until every pass of the last plan holds a result for the new range, no merge carries a review or is scoped to its
-resolution, no cap catches up, no delta narrows, and the plan's reasons name both bases. The round count still reads the
+there, even one whose files the range does not touch. The round count still reads the
 range's whole change, as a push's: a merge that brings code opens a round, one that brings only prose keeps it.
 The limit: the plan reads the merge-base diff, so a file whose conflict a merge resolved exactly to the base's text is
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path
 selects no flow.
+
+### A stale base
+
+The range, the review rules, the checklists, the gate settings, and the commands all come from one commit, the local
+base tip. The step compares it with the forge's base commit of the pull request, its `baseRefOid`. While the two differ,
+as when this checkout has not fetched the base, holds commits the forge lacks, or holds a base a force push rewrote, and
+while the forge reports no base commit or one that is no commit id, the step takes no shortcut: no result of an earlier
+step is reused, on the same head either; no merge carries a review or is scoped to its resolution; no cap catches up; no
+delta narrows; and no ruling carries from an earlier head. Every pass reviews the whole change from the local base tip,
+and the plan's reasons name both commits and say to fetch the base, on a first review too.
+
+Each pass result keeps the base of the range it reviewed, its `base`, which the next step copies from the plan note of
+the step that planned it. A result counts only while that base is the merge base its head has with the local base tip
+today: on the same head, this range's own base. One read from another tip, as before a fetch or a force push to the base,
+missed what the range now holds, such as a file the head took back to an older base's text: no pass reuses it or reads a
+delta from it. Until every pass of the last plan holds a result for the new range, nothing carries, no cap catches up, no
+merge is scoped to its resolution, no delta narrows, and the plan's reasons name the old base.
+
+A read of the base's config, the head's config, a file a review command names, a flow's invariants doc, or a checklist
+that git gives no answer to, as one stopped at its time limit, stops the step and names the read: a missing file is no
+policy, but a failed read is no proof of one.
 
 ### A closed pull request
 

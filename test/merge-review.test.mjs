@@ -847,9 +847,11 @@ function feature(r) {
   r.git('add', 'src');
   r.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'change');
   const head = r.git('rev-parse', 'HEAD');
+  // process-proof: the forge names main's tip as the base commit, as gh does, so the step may reuse what it reviewed.
+  const baseRefOid = r.git('rev-parse', 'main');
   const comments = [];
   const forge = {
-    change: () => ({ number: 9, headRefOid: head, baseRefName: 'main' }),
+    change: () => ({ number: 9, headRefOid: head, baseRefName: 'main', baseRefOid }),
     repo: () => 'acme/notes',
     conversationComments: () => comments,
     reviews: () => [],

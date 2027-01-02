@@ -228,7 +228,7 @@ export const reviewedBefore = (state, head) => [...state.rounds.flatMap(identiti
 // and recordSettled still runs on it, since the record's acceptances are the team's word, not the author's. An agent pass
 // never settles a repeat, so it reads its findings as recorded.
 export function passInput(s, pass, stage) {
-  const { root, repo, n, head, base, rulesTip, changes, scope, state, plan, resultFor, sameFiles, verdictsFor, visual, manifest, isVisual, reviewGate } = s;
+  const { root, repo, n, head, base, baseTip, changes, scope, state, plan, resultFor, sameFiles, verdictsFor, visual, manifest, isVisual, reviewGate } = s;
   const recorded = state.passes[pass.id];
   const prior = resultFor(pass) ?? (recorded && sameFiles(pass, recorded) ? recorded : null);
   // The pass's own last list, then the open entries listed to it that the list does not hold (a cut that moved them
@@ -241,7 +241,8 @@ export function passInput(s, pass, stage) {
     seen.add(finding.id);
     return true;
   });
-  // A result whose range base is not under this one (step.mjs stale) is no ground for a delta: the pass reads the whole change.
+  // A result whose recorded range base is not the merge base its head has (step.mjs stale) is no ground for a delta:
+  // the pass reads the whole change.
   let from = prior && prior.head !== head && !s.stale?.(prior) && isAncestor(root, prior.head, head) ? prior.head : base;
   // A delta whose range merged the base branch reads only this pull request's own files (step.mjs boundFor): the pass's
   // own list, else the bounded delta's. With none left, or a merge git cannot read, it reads the whole change instead.
@@ -276,7 +277,7 @@ export function passInput(s, pass, stage) {
       interfaceFiles: plan.interfaceFiles ?? [],
     } : {}),
   } : {};
-  const visualChecklist = visual?.checklist ? { path: visual.checklist, text: fileAt(root, rulesTip, visual.checklist.split('#')[0]) } : null;
+  const visualChecklist = visual?.checklist ? { path: visual.checklist, text: fileAt(root, baseTip, visual.checklist.split('#')[0], undefined, true) } : null;
   const residuals = waivingResiduals(state, passResiduals(s, pass));
   // The files whose findings this pass can weigh again (recordSettled): on a full pass its file list, else every file;
   // on a delta those of its list, or any, that the range changed, or none when git cannot read that range (a failed or
@@ -313,7 +314,7 @@ export function passInput(s, pass, stage) {
     // judged on the delta, a narrowing an earlier push made reads as a weakening, and a new head hides a violation.
     ...(flows.length && from !== base ? { flowBase: base } : {}),
     ...(reviewedBefore(state, head) ? { mergeBase: base } : {}),
-    ...(checklist ? { checklist: { path: checklist, text: fileAt(root, rulesTip, checklist) } } : {}),
+    ...(checklist ? { checklist: { path: checklist, text: fileAt(root, baseTip, checklist, undefined, true) } } : {}),
     ...(manifest && isVisual(pass) ? { visual: visualInput(manifest, state.captures ?? {}, visualChecklist) } : {}),
   };
 }

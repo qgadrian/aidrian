@@ -14,6 +14,7 @@ import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/confi
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
 import { recordFindings, RESTART_HOLDS } from '../plugins/aidrian/lib/review/findings.mjs';
+import { releaseHolds } from '../plugins/aidrian/lib/review/holds.mjs';
 import { escapeLines, gitPaths, JUDGE_RULING, postedCopy, textChecker, untextedBlocking } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordAccept, recordOverrule, recordPass, recordSignoff, recordStageSignoff } from '../plugins/aidrian/lib/review/record.mjs';
 import { readHumanSignoffs, recordHumanSignoff, signoffCompanion, signoffFile } from '../plugins/aidrian/lib/review/signoff-store.mjs';
@@ -2037,4 +2038,14 @@ test('the redacted posted copy keeps no review settings, so a machine that conti
   assert.equal(copy.outcome.status, 'received');
   assert.equal(Object.hasOwn(copy.outcome, 'settings'), false, 'only a copy that keeps the receipt keeps them');
   assert.equal(plannedElsewhere(copy.outcome, planned()), true, 'so that machine starts the review over');
+});
+
+test('no attest releases a hold only the start over kept, not even one over the record that keeps it: it waits for the Human (#257)', () => {
+  const head = 'a'.repeat(40);
+  const state = startOver({ ...emptyState(7, 'o/r'), outcome: { status: 'received', head, at: '2026-12-01T00:00:00.000Z' }, passes: { 'agent:old': { head, findings: 1, open: 0, list: [tableAccepted('R1-4', 'Slow lookup')] } } });
+  state.outcome = { status: 'received', head, at: '2026-12-02T00:00:00.000Z' };
+  assert.deepEqual(state.passes[RESTART_HOLDS].carried.map((finding) => finding.id), ['R1-4']);
+  const fixed = [{ state: 'fixed', returned_id: 'R1-4' }];
+  assert.deepEqual([...releaseHolds(state, RESTART_HOLDS, head, fixed, null).keys()], [], 'no pass holds it, so a listing as fixed ends nothing');
+  assert.ok(acceptanceProblem(state, head, null), 'and the merge still waits for the Human');
 });

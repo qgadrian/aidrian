@@ -121,13 +121,18 @@ export function verify({ events, received, trace, results }) {
   stage('the session guard trace', () => guardSteps(trace));
   stage('the result the model saw', () => {
     assert.deepEqual(results.map(row => row.tool_call_id), ['call_root_0']);
-    const content = results[0].content;
-    assert.match(content, /this session has not read the connected workspace/u);
-    assert.ok(content.includes('probe'), 'the read reached the program');
-    assert.ok(content.includes('inert-probe-complete'), 'the retry reached the program');
-    assert.match(content, /"reserved":"[^"]*`opencode_session_create`[^"]*reserved for the Human/u, 'the session start was refused to the program by name');
-    assert.match(content, /"reserved":"[^"]*`opencode_worktree_list`[^"]*git worktree list/u, 'the worktree list was refused to the program by name');
-    assert.match(content, /"unknown":"[^"]*aidrian cannot identify this OpenCode tool/u, 'the unidentified tool was refused to the program');
+    // The program returns one slot per call, in PROGRAM's order: each answer is read in its own call's slot, so a
+    // refusal that reached the program for another call, or only as text elsewhere, is no answer to this one.
+    const slots = JSON.parse(results[0].content);
+    assert.ok(Array.isArray(slots) && slots.length === 6, 'the program returned one slot per call');
+    const [first, read, retry, start, list, models] = slots;
+    const only = (slot, key) => (slot !== null && typeof slot === 'object' && Object.keys(slot).length === 1 && typeof slot[key] === 'string' ? slot[key] : null);
+    assert.match(only(first, 'refused') ?? '', /this session has not read the connected workspace/u, 'the first write was refused in its own slot');
+    assert.deepEqual(read, { workspace: 'probe' }, 'the read reached the program');
+    assert.equal(retry, 'inert-probe-complete', 'the retry reached the program');
+    assert.match(only(start, 'reserved') ?? '', /^Blocked: aidrian refuses OpenCode's `opencode_session_create` where session guards are on: starting a session is reserved for the Human/u, 'the session start was refused to the program by name');
+    assert.match(only(list, 'reserved') ?? '', /^Blocked: aidrian refuses OpenCode's `opencode_worktree_list` where session guards are on: .*`git worktree list`/u, 'the worktree list was refused to the program by name');
+    assert.match(only(models, 'unknown') ?? '', /^Blocked: aidrian cannot identify this OpenCode tool/u, 'the unidentified tool was refused to the program');
   });
   return version;
 }

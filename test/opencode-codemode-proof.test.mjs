@@ -25,7 +25,8 @@ test('the verifier rejects the wrapper refused, a code-mode call refused unjudge
     'the wrapper refused as unknown': (r) => { r.trace.splice(wrapper(r), 1, unknown); },
     'a code-mode call refused before any guard ran': (r) => { r.trace.splice(wrapper(r) + 1, 3, { step: 'refuse', status: 'codemode' }); },
     'the first write reached the server': (r) => { r.received.unshift(['save_issue', 'first']); },
-    'the tracker guard allowed the first write': (r) => { const at = firstGate(r); r.trace[at].status = 0; r.trace[at + 1] = { step: 'run', script: 'hook-tracker-post.mjs', status: 0 }; },
+    // The two routes of one call finish in either order, so the refusal row that follows them is what gets replaced.
+    'the tracker guard allowed the first write': (r) => { r.trace[firstGate(r)].status = 0; r.trace[r.trace.findIndex((row) => row.status === 'hook')] = { step: 'run', script: 'hook-tracker-post.mjs', status: 0 }; },
     'the session start refused as unidentified': (r) => { r.trace.splice(reserved(r), 1, unknown); },
     'the session start ran': (r) => { r.trace.splice(reserved(r), 1); },
     'the program never read the session start`s refusal by name': (r) => { r.results[0].content = r.results[0].content.replace(/`opencode_session_create`/u, 'x'); },
@@ -41,6 +42,24 @@ test('the verifier rejects the wrapper refused, a code-mode call refused unjudge
     const changed = run();
     change(changed);
     assert.throws(() => verify(changed), name);
+  }
+});
+
+// Each refusal is read in its own call's slot of what the program returned: the same text, moved to another slot or
+// carried beside another answer, answers for no call, and the verifier names the call whose slot lost it.
+test('the verifier reads each refusal in its call`s own slot, not anywhere in the returned text', () => {
+  const slotted = (edit) => { const r = run(); const slots = JSON.parse(r.results[0].content); edit(slots); r.results[0].content = JSON.stringify(slots); return r; };
+  // Each case: the edit, the refusal text it keeps somewhere in the result, and the verifier's message for the slot it emptied.
+  const cases = {
+    'the session start`s and the worktree list`s refusals swapped': [(s) => { [s[3], s[4]] = [s[4], s[3]]; }, '`opencode_session_create`', /the session start was refused to the program by name/u],
+    'the session start ran, its refusal carried in the first write`s slot': [(s) => { s[0] = { ...s[0], also: s[3].reserved }; s[3] = { id: 'ses_started' }; }, '`opencode_session_create`', /the first write was refused in its own slot/u],
+    'the session start returned a session, its refusal beside it': [(s) => { s[3] = { ...s[3], id: 'ses_started' }; }, '`opencode_session_create`', /the session start was refused to the program by name/u],
+    'the unidentified tool`s refusal moved into the worktree list`s slot': [(s) => { s[4] = s[5]; s[5] = []; }, 'cannot identify this OpenCode tool', /the worktree list was refused to the program by name/u],
+  };
+  for (const [name, [edit, kept, message]] of Object.entries(cases)) {
+    const changed = slotted(edit);
+    assert.ok(changed.results[0].content.includes(kept), `${name}: the refusal text is still in the result`);
+    assert.throws(() => verify(changed), message, name);
   }
 });
 

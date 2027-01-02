@@ -191,6 +191,26 @@ test('claimedPaths reads no file out of a route under the root or a list of file
   assert.deepEqual(claimedPaths(message), ['/abs/out/handoff.json']);
 });
 
+// Reports were sent back for paths they quoted, from sessions on the release that carried the two cases above: a
+// test's value in single quotes, a path inside a quoted shell command, and a traversal example.
+test('claimedPaths reads no path out of a value in single quotes', () => {
+  const message = "Break 1b (any output path) failed. Break 3 failed (actual 'folder/config.json', expected null); the agent's docs/new.md is written.";
+  assert.deepEqual(claimedPaths(message), ['docs/new.md']);
+});
+
+test('claimedPaths reads no path out of a quoted command, and still reads a delivery word elsewhere on the line', () => {
+  const message = [
+    'They must be written at issue-read time (for example: the `cat > sub/new.md <<EOF` line is refused), see `docs/a.md`.',
+    'HAL9K wrote the handoff. It is at `/abs/dispatch/x-harness-mechanic.json`.',
+  ].join('\n');
+  assert.deepEqual(claimedPaths(message), ['docs/a.md', '/abs/dispatch/x-harness-mechanic.json']);
+});
+
+test('claimedPaths reads no path that climbs out of a folder it named', () => {
+  const message = 'Wrote made/../sub/new.md, /tmp/s/../.continue/armed-x.json, ./a/../b.md, ../docs/real.md, and ../../up.md.';
+  assert.deepEqual(claimedPaths(message), ['../docs/real.md', '../../up.md']);
+});
+
 test('the hooks write dispatch, stop, and session rows inside a project, and nothing outside one', async (t) => {
   const { base, dir, log, hook, logged } = project(t);
   const transcript = path.join(base, 's1.jsonl');
@@ -253,6 +273,21 @@ test('the delivery check sends a subagent back once for a path it named that doe
   ]);
   const agents = summarize(log()).agents.map((agent) => [agent.agent_type, agent.runs, agent.sent_back, agent.sent_back_rate, agent.runs_without_send_back]);
   assert.deepEqual(agents, [['general-purpose', 1, 0, 0, 0], ['planner', 1, 1, 1, 0]], 'a3 named a missing file and was never sent back; a2 was, once');
+});
+
+test('the delivery check lets a report that quotes example paths end, and still sends it back for a written file that is missing', async (t) => {
+  const { dir, hook } = project(t);
+  const stop = (agent, message) => hook('hook-subagent-stop.mjs', { cwd: dir, agent_id: agent, agent_type: 'explorer', last_assistant_message: message, stop_hook_active: false });
+  const quoted = [
+    'The handoff guard still checks plain paths, so `/tmp/s/../.continue/armed-x.json` still reads as harmless.',
+    "Break 3 (any output path) failed (actual 'folder/config.json', expected null).",
+    'They must be written at issue-read time (for example: the `cat > sub/new.md <<EOF` line is refused).',
+  ].join('\n');
+  assert.equal((await stop('q1', quoted)).status, 0, 'quoted examples claim no file');
+  const sent = await stop('q2', `${quoted}\nWrote out/handoff.json.`);
+  assert.equal(sent.status, 2, 'a written file that is missing still sends the agent back');
+  assert.match(sent.stderr, /^Your report names `out\/handoff\.json`, which does not exist\./);
+  assert.doesNotMatch(sent.stderr, /armed-x|folder\/config|sub\/new/);
 });
 
 test('the delivery check finds a claimed path under the state folder, the plugin, a skill, another worktree, or a file the agent touched', async (t) => {

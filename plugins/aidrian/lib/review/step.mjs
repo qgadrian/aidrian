@@ -5,7 +5,7 @@
 import { endedProblem } from '../change-ended.mjs';
 import { roundCapProblem } from '../pr-await-review.mjs';
 import { isolate } from './env.mjs';
-import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, forgeBase, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve } from './diff.mjs';
+import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve, reviewRange } from './diff.mjs';
 import { isJudgeRuling } from './approvals.mjs';
 import { checkReview } from './config.mjs';
 import { invariantsOf } from './flows.mjs';
@@ -158,14 +158,9 @@ export async function prepareStep(s) {
   // what happens at it: github.extraRounds and its ceiling, github.maxExtraRounds. So are where the record is read from,
   // state.dir, and whether it goes on the pull request, review.record.
   const { committed, baseTip } = holdToBase(project, config, { repo, base: info.baseRefName, codex });
-  // The forge's base commit of the pull request (diff.mjs forgeBase). When this checkout holds it and it does not hold the
-  // local base tip, as after a force push to the base, the pull request's change runs from its merge base with that
-  // commit, as the forge's does: from the local tip's, a file the forge's base dropped and the branch still holds would
-  // read as the base's and leave every pass's range. `tipBase`, the merge base with the local tip, is what tells whether
-  // a range merged the base (readBound, deltaNote).
-  const forged = forgeBase(root, info.baseRefOid, baseTip);
-  const tipBase = mergeBase(root, baseTip, head);
-  const base = forged.held && !forged.tipHeld ? mergeBase(root, forged.held, head) : tipBase;
+  // The range every read below takes, the forge's pull request diff whenever its base commit is held (diff.mjs reviewRange).
+  const range = reviewRange(root, { oid: info.baseRefOid, baseTip, head });
+  const { forged, tipBase, base } = range;
   const cap = committed.github.maxReviewRounds;
   const policy = policyOf(committed.github);
   const capped = opts.maxRounds === undefined ? null : roundCapProblem(opts.maxRounds, cap, env, `aidrian pr review ${n}${opts.withBot ? ' --with-bot' : ''}`);
@@ -179,7 +174,10 @@ export async function prepareStep(s) {
   const baseReview = baseReviewAt(project, baseTip);
   const headReview = baseReviewAt(project, head) ?? checkReview({}, project.paths.config, []);
   const { review, changed } = reviewInForce(baseReview, headReview);
-  const effective = { ...config, review };
+  // The review gate is the base branch's, never the working copy's: one value for the plan's required pass, the reviewer's
+  // checklist (dispatch.mjs passInput), the bot request (stages.mjs), and the carry's check (in-force.mjs baseReviewMoved).
+  const reviewGate = committed.github.reviewGate;
+  const effective = { ...config, review, github: { ...config.github, reviewGate } };
   // The files that decide how the project is reviewed besides the config: the plan command's, the visual hooks', and
   // every reviewer command's, as the base branch has them.
   const reviewCommands = [review.planCommand, review.visual?.login, review.visual?.preview, ...Object.values(baseReview?.reviewers ?? {}).map((reviewer) => (reviewer.command ?? []).join(' '))];
@@ -270,11 +268,7 @@ export async function prepareStep(s) {
   try {
     botComments = botCommentsOf(onPr ? comments : conversation(), committed.github.reviewer ?? null);
   } catch {}
-  // The review gate's checklist a reviewer reads (dispatch.mjs passInput), the base branch's as every rule is, never the
-  // working copy's: the check that a base edit to it stops a carry (in-force.mjs baseReviewMoved) reads the same one.
-  const gate = committed.github.reviewGate;
-  const gateChecklist = gate.enabled ? gate.checklist : null;
-  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments, gateChecklist });
+  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments, reviewGate });
 
   // The pull request's own change, the files it adds, changes, or deletes against the merge base with the base's current
   // tip, read from commits once a step, never a merge's own scope, which after a merge from the base holds only what the
@@ -312,7 +306,7 @@ export async function prepareStep(s) {
       const unheld = baseMerge.unheld;
       baseMerge = null;
       mergeNote = forged.problem
-        ? `${forged.problem}: the merge from ${info.baseRefName} carries no review, and the whole change is reviewed`
+        ? `${forged.problem}: the merge from ${info.baseRefName} carries no review, and the change from the local base tip, which no forge confirms is the pull request's, is reviewed whole`
         : `the merge from ${info.baseRefName} brings ${unheld.slice(0, 7)}, which the forge's base commit ${forged.held.slice(0, 7)} of the pull request does not hold: the whole change is reviewed`;
     }
     if (baseMerge) {
@@ -391,14 +385,18 @@ export async function prepareStep(s) {
   // A delta past a merge from the base narrows to the pull request's own files by the merges the local base tip does not
   // hold (readBound). Where the forge's base commit is unread, or does not hold that tip, as after a force push to the
   // base, the tip can hold a merge the forge dropped: no delta narrows, and the plan says why when the branch merged the
-  // base at all.
-  const unbounded = !forged.held ? `${forged.problem}: no delta past a merge from ${info.baseRefName} narrows, and each pass reviews the pull request's whole change`
+  // base at all. A range no forge confirms, or one whose base an earlier plan read from is not under this one
+  // (reviewRange moved), reuses no earlier result at all (readBound), and the plan says why.
+  const unverified = !forged.held ? `${forged.problem}: the change from the local base tip ${baseTip.slice(0, 7)} is not confirmed as the pull request's, so each pass reviews all of it and reuses no earlier result`
+    : range.moved(state.planNote?.base) ? `the base ${state.planNote.base.slice(0, 7)} an earlier plan reviewed from is not under ${base.slice(0, 7)}, this head's merge base with the forge's base commit, as after a force push to ${info.baseRefName}: each pass reviews the pull request's whole change and reuses no earlier result`
+      : null;
+  const unbounded = unverified ? unverified
     : !forged.tipHeld ? `the base tip ${baseTip.slice(0, 7)} here is not in the forge's base commit ${forged.held.slice(0, 7)} of the pull request, as after a force push to ${info.baseRefName}: no delta past a merge from it narrows, and each pass reviews the pull request's whole change`
       : null;
   let deltaNote = null;
   if (unbounded && !mergeNote && !scope && state.rounds.length) {
     try {
-      if (mergesBetween(root, tipBase, head, tipBase).length) deltaNote = unbounded;
+      if (unverified || mergesBetween(root, tipBase, head, tipBase).length) deltaNote = unbounded;
     } catch {
       deltaNote = unbounded;
     }
@@ -508,6 +506,7 @@ export async function prepareStep(s) {
   const boundCache = new Map();
   const readBound = (from) => {
     if (scope || !isAncestor(root, from, head)) return null;
+    if (unverified) return { base, merges: [], files: null };
     let merges = [];
     try {
       const earlierBase = mergeBase(root, baseTip, from);

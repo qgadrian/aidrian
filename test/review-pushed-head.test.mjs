@@ -53,7 +53,7 @@ function pushedRepo(t) {
   // Every fixture's origin is github.com's o/r, which keys the default state folder: each keeps its own.
   write('.aidrian/config.json', JSON.stringify({ version: 1, state: { dir: path.join(root, 'state') } }));
   write('src/app.js', 'export const app = 1;\n');
-  commit('base');
+  const main = commit('base');
   push('main');
   git('switch', '-q', '-c', 'feat');
   write('src/app.js', 'export const app = 2;\n');
@@ -69,6 +69,8 @@ function pushedRepo(t) {
       headRepository: reported.repo && { name: reported.repo[1], nameWithOwner: reported.repo.join('/') },
       headRepositoryOwner: reported.repo && { login: reported.repo[0] },
       baseRefName: 'main',
+      // The forge's base commit, as a real forge reports it: with none, no earlier result is reused.
+      baseRefOid: main,
       url: 'https://github.com/o/r/pull/7',
     }),
     repo: () => 'o/r',

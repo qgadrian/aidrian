@@ -337,9 +337,11 @@ export function baseCatchUp(root, { reviewed, head, base, held }) {
 export const cleanBaseMerge = (root, head, opts) => baseMergeOf(root, head, opts)?.clean === true;
 
 // The text of `file` at `commit`, or null when it is not there. The `--` says it is one file: without it, git takes a name
-// with a `[` that the commit lacks for a pattern, and answers with success and no text.
-export function fileAt(root, commit, file, options = TIMEOUT) {
+// with a `[` that the commit lacks for a pattern, and answers with success and no text. `strict` throws on a read git gave
+// no answer to (an exit other than 128, its missing path, as at a time limit), never taking it for the file's absence.
+export function fileAt(root, commit, file, options = TIMEOUT, strict = false) {
   const result = runGit(['show', `${commit}:./${file}`, '--'], root, options);
+  if (strict && ![0, 128].includes(result.status)) throw new Error(`git show ${String(commit).slice(0, 7)}:./${file} could not be read (${result.error?.code ?? result.status})`);
   return result.status === 0 ? result.stdout : null;
 }
 
@@ -365,6 +367,17 @@ export function forgeBase(root, oid, baseTip) {
   const held = resolve(root, oid);
   if (held !== oid) return { held: null, problem: `the forge's base commit ${oid.slice(0, 7)} is not in this checkout (git fetch first)`, tipHeld: false };
   return { held, problem: null, tipHeld: isAncestor(root, baseTip, held) };
+}
+
+// The range a review step reads for reuse, dispatch, classification, and the plan: from the head's merge base with the
+// forge's base commit whenever this checkout holds it, as the forge's diff runs, else with the local tip, unconfirmed.
+// `tipBase` tells whether a range merged the base; `moved(recorded)`, whether an earlier plan's base is not under `base`,
+// as after a force push took a commit the branch holds off the base, so no earlier result covers the pull request's diff.
+export function reviewRange(root, { oid, baseTip, head }) {
+  const forged = forgeBase(root, oid, baseTip);
+  const tipBase = mergeBase(root, baseTip, head);
+  const base = forged.held ? mergeBase(root, forged.held, head) : tipBase;
+  return { forged, tipBase, base, moved: (recorded) => typeof recorded === 'string' && !isAncestor(root, recorded, base) };
 }
 
 // Whether the working tree has changes git would show: a local review reads the committed head, never a draft.

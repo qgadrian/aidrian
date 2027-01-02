@@ -123,11 +123,13 @@ function repo(t, review = {}, github = {}) {
   for (const d of ['a', 'b', 'c', 'd']) write(`src/${d}/x.js`, '0\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
+  // process-proof: the forge reports main's commit as the base commit, as a real one does, or no earlier result is reused.
+  const main = git('rev-parse', 'HEAD');
   git('switch', '-q', '-c', 'feat');
   for (const d of ['a', 'b', 'c', 'd']) write(`src/${d}/x.js`, '1\n2\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'change');
-  const forge = { change: () => ({ number: 3, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main' }), repo: () => 'o/r', conversationComments: () => [], reviews: () => [], reviewComments: () => [], postComment: () => {}, editComment: () => {} };
+  const forge = { change: () => ({ number: 3, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', baseRefOid: main }), repo: () => 'o/r', conversationComments: () => [], reviews: () => [], reviewComments: () => [], postComment: () => {}, editComment: () => {} };
   const step = (exec) => {
     const project = projectAt(dir);
     return reviewStep({ pr: '3' }, { project, config: loadConfig(project).config, forge, exec, codex: () => ({ ok: true }) });

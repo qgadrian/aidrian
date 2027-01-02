@@ -2223,6 +2223,8 @@ Without a resolved repository (including no origin), the by-number lookup still 
 deny a request when a sibling record cannot be read.
 
 `checklist` names a file the reviewer reads the diff against; the gate's message names it.
+Inside `aidrian pr review` both settings are the base branch's committed ones, never the working copy's: the plan's
+required code-reviewer pass, the checklist that pass reads, and the step's bot request all follow them.
 
 Whether the gate is on or off, a review the Human asked for is recorded with `aidrian pr request <PR>` the moment they
 ask, and a gate review being dispatched with `aidrian pr request <PR> --kind review`

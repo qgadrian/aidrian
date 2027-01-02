@@ -330,8 +330,9 @@ export function baseReviewMoved(project, { from, to, flows, harnessFiles }) {
   else if (JSON.stringify(atFrom.gate) !== JSON.stringify(atTo.gate)) moved.push(`${config} github.reviewGate`);
   // Each checklist by its text at both ends, read as the reviewer reads it (fileAt from the project root), never by its
   // path in the project's own diff: a path such as `../docs/review.md` reaches a file outside a nested project, which
-  // that diff leaves out.
-  for (const file of atTo.files) if (fileAt(root, from, file) !== fileAt(root, to, file)) moved.push(file);
+  // that diff leaves out. A read git gave no answer to throws (fileAt strict), and every caller then carries nothing.
+  const text = (commit, file) => fileAt(root, commit, file, undefined, true);
+  for (const file of atTo.files) if (text(from, file) !== text(to, file)) moved.push(file);
   for (const file of harnessFiles) if (file !== config && paths.has(file)) moved.push(file);
   moved.push(...touchedCitations(root, from, to, flows, paths));
   return [...new Set(moved)];

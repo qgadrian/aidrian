@@ -228,7 +228,7 @@ export const reviewedBefore = (state, head) => [...state.rounds.flatMap(identiti
 // and recordSettled still runs on it, since the record's acceptances are the team's word, not the author's. An agent pass
 // never settles a repeat, so it reads its findings as recorded.
 export function passInput(s, pass, stage) {
-  const { root, repo, n, head, base, baseTip, changes, scope, state, plan, resultFor, sameFiles, verdictsFor, visual, manifest, isVisual, gateChecklist } = s;
+  const { root, repo, n, head, base, baseTip, changes, scope, state, plan, resultFor, sameFiles, verdictsFor, visual, manifest, isVisual, reviewGate } = s;
   const recorded = state.passes[pass.id];
   const prior = resultFor(pass) ?? (recorded && sameFiles(pass, recorded) ? recorded : null);
   // The pass's own last list, then the open entries listed to it that the list does not hold (a cut that moved them
@@ -261,8 +261,8 @@ export function passInput(s, pass, stage) {
     files: flow.files,
     ...(stage.name !== 'local' ? { earlierVerdicts: verdictsFor(flow.id) } : {}),
   }));
-  // The base branch's gate checklist (step.mjs `gateChecklist`), null with the gate off there.
-  const checklist = gateChecklist ?? null;
+  // The base branch's gate checklist (step.mjs `reviewGate`), null with the gate off there.
+  const checklist = reviewGate?.enabled ? reviewGate.checklist : null;
   const split = pass.role ? {
     role: pass.role,
     manifest: changes.map((change) => ({ file: change.file, status: change.status, added: change.added, removed: change.removed })),

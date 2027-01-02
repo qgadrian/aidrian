@@ -124,7 +124,7 @@ export async function runStages(s) {
   // A request past the base branch's cap uses an extra round, granted on the signals of this head: the wait posts
   // nothing for another head (head_moved), and the next step reads the grant again on it.
   const gate = () => {
-    if (!config.github.reviewGate.enabled) return {};
+    if (!s.reviewGate.enabled) return {};
     const reviewed = passes.filter((pass) => pass.kind === 'agent' && pass.reviewer === 'code-reviewer').map(resultFor).filter(Boolean);
     if (!reviewed.length) return { reason: 'the review gate needs the code-reviewer pass on record before the bot is asked' };
     const findings = reviewed.reduce((total, result) => total + result.findings, 0);

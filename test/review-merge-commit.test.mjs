@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { baseMergeOf, cleanBaseMerge, isMergeCommit, parents, remergeDiff } from '../plugins/aidrian/lib/review/diff.mjs';
@@ -74,9 +75,9 @@ function repo(t, { baseConfig = { version: 1 }, baseFiles = {}, feature = { 'src
   const view = forge.change;
   // process-proof: the forge's base commit follows main's tip at every read, as the forge's does after the base moves.
   forge.change = (...args) => ({ ...view(...args), baseRefOid: 'oid' in forged ? forged.oid : git('rev-parse', 'main') });
-  const step = (deps = {}) => {
+  const step = (deps = {}, opts = {}) => {
     const project = projectAt(dir);
-    return reviewStep({ pr: '7' }, { project, config: loadConfig(project).config, forge, codex: () => ({ ok: true }), ...deps });
+    return reviewStep({ pr: '7', ...opts }, { project, config: loadConfig(project).config, forge, codex: () => ({ ok: true }), ...deps });
   };
   // The merge guard's answer for a merge of #7 at `head`, through the Bash rule as the hook runs it.
   const guard = (head) => check(`gh pr merge 7 --match-head-commit ${head}`, { cwd: dir, env: {}, input: {}, viewPr: () => null });
@@ -1143,6 +1144,27 @@ test('a nested project\'s checklist outside its folder stops the carry when the 
   assert.deepEqual(baseReviewMoved(project, { from: edits[1], to: edits[2], flows: [], harnessFiles: new Set() }), [], 'an unrelated base edit moves nothing');
 });
 
+test('a checklist git could not read at either end is no proof it is unchanged: the comparison fails, naming the read', (t) => {
+  const config = { version: 1, github: { reviewGate: { enabled: true, checklist: 'docs/review.md' } } };
+  // process-proof: real commits hold the checklist at both ends, the later one edited, as a base edit leaves it.
+  const r = repo(t, { baseConfig: config, baseFiles: { 'docs/review.md': CHECKLIST } });
+  // process-proof: main's commits are the two ends between which the base edits its checklist.
+  r.git('switch', '-q', 'main');
+  // process-proof: the base commit before the edit is the `from` end of the comparison.
+  const from = r.git('rev-parse', 'HEAD');
+  r.write('docs/review.md', `${CHECKLIST}- More.\n`);
+  const to = r.commit('main edits its checklist');
+  const moved = () => baseReviewMoved(r.project(), { from, to, flows: [], harnessFiles: new Set() });
+  assert.deepEqual(moved(), ['docs/review.md'], 'read, the edit counts');
+  // Every read of the checklist's text stops at its time limit, as git gives no answer then.
+  stubGitSpawn((program, args, options) => (args.some((arg) => arg.endsWith(':./docs/review.md'))
+    ? { status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
+    // process-proof: every other read of the comparison runs real git, so only the checklist's reads fail.
+    : spawnSync(program, args, options)));
+  t.after(() => stubGitSpawn());
+  assert.throws(moved, /^Error: git show [0-9a-f]{7}:\.\/docs\/review\.md could not be read \(ETIMEDOUT\)$/u);
+});
+
 test('the reviewer reads the base branch\'s gate checklist, the one a base edit to stops the carry, not the working copy\'s', async (t) => {
   const base = { version: 1, github: { reviewGate: { enabled: true, checklist: 'docs/default.md' } } };
   // process-proof: the step reads the gate checklist from the base branch's committed config, in a real repository.
@@ -1154,6 +1176,29 @@ test('the reviewer reads the base branch\'s gate checklist, the one a base edit 
   for (const pass of result.dispatch) assert.deepEqual([pass.pass, pass.checklist?.path, pass.checklist?.text], [pass.pass, 'docs/default.md', CHECKLIST]);
 });
 
+const UNCONFIRMED = 'the merge from main carries no review, and the change from the local base tip, which no forge confirms is the pull request\'s, is reviewed whole';
+
+test('the plan\'s required pass and the bot request read the base branch\'s review gate, never the working copy\'s', async (t) => {
+  for (const on of [true, false]) {
+    // process-proof: the step reads the gate from the base branch's committed config, in a real repository.
+    const r = repo(t, { baseConfig: { version: 1, github: { reviewGate: { enabled: on, checklist: null } } } });
+    const working = loadConfig(r.project()).config;
+    // The working copy turns the gate the other way.
+    const config = { ...working, github: { ...working.github, reviewGate: { enabled: !on, checklist: null } } };
+    let asked = null;
+    const awaitBot = async (_args, { gate }) => ((asked = gate()), { status: 'received', signal: { kind: 'thumbs_up' } });
+    let result = await r.step({ exec: recorder().exec, config, awaitBot }, { withBot: true });
+    const required = result.plan.stages.flatMap((stage) => stage.passes).includes('agent:code-reviewer');
+    assert.equal(required, on, `the base's gate ${on ? 'on' : 'off'} decides the code-reviewer pass`);
+    if (result.status === 'dispatch') {
+      for (const pass of result.dispatch) recordPass(r.project(), { pr: 7, repo: 'o/r', pass: pass.pass, head: result.head, reviewer: pass.agent, findings: 0, fixed: 0 });
+      result = await r.step({ exec: recorder().exec, config, awaitBot }, { withBot: true });
+    }
+    // The bot is asked with the code-reviewer's marker under the base's gate, and with no gate at all under its absence.
+    assert.deepEqual(Object.keys(asked ?? { unasked: true }), on ? ['marker'] : [], `the bot request under the base's gate ${on ? 'on' : 'off'}`);
+  }
+});
+
 test('a clean merge carries only when the forge\'s base commit holds the merged base commit, and a missing one carries nothing', async (t) => {
   const r = receivedOn(t, { version: 1 });
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
@@ -1161,9 +1206,9 @@ test('a clean merge carries only when the forge\'s base commit holds the merged 
   const [tip, behind] = r.git('rev-parse', 'main', 'main~1').split('\n');
   for (const [name, oid, reason] of [
     ['a forge base behind the merged commit', behind, `the merge from main brings ${tip.slice(0, 7)}, which the forge's base commit ${behind.slice(0, 7)} of the pull request does not hold: the whole change is reviewed`],
-    ['no base commit', undefined, 'the forge reported no base commit for the pull request: the merge from main carries no review, and the whole change is reviewed'],
-    ['a base commit that is no commit id', 'main', 'the base commit the forge reported for the pull request is no commit id: the merge from main carries no review, and the whole change is reviewed'],
-    ['a base commit this checkout has not fetched', 'f'.repeat(40), 'the forge\'s base commit fffffff is not in this checkout (git fetch first): the merge from main carries no review, and the whole change is reviewed'],
+    ['no base commit', undefined, `the forge reported no base commit for the pull request: ${UNCONFIRMED}`],
+    ['a base commit that is no commit id', 'main', `the base commit the forge reported for the pull request is no commit id: ${UNCONFIRMED}`],
+    ['a base commit this checkout has not fetched', 'f'.repeat(40), `the forge's base commit fffffff is not in this checkout (git fetch first): ${UNCONFIRMED}`],
   ]) {
     // Each case starts from the same record: the reviewed head's received outcome, before any step on the merge.
     writeLocalState(r.project(), noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: r.first }));
@@ -1196,6 +1241,41 @@ test('baseMergeOf: a base merge whose other parent the forge\'s base commit does
   assert.deepEqual(baseMergeOf(r.dir, merge, { priorHead: r.first, base: 'main', held: null }), { clean: false, unheld: main });
   assert.equal(cleanBaseMerge(r.dir, merge, { priorHead: r.first, base: 'main' }), false, 'no forge base commit: not clean');
   assert.equal(cleanBaseMerge(r.dir, merge, { priorHead: r.first, base: 'main', held: main }), true);
+});
+
+test('a local base tip behind the forge\'s base commit reads the range from the forge\'s, so what the base alone brought is outside it', async (t) => {
+  const r = repo(t);
+  r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  // process-proof: the forge's base commit is main's tip, which the branch merged, and the commit before it is local main's.
+  const [tip, behind] = r.git('rev-parse', 'main', 'main~1').split('\n');
+  r.forged.oid = tip;
+  // process-proof: local main falls behind the forge's base commit, as in a checkout that has not fetched since.
+  r.git('branch', '-f', 'main', behind);
+  const seen = recorder();
+  await r.step({ exec: seen.exec });
+  assert.ok(seen.inputs.length > 0);
+  for (const input of seen.inputs) assert.equal(input.base, tip, 'the range runs from the forge\'s base commit, and src/lib.js, the base\'s alone, is outside it');
+});
+
+test('after a force push takes a commit the branch holds off the base, a plain fix reuses no earlier result and reviews the whole change', async (t) => {
+  const r = repo(t);
+  r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  // process-proof: the merged base commit, the first review's base, and the one before it, the base after the force push.
+  const [merged, before] = r.git('rev-parse', 'main', 'main~1').split('\n');
+  const finding = { file: 'src/app.js', line: 1, title: 'off by one', body: 'x', severity: 'high' };
+  const first = await r.step({ exec: async () => ({ status: 'done', findings: [finding], verdicts: [], dropped: [] }) });
+  assert.equal(first.status, 'fix_required');
+  // The base is force-pushed back to the commit before the merged one, and this checkout fetched it: src/lib.js, which
+  // the branch still holds, is now the pull request's own change. The author then pushes an ordinary fix.
+  r.forged.oid = before;
+  // process-proof: local main follows the forced base, so the local tip and the forge agree and only the recorded base moved.
+  r.git('branch', '-f', 'main', before);
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit('fix');
+  const seen = recorder();
+  const result = await r.step({ exec: seen.exec });
+  assert.deepEqual(seen.inputs.map((input) => [input.context, input.base]), [['full', before]], 'the whole change, src/lib.js in it, not the fix alone');
+  assert.ok(reasonsOf(result).includes(`the base ${merged.slice(0, 7)} an earlier plan reviewed from is not under ${before.slice(0, 7)}, this head's merge base with the forge's base commit, as after a force push to main: each pass reviews the pull request's whole change and reuses no earlier result`), reasonsOf(result).join('; '));
 });
 
 test('after fix_required, a delta past a base merge does not narrow when the forge\'s base commit does not hold the local base tip', async (t) => {
@@ -1232,5 +1312,7 @@ test('after fix_required, a delta past a base merge does not narrow with no read
   const seen = recorder();
   const result = await r.step({ exec: seen.exec });
   assert.deepEqual([seen.inputs[0].context, seen.inputs[0].files], ['full', null]);
-  assert.ok(reasonsOf(result).includes('the forge reported no base commit for the pull request: no delta past a merge from main narrows, and each pass reviews the pull request\'s whole change'), reasonsOf(result).join('; '));
+  // process-proof: the plan names local main's tip, the range's unconfirmed end.
+  const main = r.git('rev-parse', 'main');
+  assert.ok(reasonsOf(result).includes(`the forge reported no base commit for the pull request: the change from the local base tip ${main.slice(0, 7)} is not confirmed as the pull request's, so each pass reviews all of it and reuses no earlier result`), reasonsOf(result).join('; '));
 });

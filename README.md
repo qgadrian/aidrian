@@ -131,8 +131,10 @@ reports for every role it wrote. That section also resolves the installed packag
 these commands from an OpenCode shell with no clone and no ref to match, as `scripts/opencode-agent-setup.mjs`:
 the `plugins/aidrian/` prefix above is the path inside a checkout.
 
-`--review-team` installs six roles: the primary `aidrian-coordinator`, and the subagents `aidrian-code-reviewer`,
+`--review-team` selects six roles: the primary `aidrian-coordinator`, and the subagents `aidrian-code-reviewer`,
 `aidrian-product-manager`, `aidrian-ux-researcher`, `aidrian-ux-specialist` and `aidrian-architect`. It sets no model.
+The install also writes every packaged role a selected role may dispatch, and the roles those dispatch, so the
+coordinator arrives with each subagent it routes to, such as `aidrian-agent-issue-writer`; the preview lists them all.
 It is one selection of the [31 packaged roles](docs/agents-and-skills.md), not all of them, and a skill reaches only
 for roles that are installed, so name the ones a project needs instead, as `install aidrian-coordinator aidrian-explorer`.
 

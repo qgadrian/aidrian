@@ -825,15 +825,27 @@ other five with `mode: subagent`, which is the one role that joins Build and Pla
 reached by name and is not in that switcher. Whether a running host picks a new role up is not established here: the
 trial below checks fresh discovery, not refresh in a running host, so restart the service and open a session after
 it rather than expecting one already running to list a role the install has just written.
+That trial predates the dispatch closure below, which now adds the roles the team dispatches to those six.
+
+**The dispatch closure.** A role that may delegate is told that a named agent the host does not offer is a blocker, so
+`install` and `sync` add to a selection every packaged role its OpenCode ID line names, and the roles each of those
+names in turn when it may delegate too. A role denied delegation names others only as the next owner for its caller, so
+it adds none. The coordinator's closure holds every role the orchestrator routes to, `aidrian-agent-issue-writer`,
+`aidrian-github-archaeologist` and `aidrian-marketing-orchestrator` among them, and the `aidrian-orchestrator`
+subagent, which the architect names. `remove` takes only the roles it is given, so it never deletes one another
+selection brought. An install made before the closure lacks those roles: repeat its `install` to add them, since
+install adds missing files only. `test/opencode-agent-setup.test.mjs` installs each packaged role alone, the
+coordinator and `--review-team`, and fails when a written role that may delegate names one the install did not write.
 
 `sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
 before either verb to proceed. Install adds missing files only; sync leaves missing files alone.
 Each file in `$XDG_CONFIG_HOME/opencode/agents` (default `~/.config/opencode/agents`)
 contains the packaged prompt, description, mode and deny rules. The coordinator uses the
-orchestrator's instructions and restrictions. The separate `aidrian-orchestrator` subagent stays untouched.
+orchestrator's instructions and restrictions. Removing the coordinator leaves the separate `aidrian-orchestrator`
+subagent untouched.
 Setup sets no model. `--review-team` uses this checkout's defaults, not project overrides or
 a previous install record. For a custom selection, replace the flag with exact IDs, for example
-`node "$setup" install aidrian-coordinator aidrian-explorer`. No other roles are added.
+`node "$setup" install aidrian-coordinator aidrian-explorer`. No roles are added beyond the dispatch closure.
 For coordinated launch, enable `orchestration: true` in the server plugin options as described
 under [Coordinated sessions](#coordinated-sessions-and-personal-settings). Skip the project
 JSON export for roles already installed globally.

@@ -1,3 +1,5 @@
+// checks-removed: a base whose `review` group changed since the review now stops the step for the Human (#257), so the
+// checks on how such a merge head was reviewed whole, its plan reasons, flows, and dispatched passes, have nothing to read.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

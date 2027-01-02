@@ -44,8 +44,10 @@ test('managed sync previews only the installed custom subset and converges after
   const sync = apply => setup(root, 'sync', ['--managed'], apply);
   assert.deepEqual(sync(true), []);
   assert.deepEqual(readdirSync(root), []);
-  const ids = ['aidrian-coordinator', ...Object.keys(readCatalog()).slice(0, 15)].sort();
-  setup(root, 'install', ids, true);
+  setup(root, 'install', ['aidrian-coordinator', ...Object.keys(readCatalog()).slice(0, 15)], true);
+  // The subset the install wrote, which includes the roles the coordinator dispatches.
+  const ids = readdirSync(join(root, 'agents')).map(name => name.slice(0, -3)).sort();
+  assert.ok(ids.length <= Object.keys(readCatalog()).length, 'the install wrote every role, so no subset is left to hold');
   const originals = ids.map(role => revision(root, role, body => body.split('\n---\n')[0] + '\n---\n\nOld prompt\n'));
   const read = () => ids.map(role => readFileSync(join(root, 'agents', `${role}.md`), 'utf8'));
   const before = read();
@@ -55,7 +57,7 @@ test('managed sync previews only the installed custom subset and converges after
   assert.deepEqual(sync(true), preview);
   assert.deepEqual(read(), originals);
   assert.deepEqual(sync(true), ids.map(id => ({ id, action: 'unchanged' })));
-  assert.equal(readdirSync(join(root, 'agents')).length, 16);
+  assert.equal(readdirSync(join(root, 'agents')).length, ids.length);
 });
 
 test('managed sync preserves non-instruction changes, disabled and retired roles and refuses ambiguous files', t => {
@@ -74,8 +76,11 @@ test('managed sync preserves non-instruction changes, disabled and retired roles
   const before = read();
   const sync = () => setup(root, 'sync', ['--managed'], true);
   const reasons = { 'aidrian-retired': 'retired', [ids[4]]: 'config' };
-  assert.deepEqual(sync(), [...ids, 'aidrian-retired'].sort()
-    .map(id => ({ id, action: 'preserve', reason: reasons[id] ?? 'metadata' })));
+  // The roles these dispatch were installed with them and left as written, so they are unchanged.
+  const installed = readdirSync(folder).map(name => name.slice(0, -3)).sort();
+  assert.ok(ids.every(role => installed.includes(role)));
+  assert.deepEqual(sync(), installed.map(id => ids.includes(id) || reasons[id]
+    ? { id, action: 'preserve', reason: reasons[id] ?? 'metadata' } : { id, action: 'unchanged' }));
   assert.deepEqual(read(), before);
   fs.appendFileSync(file, 'local edit');
   assert.deepEqual(sync().find(item => item.id === id), { id, action: 'preserve', reason: 'edited', path: file });
@@ -89,18 +94,17 @@ test('managed sync preserves non-instruction changes, disabled and retired roles
 
 test('an edited managed role is named and preserved while every other role syncs', t => {
   const { root } = fixture(t);
-  const ids = [id, 'aidrian-coordinator', 'aidrian-architect'];
-  setup(root, 'install', ids, true);
+  setup(root, 'install', [id, 'aidrian-coordinator', 'aidrian-architect'], true);
   const folder = join(root, 'agents');
+  // Every installed role, the ones the coordinator and the architect dispatch included, with the explorer first.
+  const ids = [id, ...readdirSync(folder).map(name => name.slice(0, -3)).filter(role => role !== id).sort()];
+  assert.ok(ids.includes('aidrian-coordinator') && ids.includes('aidrian-architect'));
   const originals = ids.map(role => revision(root, role, body => `${body.split('\n---\n')[0]}\n---\n\nOld prompt\n`));
   const path = join(folder, `${id}.md`);
   const edited = `${readFileSync(path, 'utf8')}local edit`;
   writeFileSync(path, edited);
-  assert.deepEqual(setup(root, 'sync', ['--managed'], true), [
-    { id: 'aidrian-architect', action: 'sync' },
-    { id: 'aidrian-coordinator', action: 'sync' },
-    { id, action: 'preserve', reason: 'edited', path },
-  ]);
+  assert.deepEqual(setup(root, 'sync', ['--managed'], true), [...ids].sort().map(role => role === id
+    ? { id, action: 'preserve', reason: 'edited', path } : { id: role, action: 'sync' }));
   assert.equal(readFileSync(path, 'utf8'), edited);
   assert.deepEqual(ids.slice(1).map(role => readFileSync(join(folder, `${role}.md`), 'utf8')), originals.slice(1));
 });
@@ -144,11 +148,15 @@ test('review team matches explicit default product roles on preview, rerun and r
   assert.deepEqual(preview, setup(root, 'install', [...ids]));
   assert.deepEqual(readdirSync(root), []);
   assert.deepEqual(setup(root, 'install', team, true), preview);
+  // The team leads, and the roles it dispatches follow it.
+  const written = preview.map(row => row.id);
+  assert.deepEqual(written.slice(0, ids.size), [...ids]);
   for (const operation of ['install', 'sync']) {
-    assert.deepEqual(setup(root, operation, team, true), [...ids].map(id => ({ id, action: 'unchanged' })));
+    assert.deepEqual(setup(root, operation, team, true), written.map(id => ({ id, action: 'unchanged' })));
   }
+  // Removal takes the team alone and leaves the roles it brought, which another selection may use.
   assert.deepEqual(setup(root, 'remove', team, true), [...ids].map(id => ({ id, action: 'remove' })));
-  assert.deepEqual(readdirSync(join(root, 'agents')), []);
+  assert.deepEqual(readdirSync(join(root, 'agents')).sort(), written.slice(ids.size).map(id => `${id}.md`).sort());
 });
 
 test('review team rejects mixed selections and preserves disabled and edited roles', t => {
@@ -327,13 +335,63 @@ test('coordinator keeps orchestrator instructions and restrictions as a separate
   assert.match(read(id), /^mode: subagent$/mu);
 });
 
+// The list a role dispatches from, read from the generated Markdown the host loads rather than from the catalog the
+// setup reads, so a change to either source fails here: the OpenCode ID line the build writes, and the deny rules.
+const GENERATED = new URL('../plugins/aidrian/opencode/agents/', import.meta.url);
+function generated(id) {
+  const text = readFileSync(new URL(`${id === 'aidrian-coordinator' ? 'aidrian-orchestrator' : id}.md`, GENERATED), 'utf8');
+  const line = /^Keep project agent IDs unchanged\. .*use its OpenCode ID: (.+?)\. A named agent/mu.exec(text);
+  const permissions = /^permissions: (.*)$/mu.exec(text)?.[1] ?? '';
+  return { names: line ? [...line[1].matchAll(/`(aidrian-[a-z0-9-]+)`/gu)].map(match => match[1]) : [],
+    dispatches: !/action: subagent, resource: "\*", effect: deny/u.test(permissions) };
+}
+
+test('every role a dispatching role names is registered by the install that writes it', t => {
+  const orchestrator = generated('aidrian-orchestrator');
+  // The ids the lesson found missing: the list must name them, or this case reads a line that no longer holds them.
+  for (const missing of ['aidrian-agent-issue-writer', 'aidrian-github-archaeologist', 'aidrian-initiative-agent',
+    'aidrian-marketing-orchestrator', 'aidrian-support-agent']) {
+    assert.ok(orchestrator.names.includes(missing), `the orchestrator no longer names ${missing}`);
+  }
+  assert.ok(orchestrator.dispatches, 'the orchestrator is denied delegation, so this case proves nothing');
+  const selections = [['--review-team'], ['aidrian-coordinator'], ...Object.keys(readCatalog()).map(role => [role])];
+  for (const selection of selections) {
+    const root = mkdtempSync(join(tmpdir(), 'agent-closure-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    setup(root, 'install', selection, true);
+    const registered = new Set(readdirSync(join(root, 'agents')).map(name => name.slice(0, -3)));
+    for (const role of registered) {
+      const { names, dispatches } = generated(role);
+      if (!dispatches) continue;
+      for (const name of names) {
+        assert.ok(registered.has(name), `${selection.join(' ')} installs ${role}, which dispatches ${name}, and not ${name}`);
+      }
+    }
+  }
+  const root = mkdtempSync(join(tmpdir(), 'agent-closure-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  setup(root, 'install', ['aidrian-coordinator'], true);
+  const writer = readFileSync(join(root, 'agents', 'aidrian-agent-issue-writer.md'), 'utf8');
+  assert.match(writer, /^mode: subagent$/mu);
+  // It publishes through the tracker tools and the shell its skill approves, and edits no file and dispatches no one.
+  assert.match(writer, /^permissions: \[\{"action":"subagent","resource":"\*","effect":"deny"\},\{"action":"edit","resource":"\*","effect":"deny"\}\]$/mu);
+});
+
+test('a role denied delegation installs alone', t => {
+  const { root } = fixture(t);
+  assert.ok(!generated(id).dispatches && generated(id).names.length, 'the explorer dispatches or names no role');
+  assert.deepEqual(setup(root, 'install', [id], true), [{ id, action: 'install' }]);
+});
+
 test('native roles, disables and permissions survive unchanged', t => {
   const { root, run } = fixture(t);
   const path = join(root, 'opencode.json');
   const text = '{"agents":{"aidrian-\\u0065xplorer":{"disabled":true},"aidrian-architect":{"permissions":[]}}}';
   writeFileSync(path, text);
-  assert.deepEqual(setup(root, 'install', [id, 'aidrian-architect'], true).map(row => row.action),
+  assert.deepEqual(setup(root, 'install', [id, 'aidrian-architect'], true).slice(0, 2).map(row => row.action),
     ['preserve', 'preserve']);
+  assert.equal(fs.existsSync(join(root, 'agents', `${id}.md`)), false);
+  assert.equal(fs.existsSync(join(root, 'agents', 'aidrian-architect.md')), false);
   assert.equal(readFileSync(path, 'utf8'), text);
   writeFileSync(join(root, 'opencode.jsonc'), '{}');
   assert.throws(() => run('install'), /jsonc/u);

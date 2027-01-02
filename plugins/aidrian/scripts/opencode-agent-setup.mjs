@@ -164,6 +164,23 @@ function reviewTeam() {
   return [...ids];
 }
 
+// A role that may dispatch is told that a named agent the host does not offer is a blocker, so installing it alone
+// leaves it stalled on the first role it routes to. Every packaged role such a role names by its OpenCode ID comes with
+// it, and so on for each role that adds. A role denied delegation names others only as the next owner its caller
+// dispatches, so its names add nothing. The coordinator carries the orchestrator's text.
+export function dispatchClosure(ids, catalog = readCatalog()) {
+  const roles = new Set(ids);
+  const delegates = id => !catalog[id].permissions.some(rule => rule.action === 'subagent' && rule.effect === 'deny');
+  for (const id of roles) {
+    const source = id === coordinator ? 'aidrian-orchestrator' : id;
+    if (!Object.hasOwn(catalog, source) || !delegates(source)) continue;
+    for (const other of Object.keys(catalog)) {
+      if (other !== source && catalog[source].system.includes(`\`${other}\``)) roles.add(other);
+    }
+  }
+  return [...roles];
+}
+
 function frontMatter(text) {
   const end = text.indexOf('\n---\n\n');
   return end < 0 ? null : text.slice(text.indexOf('\n', 4), end);
@@ -196,7 +213,10 @@ export function setup(root, operation, selection, apply = false) {
   if (!['install', 'sync', 'remove'].includes(operation)) throw new Error('Usage: install, sync or remove');
   const managed = operation === 'sync' && selection.length === 1 && selection[0] === '--managed';
   const installed = managed ? new Map() : undefined;
-  const selected = managed ? [] : selectionIds(selection);
+  // Install and sync bring the roles a selected role dispatches; removal takes only the roles it names, so it never
+  // deletes one another selection may have brought.
+  const named = managed ? [] : selectionIds(selection);
+  const selected = operation === 'remove' ? named : dispatchClosure(named);
   if (!directory(root)) throw new Error('Expected an existing global OpenCode directory.');
   const folder = join(root, 'agents');
   directory(folder);

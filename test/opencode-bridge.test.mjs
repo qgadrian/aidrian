@@ -3099,6 +3099,16 @@ test('only an uninterrupted root review ending on a pending step supplies eviden
     assert.equal(reviewDispatch([user, skill, boundary, shell(), done]), null);
     assert.equal(reviewDispatch([user, skill, shell(), boundary, done]), null);
   }
+  // A root turn that ran the review loop and then got a worktree's AGENTS.md as an instruction note (OpenCode 2.7.0)
+  // still leaves its step pending, wherever the note landed; a wake or a send-back in the same place still ends it.
+  const note = { type: 'synthetic', id: 'msg_note', metadata: { instruction: { paths: ['/work/tree/AGENTS.md'] } },
+    text: 'Instructions from: /work/tree/AGENTS.md\n# rules' };
+  for (const messages of [[user, skill, note, shell(), done], [user, skill, shell(), note, done], [user, note, skill, shell(), done]]) {
+    assert.deepEqual(reviewDispatch(messages), { evidence: request, turn: user.id });
+  }
+  for (const other of [{ ...note, metadata: { source: 'shell', shellID: 'sh_a' } }, { type: 'synthetic', id: 'msg_back', text: 'Your report says' }]) {
+    assert.equal(reviewDispatch([user, skill, shell(), other, done]), null);
+  }
   const context = fakeContext({ sessions: { ses_root: { location: { directory: SESSION_DIR } } }, messages: { ses_root: turn } });
   const spawn = fakeSpawn(child => answers(child, { status: 0 }));
   await setup(context, { spawn: spawn.spawn, env: ENV, node: process.execPath });

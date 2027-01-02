@@ -358,8 +358,10 @@ export function childTurn(messages, event, kinds = ['user']) {
 }
 
 // Use the idle snapshot already read for Stop. Only a final, single successful
-// shell call in an uninterrupted review turn can leave a review step pending.
-export function reviewDispatch(messages) {
+// shell call in an uninterrupted review turn can leave a review step pending. An instruction note (instructionNote)
+// interrupts nothing, so the turn is read with every note left out, wherever it landed.
+export function reviewDispatch(snapshot) {
+  const messages = Array.isArray(snapshot) ? snapshot.filter((message) => !instructionNote(message)) : snapshot;
   const end = messages?.at(-1);
   if (end?.type !== 'assistant' || end.finish !== 'stop' || end.error || end.retry ||
       !Array.isArray(end.content) || end.content.some(p => p?.type === 'tool')) return null;

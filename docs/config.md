@@ -2482,7 +2482,10 @@ With `effort` listed, the subagent start hook tells a Claude Code subagent its `
 the effort its start payload carries, else `CLAUDE_CODE_EFFORT_LEVEL`, where `auto` or `unset` gives no hint, else the
 [`models`](#models) effort the dispatch takes, else its agent definition's `effort:`: the check still reads the transcript.
 Each `git commit` in a command is checked on its own message, and a `-F` file is read where the commit runs.
-A message from stdin (`-F -`), an editor, or another commit (`-C`, `-c`) counts only its `--trailer` options. `-h`, `--help`, `--dry-run`, and the status formats, such as `--short`, pass.
+A message from stdin (`-F -`), an editor, or another commit (`-C`, `-c`) counts only its `--trailer` options,
+and so does one from a `-F` file a variable names, or from more than one `-m` substitution or one that is not a single
+heredoc `cat` prints unchanged. That refusal names why it cannot read the message, the `--trailer` options that pass,
+and the message forms it reads, never lines to add to the message. `-h`, `--help`, `--dry-run`, and the status formats, such as `--short`, pass.
 The rule also reads `sh -c` and `bash -c` command lines and a script fed to a shell, such as `bash <<'EOF'`.
 The trailers are those `git interpret-trailers` reads in the commit's folder, with its `git -c` settings.
 

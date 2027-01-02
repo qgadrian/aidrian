@@ -818,6 +818,8 @@ written: without git's answer the block could be filed under another project. A 
   for the same cause, the rule's own words for what it matched, an agent that keeps trying was not shown the allowed way.
   The count does not depend on telemetry. A refusal because the guards or the project run rule ran out of their
   [time budget](#agent-gates) never counts: it is the machine's load, and its message already gives the retry steps.
+  Nor does a block for a payload whose `transcript_path` names a file that does not exist, such as one a script pipes
+  into a hook by hand to measure it: no host wrote that session. Its row still lands.
 
 The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `git-reset-revert`, `dependency-link`, `interactive-alias`,
 `process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `stale-body`, `pr-body`, `public-text`,

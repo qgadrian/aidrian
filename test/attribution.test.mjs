@@ -433,6 +433,40 @@ test('the PR rule checks gh pr create, never gh pr edit, and names the session a
   assert.match(run(`gh pr new --title x --body '${body}'`, { commits }) ?? '', /Blocked/, 'the new alias');
 });
 
+// Each refusal says what to write instead and where it goes, so an agent refused once passes on its next try
+// (lesson 317bac04): the trailers and the --trailer form for a commit, the exact lines at the body's end for a pull
+// request, the body forms the rule reads, and the written-out folder.
+test('every attribution refusal names the allowed form and where it goes', (t) => {
+  const { dir, run } = setup(t, { commit: ['agent', 'model'], pullRequest: ['tool', 'model'] });
+  const fix = "--trailer 'Agent: main' --trailer 'Agent-Model: claude-opus-5-5'";
+  assert.ok(run("git commit -m 'fix: x'").includes(`Add them to the message's last paragraph, or pass: ${fix}\n`), 'an absent trailer');
+  assert.ok(run("git commit -m 'fix: x' --trailer 'Agent: other'")
+    .includes(`Delete the found lines and put the expected ones in the message's last paragraph, or delete them and pass: ${fix}\n`), 'a different trailer');
+  // A message the rule cannot read counts only --trailer values, so the refusal never says to add the lines to it.
+  const signed = 'fix: x\n\nAgent: main\nAgent-Model: claude-opus-5-5';
+  for (const [command, cause] of [
+    [`git commit -F - <<'EOF'\n${signed}\nEOF`, '`-F -` reads it from standard input'],
+    ['git commit -F "$MSG"', 'its -F file is named by a variable or a command substitution'],
+    ['git commit -C HEAD', "it reuses another commit's message (-C, -c, --reuse-message, or --reedit-message)"],
+    ['git commit', 'it has no -m or -F, so git takes the message from an editor'],
+    ['git commit -m "$(printf a)" -m "$(printf b)"', 'more than one -m is a command substitution'],
+    [`git commit -m "$(printf x <<'EOF'\n${signed}\nEOF\n)"`, 'its -m command substitution is not one heredoc that cat prints unchanged'],
+  ]) {
+    const reason = run(command) ?? '';
+    assert.ok(reason.startsWith(`Blocked: the attribution rule cannot read this commit's message: ${cause}, so only --trailer values count, ` +
+      'and the commit lacks `Agent: main`, `Agent-Model: claude-opus-5-5`. ' +
+      `Pass: ${fix}, or write the message with -m, a heredoc (-m "$(cat <<'EOF' … EOF)"), or -F with a file that exists, and end its last paragraph with the trailers.\n`), `${command}\n${reason}`);
+    assert.doesNotMatch(reason, /Add them to the message/u, command);
+  }
+  assert.ok(run("gh pr create -t x --body 'x'").includes('End the body with these lines, as written:\n\nAuthored-with: Claude Code — claude-opus-5-5\n'), 'an unsigned body');
+  writeFileSync(path.join(dir, 'b.md'), 'x\n');
+  for (const command of ['gh pr create -t x --body "$UNREAD"', 'gh pr create -t x --body-file gone.md', 'gh pr create -t x --body-file -', 'gh pr create -t x',
+    `f=b.md; python3 - "$f" <<'EOF'\nimport sys\nEOF\ngh pr create -t x --body-file "$f"`]) {
+    assert.ok(run(command).includes("Pass a literal --body, a heredoc (--body \"$(cat <<'EOF' … EOF)\"), or a --body-file that exists."), command);
+  }
+  assert.match(run(`cd "$W" && gh pr create -t x --body 'x'`), /Write the folder out, as `env -C <the folder, written out> gh …` or `cd <the folder, written out> && gh …`\./u);
+});
+
 test('config rejects an unknown attribution field and keeps the default', (t) => {
   const { dir } = setup(t, { commit: ['agent', 'host'] });
   const { config, errors } = loadConfig(findProject(dir));

@@ -6,7 +6,7 @@
 // A signal with target `plugin` lands in the plugin's inbox, as `aidrian lesson add --target plugin` does.
 
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, opendirSync, openSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, rmSync, unlinkSync, writeSync } from 'node:fs';
 import path from 'node:path';
 
 import { loadConfig } from './config.mjs';
@@ -208,10 +208,14 @@ function denialCount(input, rule, cause) {
 // block that creates the `.recorded` marker first is the one that records. A count whose file or folder is not a plain
 // one of this user counts nothing. A refusal because a time budget ran out (deadline.mjs BUDGET_CAUSES) counts nothing:
 // it is the machine's load, which its message already says how to wait out, not a way the agent was never shown, and a
-// loaded machine once filed this lesson for a session whose other refusals were all the rule doing its job. Never throws.
+// loaded machine once filed this lesson for a session whose other refusals were all the rule doing its job. A payload
+// that names a transcript file that does not exist counts nothing: no host wrote that session, as when a script pipes
+// one made-up payload into a hook again and again to measure it, which once filed this lesson for a refusal that already
+// named the allowed form. Its dispatch log row still lands (hook-deny.mjs recordBlock). Never throws.
 export function noteDenial(input, rule, { cause = '', dir, env = process.env, now = new Date(), unsure } = {}) {
   try {
     if (BUDGET_CAUSES.has(cause)) return null;
+    if (typeof input.transcript_path === 'string' && input.transcript_path && !existsSync(input.transcript_path)) return null;
     const session = input.session_id;
     const name = denialCount(input, rule, cause);
     if (typeof session !== 'string' || !FILE_NAME_PART.test(session) || !name) return null;

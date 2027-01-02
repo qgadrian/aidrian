@@ -81,13 +81,13 @@ export function check(command, { cwd = process.cwd(), env = process.env, input, 
   };
   let author;
   const who = () => (author ??= currentAuthor(input, env));
-  for (const { messages, trailers, cleanup, dir, at, config } of gitCommits) {
+  for (const { messages, trailers, cleanup, dir, at, config, unread } of gitCommits) {
     const fields = settings(at)?.config.attribution.commit ?? [];
     if (!fields.length) continue;
     const expected = expectedTrailers(fields, who());
     const carried = commitTrailers(messages.length ? messages.join('\n\n') : null, trailers, dir, config, cleanup);
     const missing = expected.filter((trailer) => !carried.has(trailer));
-    if (missing.length) return commitReason(expected, missing, carried);
+    if (missing.length) return commitReason(expected, missing, carried, unread);
   }
   for (const { call, entry, dir, at, environment, written } of prCreates) {
     // A folder whose project cannot be read hides the attribution the repository the call posts to asks for.
@@ -174,7 +174,10 @@ function readCalls(command, cwd) {
       if (!read.dynamic) return;
       const heredoc = paired ? heredocs[i % perRun] : null;
       if (heredoc !== null) read.messages.splice(read.at, 0, heredoc);
-      else read.messages = [];
+      else {
+        read.messages = [];
+        read.unread = 'its -m command substitution is not one heredoc that cat prints unchanged';
+      }
     });
   }
   return { gitCommits, prCreates };
@@ -228,6 +231,8 @@ function commitMessage(rest, dir, config = []) {
   const read = { messages: [], trailers: [], dynamic: false, at: 0, writesNothing: false };
   const messages = [];
   let fileText = null;
+  // Why the -F file's text cannot be read, while that file is the message.
+  let fileUnread = null;
   let reused = false;
   let generated = false;
   let dryRun = false;
@@ -265,7 +270,7 @@ function commitMessage(rest, dir, config = []) {
     else if (flag === '--no-fixup' || flag === '--no-squash') generated = false;
     else if (flag === '--no-reuse-message' || flag === '--no-reedit-message') reused = false;
     else if (flag === '--no-message') messages.length = 0;
-    else if (flag === '--no-file') fileText = null;
+    else if (flag === '--no-file') [fileText, fileUnread] = [null, null];
     else if (isLongOption(flag, '--message', '--m')) [kind, token] = ['message', value()];
     else if (isLongOption(flag, '--file', '--fi')) [kind, token] = ['file', value()];
     else if (isLongOption(flag, '--trailer', '--tr')) [kind, token] = ['trailer', value()];
@@ -281,11 +286,14 @@ function commitMessage(rest, dir, config = []) {
     if (kind === 'trailer') read.trailers.push(token.text);
     else if (kind === 'message' && token.dynamic) messages.push(DYNAMIC);
     else if (kind === 'message') messages.push(token.text);
-    else if (token.dynamic || token.text === '-') fileText = '';
-    else {
+    else if (token.dynamic || token.text === '-') {
+      fileText = '';
+      fileUnread = token.text === '-' && !token.dynamic ? '`-F -` reads it from standard input' : 'its -F file is named by a variable or a command substitution';
+    } else {
       // Joined, not resolved: the filesystem follows a symlink before a `..`, as git opens the operand.
       const file = path.isAbsolute(token.text) ? token.text : dir ? `${dir}/${token.text}` : null;
       fileText = (file && readText(file)) ?? '';
+      fileUnread = null;
     }
   }
   read.writesNothing ||= dryRun || format !== null || nul;
@@ -297,6 +305,10 @@ function commitMessage(rest, dir, config = []) {
   const unread = kept.filter((each) => each === DYNAMIC).length > 1;
   read.dynamic = !unread && kept.includes(DYNAMIC);
   if (unread) kept.length = 0;
+  // Why the rule cannot read the message, for the refusal: trailers written in it would not count, so it names the forms that do.
+  read.unread = reused ? 'it reuses another commit\'s message (-C, -c, --reuse-message, or --reedit-message)'
+    : unread ? 'more than one -m is a command substitution'
+      : messages.length ? null : fileText === null ? 'it has no -m or -F, so git takes the message from an editor' : fileUnread;
   read.at = kept.indexOf(DYNAMIC);
   read.messages = kept.filter((each) => each !== DYNAMIC);
   // Without --cleanup, git takes the repository's commit.cleanup, read in the folder the commit runs in.
@@ -314,8 +326,15 @@ const hint = (problem) =>
 const trailerKey = (line) => line.slice(0, line.indexOf(':')).toLowerCase();
 
 // Each missing trailer is different when the commit carries a line of its key, in any case, and absent when it does
-// not. `carried` holds the commit's trailers as `Key: value` (commitTrailers).
-function commitReason(expected, missing, carried) {
+// not. `carried` holds the commit's trailers as `Key: value` (commitTrailers). A message the rule cannot read (`unread`,
+// its cause) counts only --trailer values, so adding the lines to it would never pass: that refusal names the forms that do.
+function commitReason(expected, missing, carried, unread = null) {
+  const fix = expected.map((line) => `--trailer '${line}'`).join(' ');
+  if (unread) {
+    return hint(`the attribution rule cannot read this commit's message: ${unread}, so only --trailer values count, and the commit lacks ` +
+      `${missing.map((line) => `\`${line}\``).join(', ')}. Pass: ${fix}, or write the message with -m, a heredoc ` +
+      `(-m "$(cat <<'EOF' … EOF)"), or -F with a file that exists, and end its last paragraph with the trailers.`);
+  }
   const different = [];
   const absent = [];
   for (const line of missing) {
@@ -324,7 +343,6 @@ function commitReason(expected, missing, carried) {
     else absent.push(line);
   }
   const absentList = absent.map((line) => `\`${line}\``).join(', ');
-  const fix = expected.map((line) => `--trailer '${line}'`).join(' ');
   if (!different.length) {
     return hint(`the commit lacks the attribution trailer(s) ${absentList}. Add them to the message's last paragraph, or pass: ${fix}`);
   }

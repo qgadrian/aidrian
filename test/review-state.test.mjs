@@ -2058,3 +2058,15 @@ test('an attest answers only the dispatch it was printed for: a late one from be
   attest(now)();
   assert.equal(readLocalState(r.project, 7).passes[pass.pass].head, first.head, 'the attest of the new dispatch is recorded');
 });
+
+test('a packing that no longer makes a slice keeps the record of its holds a restart left, and drops its result (#257)', () => {
+  const dead = 'slice:codex-local:0123456789';
+  const gone = 'slice:codex-local:9876543210';
+  const state = { ...emptyState(7, 'o/r'), passes: {
+    [dead]: { restarted: ISO, at: ISO, files: null, carried: [endedWaiver('R1-1', 'Retry loop')] },
+    [gone]: { head: 'a'.repeat(40), reviewer: 'codex-local', files: ['src/old.js'], findings: 0, open: 0, list: [] },
+  } };
+  prunePasses(state, [{ key: 'src', files: ['src/app.js'] }]);
+  assert.deepEqual(Object.keys(state.passes), [dead], 'the slice result goes, the restart record stays');
+  assert.match(acceptanceProblem(state, 'a'.repeat(40), null) ?? '', /waived a finding above low severity/u, 'so its hold waits for the Human');
+});

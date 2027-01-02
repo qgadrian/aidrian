@@ -94,11 +94,12 @@ export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 // `aidrian pr auto-merge` reads (lib/pr-auto-merge.mjs reviewProblem). `settings`, on a `received` or `none_needed`, is
 // { branch, digest, keys }: the base branch whose `review` group the step planned under, as this checkout had it
 // (in-force.mjs baseReviewAt), and that group's digest, whole and per key (review/config.mjs reviewSettings); a carried
-// review's is the group its carry was checked under, and none when the review it carries recorded other settings. The
+// review's is the group its carry was checked under, which is the one the review it carries was judged under. The
 // gate and the merge guard's unattended route refuse when it is missing, or differs from the default branch's or the
-// base's now (pr-auto-merge.mjs settingsProblem); the posted copy drops it. `settingsSeen`, { digest, at }, is the
-// digest of the base's group a step last planned under and when it first did: no pass result recorded before `at` is
-// reused (review/run.mjs reuseUnderSettings). `carried_from` is the head whose `received` review a clean
+// base's now (pr-auto-merge.mjs settingsProblem); the posted copy drops it. `settingsSeen`, { branch, digest, at }, is
+// the base branch and the digest of its group the record's pass results were judged under, and when a step first
+// planned under them: a step that finds other ones, or none, restarts the review, dropping every pass result, dispatch
+// note, and carry (review/run.mjs settingsRestart). `carried_from` is the head whose `received` review a clean
 // merge from the base branch carried to `head` (lib/review/run.mjs), and `carried_base` the base commit it merged in;
 // the summary comment shows both under **Carried review** (carriedLines). `remerge` is { head, from }: the merge head
 // whose review covers only what the merge itself changed, and the reviewed head it builds on. `pending` holds the

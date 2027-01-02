@@ -168,7 +168,7 @@ import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { countedFor, humanMerge } from './review/settled-bot.mjs';
 import { foreignRecordWhy, isSettings, owed, sameCommit, withOwnRecords } from './review/state.mjs';
-import { reviewSettings } from './review/config.mjs';
+import { reviewErrorsOf, reviewSettings } from './review/config.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { residualConsent, resolveFullAutonomy } from './full-autonomy.mjs';
@@ -1032,37 +1032,36 @@ function* outcomeProblems(state, head, unreviewed) {
 }
 
 const REVIEW_AGAIN = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
-// A config error of the `review` group (review/config.mjs checkReview): an entry the checker left out, so the group it
-// hashes is not the one the branch commits.
-const REVIEW_ERROR = /"review[."]/u;
 // Why a finished outcome was planned under other review settings than the pull request's branches hold now, or null.
 // `outcome.settings` is what the review step recorded (state.mjs noteOutcome): the base branch it planned under and the
 // digest of that branch's `review` group (review/config.mjs reviewSettings). `policies` is branchPolicies' answer (or
-// trailPolicies'), read from GitHub, never the working copy or the head, and `base` the pull request's base branch. It
-// refuses when the outcome records no settings, as one written before they were recorded; when they name another branch
-// than `base`; when either branch's config.json could not be read, or its `review` group has an error, which leaves an
-// entry out of what is hashed; and when the default branch's or the base's digest differs, naming the keys that differ.
-// Both branches are compared, so a feature base whose review settings are not the default branch's refuses too: a
-// review run again plans under the base's alone, so that refusal says the two must agree first.
+// trailPolicies'), read from GitHub, never the working copy or the head, and `base` the pull request's base branch.
+// The branches come first, since no review run again settles what they hold: it refuses when either branch's
+// config.json could not be read, or its `review` group has an error (review/config.mjs reviewErrorsOf), which leaves an
+// entry out of what is hashed; and when a feature base's group is not the default branch's, naming the keys that differ,
+// since a review run again plans under the base's alone, so the two must agree first. Then the record: it refuses when
+// the outcome records no settings, as one written before they were recorded; when they name another branch than `base`;
+// and when they differ from the base's now, naming the keys that differ.
 export function settingsProblem(outcome, { policies, base }) {
-  const settings = outcome?.settings;
-  if (!isSettings(settings)) return `its record holds no review settings it was planned under, as a review recorded before the gate compared them: ${REVIEW_AGAIN}`;
   if (typeof base !== 'string' || base === '' || !policies?.policy || !policies?.basePolicy) return `the pull request's base branch and its review settings could not be read: ${REVIEW_AGAIN}`;
-  if (settings.branch !== base) return `it was planned under the review settings of ${settings.branch}, and the pull request's base is ${base}: ${REVIEW_AGAIN}`;
-  const branches = base === policies.main ? [[policies.main, policies.policy, policies.policyErrors]] : [[policies.main, policies.policy, policies.policyErrors], [base, policies.basePolicy, policies.baseErrors]];
-  for (const [name, config, errors] of branches) {
+  const branches = base === policies.main ? [[policies.main, policies.policy]] : [[policies.main, policies.policy], [base, policies.basePolicy]];
+  for (const [name, config] of branches) {
     if (config === DEFAULTS || (policies.unreadOn ?? []).includes(name)) return `the review settings of ${name} could not be read from its config.json, so the ones it was planned under cannot be confirmed: ${REVIEW_AGAIN}`;
-    const broken = (errors ?? []).find((error) => REVIEW_ERROR.test(error));
+    const broken = reviewErrorsOf(config.review)[0];
     if (broken) return `the review settings of ${name} have an error (${broken}), so the ones it was planned under cannot be confirmed: fix the config on ${name}, then ${REVIEW_AGAIN}`;
   }
   const differing = (a, b) => [...new Set([...Object.keys(a.keys), ...Object.keys(b.keys)])].filter((key) => a.keys[key] !== b.keys[key]).sort();
   const named = (keys) => (keys.length ? keys.map((key) => `review.${key}`).join(', ') : 'the `review` group');
   const onBase = reviewSettings(policies.basePolicy.review);
+  if (base !== policies.main) {
+    const onMain = reviewSettings(policies.policy.review);
+    if (onMain.digest !== onBase.digest) return `the review settings of ${base} are not the ones ${policies.main} holds (${named(differing(onMain, onBase))}), and a review run again plans under ${base}'s alone: make the review settings of ${base} and ${policies.main} agree, then ${REVIEW_AGAIN}`;
+  }
+  const settings = outcome?.settings;
+  if (!isSettings(settings)) return `its record holds no review settings it was planned under, as a review recorded before the gate compared them: ${REVIEW_AGAIN}`;
+  if (settings.branch !== base) return `it was planned under the review settings of ${settings.branch}, and the pull request's base is ${base}: ${REVIEW_AGAIN}`;
   if (onBase.digest !== settings.digest) return `it was planned under other review settings than ${base} holds now (${named(differing(onBase, settings))}): ${REVIEW_AGAIN}`;
-  if (base === policies.main) return null;
-  const onMain = reviewSettings(policies.policy.review);
-  if (onMain.digest === settings.digest) return null;
-  return `it was planned under the review settings of ${base}, which are not the ones ${policies.main} holds (${named(differing(onMain, onBase))}), and a review run again plans under ${base}'s alone: make the review settings of ${base} and ${policies.main} agree, then ${REVIEW_AGAIN}`;
+  return null;
 }
 // Why an acceptance on record keeps a review stopped at its round cap from merging on full autonomy's stand-in
 // (review/round-cap-filed.mjs filedStands), or null: a fix_now finding a residual line of the body accepted (bodyProblem),

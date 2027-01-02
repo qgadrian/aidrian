@@ -97,8 +97,22 @@ function canonical(value) {
   return JSON.stringify(value ?? null);
 }
 
+// The problems checkReview found in the group it returned as `review`, each a line it added to `errors`: an entry it
+// left out, so the group a digest hashes is not the one the branch commits (pr-auto-merge.mjs settingsProblem). A group
+// it did not return, such as the defaults a config.json with no `review` gets, has none. Kept by the object itself, so
+// a reader holds them whatever other group's lines share the list, and whatever words a line uses.
+const OWN_ERRORS = new WeakMap();
+export const reviewErrorsOf = (review) => (isObject(review) ? OWN_ERRORS.get(review) ?? [] : []);
+
 // `review` from config.json over the defaults. `errors` gets one line per problem.
 export function checkReview(value, file, errors) {
+  const before = errors.length;
+  const out = checkedReview(value, file, errors);
+  OWN_ERRORS.set(out, errors.slice(before));
+  return out;
+}
+
+function checkedReview(value, file, errors) {
   const out = { ...REVIEW_DEFAULTS };
   const bad = (problem) => errors.push(`${file}: ${problem}`);
   if (!isObject(value)) {

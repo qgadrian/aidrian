@@ -1837,46 +1837,120 @@ test('the posted copy leaves out the review settings a finished review was plann
   assert.ok(state.outcome.settings, 'the record itself is unchanged');
 });
 
-test('a review run again after the base changed its review settings runs its passes again (#257)', async (t) => {
-  const baseConfig = { version: 1, review: { ignore: ['dist/**'] } };
-  let runs = 0;
-  const counting = async (...args) => (runs += 1, runClean(...args));
+// The review settings a step plans under, as a commit of main holding `review` gives them to the gate.
+const onMain = (review) => ({ branch: 'main', ...reviewSettings(configFromText(JSON.stringify({ version: 1, review }), '.aidrian/config.json').review) });
+const seenOf = (record) => ({ branch: record.settingsSeen?.branch, digest: record.settingsSeen?.digest });
+
+test('a step after the base changed its review settings restarts the review, and the next reviews the whole change again (#257)', async (t) => {
+  const inputs = [];
+  const counting = async (reviewer, input) => (inputs.push(input), runClean());
   // process-proof: the step reads the base tip's committed config.json through git, and the reuse it judges is of a real reviewed head.
-  const r = runRepo(t, { baseConfig, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
   assert.equal((await r.step({ exec: counting })).status, 'received');
-  const first = runs;
+  const first = inputs.length;
   assert.ok(first > 0, 'the reviewer ran');
+  assert.deepEqual(seenOf(readLocalState(r.project, 7)), { branch: 'main', digest: onMain({ ignore: ['dist/**'] }).digest }, 'the record keeps the settings it planned under');
   assert.equal((await r.step({ exec: counting })).status, 'received');
-  assert.equal(runs, first, 'a second step under the same settings reuses the result');
-  // main changes one review setting; the pull request's head does not move.
+  assert.equal(inputs.length, first, 'a second step under the same settings reuses the result');
+  // main changes one review setting, and the pull request pushes another commit as well, which leaves its merge base.
   // process-proof: the settings change is written on a real main branch, checked out for it.
   r.git('switch', '-q', 'main');
   r.write('.aidrian/config.json', JSON.stringify({ version: 1, review: { ignore: ['dist/**', 'build/**'] } }));
   // process-proof: the settings change is a real commit on main, which the step reads as the base tip.
   for (const args of [['add', '-A'], ['commit', '-q', '-m', 'ignore build'], ['switch', '-q', 'feat']]) r.git(...args);
+  r.write('src/more.js', 'export const more = 1;\n');
+  // process-proof: the push is a real commit on the head, whose delta from the stale result the rerun must not take.
+  r.commit('more');
+  const restarted = await r.step({ exec: counting });
+  assert.deepEqual([restarted.status, restarted.retry_recommended], ['incomplete', true]);
+  assert.match(restarted.reason, /other review settings than the ones this review was planned under/u);
+  assert.equal(inputs.length, first, 'the step that restarts launches no reviewer');
+  const record = readLocalState(r.project, 7);
+  assert.deepEqual([record.passes, record.outcome.status, Object.hasOwn(record.outcome, 'settings')], [{}, 'incomplete', false], 'no result judged under the old settings is left to reuse, anchor a delta, or carry');
+  const now = onMain({ ignore: ['dist/**', 'build/**'] });
+  assert.deepEqual(seenOf(record), { branch: 'main', digest: now.digest });
   assert.equal((await r.step({ exec: counting })).status, 'received');
-  assert.ok(runs > first, 'the result judged under the old settings is not reused');
-  const now = { branch: 'main', ...reviewSettings(configFromText(JSON.stringify({ version: 1, review: { ignore: ['dist/**', 'build/**'] } }), '.aidrian/config.json').review) };
+  assert.ok(inputs.length > first, 'the passes run again');
+  assert.equal(inputs.at(-1).context, 'full', 'over the whole change, never the delta since a result judged under the old settings');
   assert.deepEqual(readLocalState(r.project, 7).outcome.settings, now);
-  const again = runs;
+  const again = inputs.length;
   assert.equal((await r.step({ exec: counting })).status, 'received');
-  assert.equal(runs, again, 'and once run under the new settings, it is reused again');
+  assert.equal(inputs.length, again, 'and once run under the new settings, it is reused again');
+  // A record that keeps no settings it planned under, as one written before it kept them, restarts too.
+  const older = readLocalState(r.project, 7);
+  delete older.settingsSeen;
+  writeLocalState(r.project, older);
+  assert.equal((await r.step({ exec: counting })).status, 'incomplete');
+  assert.equal(inputs.length, again, 'with no reviewer');
 });
 
-test('a clean merge carries a review planned under other review settings than the base holds now with none, so the gate refuses it (#257)', async (t) => {
+test('a clean merge onto a head a step reviewed before the record kept its settings carries nothing on its first step (#257)', async (t) => {
+  let runs = 0;
+  const counting = async () => (runs += 1, runClean());
+  // process-proof: the carry reads a real clean merge commit from main onto the reviewed head through git.
+  const r = runRepo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  const first = runs;
+  // A record a step wrote before it kept the settings it planned under, with a round and a finished outcome.
+  const older = readLocalState(r.project, 7);
+  delete older.settingsSeen;
+  delete older.outcome.settings;
+  writeLocalState(r.project, older);
+  // process-proof: main moves with a file outside the change, then merges onto the reviewed head cleanly, as the carry needs.
+  r.git('switch', '-q', 'main');
+  r.write('src/lib.js', 'export const lib = 1;\n');
+  // process-proof: the commit on main and the clean merge onto the reviewed branch, which the step reads from git.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'lib'], ['switch', '-q', 'feat'], ['merge', '-q', '--no-edit', 'main']]) r.git(...args);
+  const restarted = await r.step({ exec: counting });
+  assert.deepEqual([restarted.status, typeof restarted.carried_from, runs], ['incomplete', 'undefined', first], 'the carry the step reached is saved as the restart');
+  assert.equal(Object.hasOwn(readLocalState(r.project, 7).outcome, 'settings'), false, 'with no settings for the gate');
+  const next = await r.step({ exec: counting });
+  assert.deepEqual([next.status, typeof next.carried_from], ['received', 'undefined'], 'reviewed, not carried');
+  assert.ok(runs > first);
+});
+
+test('a record an attest wrote before any step restarts nothing: the first step judges what it holds (#257)', async (t) => {
+  // process-proof: the step reads the base tip's committed config.json through git, over a real reviewed head.
+  const r = runRepo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:codex-local', head: r.git('rev-parse', 'HEAD'), reviewer: 'codex-local', findings: 0, fixed: 0 });
+  let runs = 0;
+  const result = await r.step({ exec: async () => (runs += 1, runClean()) });
+  assert.deepEqual([result.status, runs], ['received', 0], 'the attested result stands, and no reviewer runs again');
+  assert.equal(readLocalState(r.project, 7).settingsSeen.branch, 'main', 'and the record keeps the settings from here');
+});
+
+test('a step retargeted to a base with the same review settings restarts too, since the settings are the base branch`s (#257)', async (t) => {
+  // process-proof: the step reads the base tip's committed config.json through git, and the retarget names a real branch at it.
+  const r = runRepo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: runClean })).status, 'received');
+  // process-proof: the new base is a real branch at main's tip, which the step reads the settings from.
+  r.git('branch', 'release', 'main');
+  const change = r.forge.change;
+  r.forge.change = (...args) => ({ ...change(...args), baseRefName: 'release' });
+  assert.equal((await r.step({ exec: runClean })).status, 'incomplete');
+  assert.equal(readLocalState(r.project, 7).settingsSeen.branch, 'release');
+  assert.equal((await r.step({ exec: runClean })).status, 'received');
+  assert.equal(readLocalState(r.project, 7).outcome.settings.branch, 'release');
+});
+
+test('a clean merge from a base that changed its review settings carries nothing: the step restarts, and the next reviews afresh (#257)', async (t) => {
+  let runs = 0;
+  const counting = async () => (runs += 1, runClean());
   // process-proof: the carry reads a real clean merge commit from main onto the reviewed head through git.
   const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
-  assert.equal((await r.step({ exec: runClean })).status, 'received');
-  // The review on record was planned under settings main no longer holds, undone since the merge base.
-  const state = readLocalState(r.project, 7);
-  state.outcome.settings = planned({ ignore: ['other/**'] });
-  writeLocalState(r.project, state);
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  const first = runs;
+  // main changes a review setting and another file, and merges onto the reviewed head cleanly.
   // process-proof: main's next commit is written on a real main branch, checked out for it, before the merge.
   r.git('switch', '-q', 'main');
+  r.write('.aidrian/config.json', JSON.stringify({ version: 1, review: { ignore: ['other/**'] } }));
   r.write('src/lib.js', 'export const lib = 1;\n');
   // process-proof: main moves past the reviewed head's base, then merges onto it cleanly, as the carry needs.
   for (const args of [['add', '-A'], ['commit', '-q', '-m', 'lib'], ['switch', '-q', 'feat'], ['merge', '-q', '--no-edit', 'main']]) r.git(...args);
-  const carried = await r.step({ exec: runClean });
-  assert.deepEqual([carried.status, typeof carried.carried_from], ['received', 'string']);
-  assert.equal(Object.hasOwn(readLocalState(r.project, 7).outcome, 'settings'), false, 'the carry records no settings');
+  const restarted = await r.step({ exec: counting });
+  assert.deepEqual([restarted.status, typeof restarted.carried_from, runs], ['incomplete', 'undefined', first], 'no carry, and no reviewer');
+  const next = await r.step({ exec: counting });
+  assert.deepEqual([next.status, typeof next.carried_from], ['received', 'undefined'], 'reviewed, not carried');
+  assert.ok(runs > first, 'the reviewer ran');
+  assert.deepEqual(readLocalState(r.project, 7).outcome.settings, onMain({ ignore: ['other/**'] }));
 });

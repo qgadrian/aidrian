@@ -144,7 +144,7 @@ test('the merge guard refuses an unattended merge whose finished review was plan
   assert.equal(autoMerge(t, { ...r, text: flowed }, { trail: onBranches(flowed) }).result.reason, 'review', 'auto-merge refuses the same record');
   // A feature base whose settings are not the default branch's.
   r.record((state) => (forged()(state), state.outcome.settings = plannedOn(flowed, 'feat/stack')));
-  assert.match(merge(r, MERGE, { trail: onBranches(r.text, flowed, 'feat/stack') }) ?? '', /planned under the review settings of feat\/stack, which are not the ones main holds \(review\.flows\), and a review run again plans under feat\/stack's alone: make the review settings of feat\/stack and main agree/u, 'a feature base');
+  assert.match(merge(r, MERGE, { trail: onBranches(r.text, flowed, 'feat/stack') }) ?? '', /the review settings of feat\/stack are not the ones main holds \(review\.flows\), and a review run again plans under feat\/stack's alone: make the review settings of feat\/stack and main agree/u, 'a feature base');
   assert.equal(merge(r, MERGE, { trail: onBranches(flowed, flowed, 'feat/stack') }), null, 'both branches hold what it was planned under');
   assert.match(merge(r, MERGE) ?? '', /planned under the review settings of feat\/stack, and the pull request's base is main/u, 'a base it was not planned under');
   // A none_needed, and a record written before the settings were recorded.

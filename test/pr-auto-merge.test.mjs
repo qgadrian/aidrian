@@ -15,7 +15,7 @@ import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, DEFAULTS, loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
-import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
+import { checkReview, reviewErrorsOf, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/record.mjs';
@@ -873,6 +873,8 @@ test('review: a listed file that is a dot path, a host instruction file, a guard
 const PAY_FLOW = { pay: { files: ['src/pay/**'] } };
 const SPLIT_RULE = [{ when: { anyFiles: ['src/**'] }, depth: 'split' }];
 const AGAIN = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
+// A visual target whose widths and locales ask for 63 images per route, past the limit of 60.
+const TOO_MANY_IMAGES = { platform: 'web', targets: [{ files: ['src/**'], routes: ['/'] }], viewports: [320, 360, 390, 414, 768, 1024, 1280], locales: ['en', 'el', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'sv'] };
 const settingsGate = (t, r, ghOptions) => {
   const result = run(t, r, ['7', '--json'], ghOptions, { asIs: true });
   return [result.code, json(result).reason, json(result).why];
@@ -896,13 +898,27 @@ test('review: a received review planned under other review settings than the def
   // A setting the checker leaves out hashes as its default, so an error in the group refuses whatever the digest says.
   assert.match(settingsGate(t, r, { files: onMain(TEAM, { flows: [] }) })[2] ?? '',
     /is `received`, and the review settings of main have an error \(\.aidrian\/config\.json: "review\.flows" must be an object\), so the ones it was planned under cannot be confirmed: fix the config on main, then run `aidrian pr review` again/u, 'a review.flows that is no object, which hashes as no flows');
+  // An error whose line quotes no key, as a visual target past the image limit words it: the checker drops the whole
+  // visual group, which then hashes as the default a review planned before it was added holds.
+  assert.match(settingsGate(t, r, { files: onMain(TEAM, { visual: TOO_MANY_IMAGES }) })[2] ?? '',
+    /is `received`, and the review settings of main have an error \(\.aidrian\/config\.json: review\.visual\.targets\[0\] asks for 63 images per route/u, 'a visual target past the image limit');
   // A feature base: planned under its settings, which are not the default branch's.
   r.record((state) => finished(state, HEAD, 'received', plannedUnder({ flows: PAY_FLOW }, 'feat/stack')));
   assert.deepEqual(settingsGate(t, r, onFeature(undefined, { flows: PAY_FLOW })),
-    [1, 'review', `the review of head abcdef1 is \`received\`, and it was planned under the review settings of feat/stack, which are not the ones main holds (review.flows), and a review run again plans under feat/stack's alone: make the review settings of feat/stack and main agree, then ${AGAIN}`], 'a feature base whose settings the default branch does not hold: no rerun helps until they agree');
+    [1, 'review', `the review of head abcdef1 is \`received\`, and the review settings of feat/stack are not the ones main holds (review.flows), and a review run again plans under feat/stack's alone: make the review settings of feat/stack and main agree, then ${AGAIN}`], 'a feature base whose settings the default branch does not hold: no rerun helps until they agree');
   assert.deepEqual(settingsGate(t, r, onFeature({ flows: PAY_FLOW }, { flows: PAY_FLOW })), [0, null, null], 'both branches hold the settings it was planned under');
   assert.deepEqual(settingsGate(t, r, onFeature({ flows: PAY_FLOW }, undefined))[2],
-    `the review of head abcdef1 is \`received\`, and it was planned under other review settings than feat/stack holds now (review.flows): ${AGAIN}`, 'the base dropped the flow');
+    `the review of head abcdef1 is \`received\`, and the review settings of feat/stack are not the ones main holds (review.flows), and a review run again plans under feat/stack's alone: make the review settings of feat/stack and main agree, then ${AGAIN}`, 'the base dropped the flow main holds: no rerun helps until they agree');
+  // Planned under the base's settings, which the base changed since and the default branch still holds: a rerun would
+  // plan under the base's new ones, which main does not hold, so the branches' disagreement is named first.
+  r.record((state) => finished(state, HEAD, 'received', plannedUnder(undefined, 'feat/stack')));
+  assert.deepEqual(settingsGate(t, r, onFeature(undefined, { flows: PAY_FLOW }))[2],
+    `the review of head abcdef1 is \`received\`, and the review settings of feat/stack are not the ones main holds (review.flows), and a review run again plans under feat/stack's alone: make the review settings of feat/stack and main agree, then ${AGAIN}`, 'the base moved, main did not');
+  r.record((state) => {
+    finished(state, HEAD, 'received', plannedUnder(undefined, 'feat/stack'));
+    delete state.outcome.settings;
+  });
+  assert.match(settingsGate(t, r, onFeature(undefined, { flows: PAY_FLOW }))[2] ?? '', /and the review settings of feat\/stack are not the ones main holds/u, 'a record with no settings, on branches that disagree');
   // Planned under main, and the pull request's base is now a feature branch with the same settings.
   r.record((state) => finished(state));
   assert.deepEqual(settingsGate(t, r, onFeature(undefined, undefined))[2],
@@ -920,7 +936,7 @@ test('review: a none_needed review planned under other review settings is off to
   const feature = { ...onMain(), 'acme/notes@feature:.aidrian/config.json': policy(listing(), { flows: PAY_FLOW }) };
   r.record((state) => noneNeeded(state, HEAD, [ONLY_PROSE], 'none', plannedUnder({ flows: PAY_FLOW }, 'feature')));
   assert.deepEqual(settingsGate(t, r, docs(feature, { baseRefName: 'feature' })),
-    [1, 'review', `the review of head abcdef1 is \`none_needed\`, and it was planned under the review settings of feature, which are not the ones main holds (review.flows), and a review run again plans under feature's alone: make the review settings of feature and main agree, then ${AGAIN}`], 'a feature base');
+    [1, 'review', `the review of head abcdef1 is \`none_needed\`, and the review settings of feature are not the ones main holds (review.flows), and a review run again plans under feature's alone: make the review settings of feature and main agree, then ${AGAIN}`], 'a feature base');
 });
 
 test('review: a record with no review settings is off, and a carried review planned under the settings both branches hold passes (#257)', (t) => {
@@ -942,6 +958,23 @@ test('review: a record with no review settings is off, and a carried review plan
   });
   assert.deepEqual(settingsGate(t, r), [0, null, null], 'a carried review under the settings main holds');
   assert.deepEqual(settingsGate(t, r, { files: onMain(TEAM, { flows: PAY_FLOW }) })[1], 'review', 'and off once main moved');
+});
+
+test('the review group`s own errors are the lines checkReview added, whatever words they use, and no other group`s (#257)', () => {
+  const invalid = [{ flows: [] }, { visual: TOO_MANY_IMAGES }, { productFeedback: { auto: true } }, { rules: [{ depth: 'deep' }] }, { nope: 1 }, 'no object'];
+  for (const review of invalid) {
+    const errors = ['another group`s line'];
+    const out = checkReview(review, 'c', errors);
+    assert.ok(errors.length > 1, `${JSON.stringify(review)} is invalid`);
+    assert.deepEqual(reviewErrorsOf(out), errors.slice(1), JSON.stringify(review));
+  }
+  const errors = [];
+  const config = configFromText(JSON.stringify({ version: 1, github: { maxReviewRounds: 'x' }, review: { visual: TOO_MANY_IMAGES } }), '.aidrian/config.json', errors);
+  assert.equal(errors.length, 2, 'one line of github, one of review');
+  assert.deepEqual(reviewErrorsOf(config.review), errors.filter((line) => line.includes('images per route')), 'the gate reads the review group`s line alone');
+  assert.deepEqual(reviewErrorsOf(configFromText(JSON.stringify({ version: 1 }), '.aidrian/config.json').review), [], 'a config with no review group has none');
+  const main = configFromText(JSON.stringify({ version: 1, review: { visual: TOO_MANY_IMAGES } }), '.aidrian/config.json');
+  assert.match(settingsProblem({ status: 'received', head: HEAD, settings: PLANNED }, { policies: { main: 'main', policy: main, basePolicy: main, unreadOn: [] }, base: 'main' }) ?? '', /have an error \(\.aidrian\/config\.json: review\.visual\.targets\[0\] asks for 63 images/u, 'which settingsProblem refuses on, with no errors list beside it');
 });
 
 test('settingsProblem refuses a branch whose config.json could not be read, and an outcome it cannot compare (#257)', () => {

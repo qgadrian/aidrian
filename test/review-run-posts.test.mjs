@@ -1194,6 +1194,8 @@ test('replies: false, the local file`s inline false, and review.record "local" p
   kept.r.git('add', '-A');
   kept.r.git('commit', '-q', '-m', 'record local');
   kept.r.git('switch', '-q', 'feat');
+  // main changed its review settings there: the step restarts the review first (run.mjs settingsRestart).
+  assert.equal((await kept.r.step({ exec: clean })).status, 'incomplete');
   for (const { r, posts } of [off, local, kept]) {
     const second = await r.step({ exec: clean });
     assert.equal(readLocalState(r.project, 7).index['R1-1'].state, 'not_reported', `the finding closed: ${second.status} ${second.reason ?? ''}`);

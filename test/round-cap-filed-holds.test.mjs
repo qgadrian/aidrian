@@ -18,7 +18,7 @@ import { recordHumanSignoff } from '../plugins/aidrian/lib/review/merge-trust.mj
 import { commentBody, filedStands, ROUND_CAP_FILED, runFileFindings } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState, readLocalState, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { writerForge } from './residual-filed-fixture.mjs';
-import { card, CHECKS, HEAD, PAYMENTS, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { card, CHECKS, HEAD, PAYMENTS, plannedOn, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { attendedGate as gate, BOT, capped, COMMENT, ENTRY, guard, guardForge, IDS, ISSUE, ISSUE_URL, NAMED, OPEN, optIn, ROUTE, team, URL } from './round-cap-filed-fixture.mjs';
 
 // The team's config on GitHub once it added a flow the Human signs off, whose files the pull request changes.
@@ -61,7 +61,11 @@ test('filing at the cap retains an independent signoff but refuses changed eligi
 test('a sign-off the Human owes on the head, required after the cap, keeps the stand-in from merging in the gate and the merge guard, attended or not', (t) => {
   const r = repo(t, team());
   const on = optIn(r, true);
-  r.record(capped(OPEN, { entry: ENTRY }));
+  // The review was planned under the config this case's gate reads main as holding, the payments flow included.
+  r.record((state) => {
+    capped(OPEN, { entry: ENTRY })(state);
+    state.outcome.settings = plannedOn(PAID);
+  });
   const trail = trailOf(PAID, { comments: [card(), COMMENT], ...PAY_FILES });
   const owed = /it never stands in for a sign-off the Human owes, and flow payments needs the Human's sign-off on head abcdef1 \(it changes a file of the flow\)/u;
   for (const unattended of [false, true]) {

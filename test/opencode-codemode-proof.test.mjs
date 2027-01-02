@@ -79,6 +79,8 @@ test('a failed verification prints its stage and none of the tools` output', asy
     assert.equal(process.exitCode, 1, name);
     assert.deepEqual(printed.mock.calls.at(-1).arguments, ['Code Mode proof failed at the result the model saw.'], name);
   }
+  await main(async (probe) => probe.verify('', recorded.events, () => `{"${secret}`));
+  assert.deepEqual(printed.mock.calls.at(-1).arguments, ['Code Mode proof failed at the recorded trace.'], 'a trace it cannot read');
   process.exitCode = undefined;
   assert.doesNotMatch(String(failureLine(new Error(secret))), new RegExp(secret, 'u'), 'an error of no stage prints no message either');
 });

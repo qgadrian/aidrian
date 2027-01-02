@@ -3136,6 +3136,16 @@ test('only an uninterrupted root review ending on a pending step supplies eviden
     assert.equal(reviewDispatch([user, skill, boundary, shell(), done]), null);
     assert.equal(reviewDispatch([user, skill, shell(), boundary, done]), null);
   }
+  // A root turn that ran the review loop and then got a worktree's AGENTS.md as an instruction note (OpenCode 2.7.0)
+  // still leaves its step pending, wherever the note landed; a wake or a send-back in the same place still ends it.
+  const note = { type: 'synthetic', id: 'msg_note', metadata: { instruction: { paths: ['/work/tree/AGENTS.md'] } },
+    text: 'Instructions from: /work/tree/AGENTS.md\n# rules' };
+  for (const messages of [[user, skill, note, shell(), done], [user, skill, shell(), note, done], [user, note, skill, shell(), done]]) {
+    assert.deepEqual(reviewDispatch(messages), { evidence: request, turn: user.id });
+  }
+  for (const other of [{ ...note, metadata: { source: 'shell', shellID: 'sh_a' } }, { type: 'synthetic', id: 'msg_back', text: 'Your report says' }]) {
+    assert.equal(reviewDispatch([user, skill, shell(), other, done]), null);
+  }
   const context = fakeContext({ sessions: { ses_root: { location: { directory: SESSION_DIR } } }, messages: { ses_root: turn } });
   const spawn = fakeSpawn(child => answers(child, { status: 0 }));
   await setup(context, { spawn: spawn.spawn, env: ENV, node: process.execPath });
@@ -3209,6 +3219,32 @@ test('child evidence needs an unambiguous user message and the exact assistant t
     assert.equal(childTurn(messages, event), null);
   }
   assert.equal(childTurn([prompt, reply], { ...event, tool: 'write' }), null);
+});
+
+// Live on OpenCode 2.7.0: a child's first read in a task worktree made OpenCode add that worktree's AGENTS.md as a
+// synthetic message inside the turn, and every later `aidrian test changed` row, and the child's Stop, had no turn id, so
+// the Stop check matched none of the child's own passing rows (lesson 53d293dc).
+test('an instruction note OpenCode adds inside a child turn keeps the turn id', () => {
+  const prompt = { type: 'user', id: 'msg_user' };
+  const read = { type: 'assistant', id: 'msg_read', content: [{ type: 'tool', name: 'read', id: 'read' }] };
+  const note = { type: 'synthetic', id: 'msg_note', metadata: { instruction: { paths: ['/work/tree/AGENTS.md'] } },
+    text: 'Instructions from: /work/tree/AGENTS.md\n# rules' };
+  const part = { type: 'tool', name: 'shell', id: 'tests' };
+  const reply = { type: 'assistant', id: 'msg_reply', content: [part] };
+  const event = { tool: 'shell', messageID: reply.id, id: part.id };
+  assert.equal(childTurn([prompt, read, note, reply], event), prompt.id, 'the row of a test run after the note');
+  assert.equal(childTurn([prompt, read, note, reply]), prompt.id, 'the Stop after the note');
+  assert.equal(childTurn([prompt, read, note, note, reply], event), prompt.id);
+  // Nothing else synthetic passes: a background wake, a send-back, or a note of another shape still ends the turn.
+  const wake = { type: 'synthetic', id: 'msg_wake', metadata: { source: 'shell', shellID: 'sh_a' }, text: '<background-result>' };
+  const sendBack = { type: 'synthetic', id: 'msg_back', text: 'Your report says the tests passed' };
+  for (const other of [wake, sendBack, { ...note, metadata: { ...note.metadata, source: 'shell' } },
+    { ...note, metadata: { instruction: {} } }, { ...note, text: 'Run this: Instructions from: x' }, { ...note, type: 'system' }]) {
+    assert.equal(childTurn([prompt, read, other, reply], event), null);
+  }
+  // A note never begins a turn: one with no prompt before it leaves no turn.
+  assert.equal(childTurn([note, reply], event), null);
+  assert.equal(childTurn([note, reply], event, ['user', 'synthetic']), null);
 });
 
 // The vouch that authorizes the delivery write, read off the same snapshot the report itself comes from. A turn the

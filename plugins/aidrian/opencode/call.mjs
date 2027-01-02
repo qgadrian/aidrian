@@ -322,8 +322,19 @@ export async function idleContext(context, sessionID, ms = READ_MS) {
 // steps ends that turn as before. Child evidence keeps the stricter rule: a reply is attributed to a prompt alone.
 const WOKEN = Object.freeze(['user', 'synthetic']);
 
+// The synthetic message OpenCode adds inside a turn when a call first reaches a folder with its own instructions file,
+// such as a task worktree's AGENTS.md: `metadata` holds `instruction` alone, whose `paths` name the files, and the text
+// opens with `Instructions from: `. Live on OpenCode 2.7.0, a child's first read in a worktree put one six seconds after
+// its prompt. It carries no prompt, no task result, and no send-back (each of those has other metadata or none), so it
+// neither begins a turn nor ends one: read as either, every later call of the turn lost its turn id.
+export const instructionNote = (message) => message?.type === 'synthetic' && isObject(message.metadata) &&
+  Object.keys(message.metadata).length === 1 && isObject(message.metadata.instruction) &&
+  Array.isArray(message.metadata.instruction.paths) && typeof message.text === 'string' &&
+  message.text.startsWith('Instructions from: ');
+
 // A tool ID can repeat across resumes. Scope it to the assistant message that made the call.
-// Never cross a compaction boundary or attribute an older reply to a newer prompt.
+// Never cross a compaction boundary or attribute an older reply to a newer prompt. An instruction note (instructionNote)
+// is passed over: it is part of the turn it arrived in.
 export function childTurn(messages, event, kinds = ['user']) {
   if (!Array.isArray(messages)) return null;
   const index = messages.findLastIndex(m => m?.type === 'assistant');
@@ -336,18 +347,21 @@ export function childTurn(messages, event, kinds = ['user']) {
     const parts = Array.isArray(assistant.content) ? assistant.content.filter(p => p?.type === 'tool' && p.id === event.id) : [];
     if (parts.length !== 1 || parts[0].name !== event.tool) return null;
   }
-  const start = messages.findLastIndex(m => kinds.includes(m?.type));
+  const start = messages.findLastIndex(m => kinds.includes(m?.type) && !instructionNote(m));
   const boundary = messages[start];
   if (start < 0 || start >= index || !valid(boundary.id)) return null;
   for (const message of messages.slice(start + 1)) {
+    if (instructionNote(message)) continue;
     if (message?.type !== 'assistant' || !valid(message.id)) return null;
   }
   return messages.filter(m => m?.id === boundary.id).length === 1 ? boundary.id : null;
 }
 
 // Use the idle snapshot already read for Stop. Only a final, single successful
-// shell call in an uninterrupted review turn can leave a review step pending.
-export function reviewDispatch(messages) {
+// shell call in an uninterrupted review turn can leave a review step pending. An instruction note (instructionNote)
+// interrupts nothing, so the turn is read with every note left out, wherever it landed.
+export function reviewDispatch(snapshot) {
+  const messages = Array.isArray(snapshot) ? snapshot.filter((message) => !instructionNote(message)) : snapshot;
   const end = messages?.at(-1);
   if (end?.type !== 'assistant' || end.finish !== 'stop' || end.error || end.retry ||
       !Array.isArray(end.content) || end.content.some(p => p?.type === 'tool')) return null;

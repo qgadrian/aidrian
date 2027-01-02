@@ -8,6 +8,7 @@
 // guard holds a session there.
 
 import '../scripts/test-state.mjs';
+import './claude-usage-guard.mjs';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -1520,7 +1521,11 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
   const service = readFileSync(path.join(dir, '../lib/hosts/opencode-service.mjs'), 'utf8');
-  assert.deepEqual(specifiersOf(service).filter((each) => !each.startsWith('node:')), ['../write-grant.mjs', './opencode-grants.mjs', './opencode-transcript.mjs']);
+  assert.deepEqual(specifiersOf(service).filter((each) => !each.startsWith('node:')), ['../http-send.mjs', '../write-grant.mjs', './opencode-grants.mjs', './opencode-transcript.mjs']);
+  // The transport the service module sends through, shared with the Claude usage read: node: built-ins alone.
+  const transport = readFileSync(path.join(dir, '../lib/http-send.mjs'), 'utf8');
+  assert.deepEqual(specifiersOf(transport).filter((each) => !each.startsWith('node:')), []);
+  assert.doesNotMatch(transport, /\brequire\(/u);
   // The grants' keys, which the service module checks a grant against: no import at all.
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, '../lib/hosts/opencode-grants.mjs'), 'utf8')), []);
   assert.doesNotMatch(service, /\brequire\(/u);

@@ -45,6 +45,10 @@ type World = {
   files: Set<string>
   dirs: Set<string>
   PATH: string
+  // CLAUDE_CONFIG_DIR as the mod reads it, where a test sets one.
+  CLAUDE_CONFIG_DIR?: string
+  // Whether reading CLAUDE_CONFIG_DIR fails, where a test makes it.
+  configDirUnreadable?: boolean
   // What `node <cli> session snapshot --json` prints, and its exit code, and how long it takes on the mocked clock.
   snapshot: Record<string, unknown>
   snapshotExit: number
@@ -116,7 +120,8 @@ const fakeWorld = (on: On, clock: Clock, state: World) => {
   on('session.id', () => ({ value: SESSION }))
   on('agent.list', () => ({ value: [] }) as never)
   on('env.get', ($, e) => {
-    const values: Record<string, string> = { PATH: state.PATH, HOME: '/work' }
+    if (e.name === 'CLAUDE_CONFIG_DIR' && state.configDirUnreadable) return { deny: 'unreadable' } as never
+    const values: Record<string, string | undefined> = { PATH: state.PATH, HOME: '/work', CLAUDE_CONFIG_DIR: state.CLAUDE_CONFIG_DIR }
 
     return { value: values[e.name] }
   })
@@ -329,12 +334,51 @@ describe('the limit exchange off the terminal', () => {
     await measure($)
     await clock.settle()
 
-    expect(published(state)).toEqual([{ at: 0, limits: [{ kind: 'seven_day', percent: 15, resetsAt: 50 * 3_600_000 }] }])
+    expect(published(state)).toEqual([{ at: 0, limits: [{ kind: 'seven_day', percent: 15, resetsAt: 50 * 3_600_000 }], configDir: null }])
 
     await measure($)
     await clock.settle()
 
     expect(published(state).length).toBe(1)
+  })
+
+  // The exchange files what the mod measured under the account of the profile it names, so a cockpit signed in to
+  // another account never shows it. A relative folder names no profile the exchange could find, so the key is left out
+  // altogether and nothing is filed for Claude, rather than filing it under the default profile's account.
+  for (const [name, CLAUDE_CONFIG_DIR, expected] of [
+    ['unset', undefined, { configDir: null }],
+    ['empty', '', { configDir: null }],
+    ['absolute', '/x', { configDir: '/x' }],
+    ['relative', 'rel/x', {}],
+  ] as const) {
+    test(`the publication names its profile: CLAUDE_CONFIG_DIR ${name}`, SHARING, async ($, on) => {
+      on('session.measure', () => ({ changed: [] }))
+      const state = world({ files: new Set([...BASE_FILES, SCRIPT]), CLAUDE_CONFIG_DIR })
+      const clock = await startIn($, on, state, 'desktop')
+
+      await measure($)
+      await clock.settle()
+
+      const [payload] = published(state)
+      expect(payload?.at).toBe(0)
+      expect(Object.hasOwn(payload, 'configDir')).toBe('configDir' in expected)
+      expect(payload?.configDir).toEqual((expected as { configDir?: string | null }).configDir)
+    })
+  }
+
+  // A read of CLAUDE_CONFIG_DIR that failed is no unset variable: unset names the default profile, so reading the
+  // failure as unset would file a non-default profile's measurement under the default profile's account.
+  test('the publication names no profile when CLAUDE_CONFIG_DIR cannot be read', SHARING, async ($, on) => {
+    on('session.measure', () => ({ changed: [] }))
+    const state = world({ files: new Set([...BASE_FILES, SCRIPT]), configDirUnreadable: true })
+    const clock = await startIn($, on, state, 'desktop')
+
+    await measure($)
+    await clock.settle()
+
+    const [payload] = published(state)
+    expect(payload?.at).toBe(0)
+    expect(Object.hasOwn(payload, 'configDir')).toBe(false)
   })
 
   // An empty reading published over a good one leaves the sidebar mirroring it with nothing, and would spend this
@@ -358,7 +402,7 @@ describe('the limit exchange off the terminal', () => {
     await measure($)
     await clock.settle()
 
-    expect(published(state)).toEqual([{ at: 0, limits: [{ kind: 'seven_day', percent: 15, resetsAt: 50 * 3_600_000 }] }])
+    expect(published(state)).toEqual([{ at: 0, limits: [{ kind: 'seven_day', percent: 15, resetsAt: 50 * 3_600_000 }], configDir: null }])
   })
 
   test('a session that shares nothing publishes nothing', async ($, on) => {

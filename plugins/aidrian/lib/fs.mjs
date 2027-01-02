@@ -2,8 +2,9 @@
 // commands. Paths are relative to `root` where a function takes one. No dependencies: this file runs from the installed
 // plugin, which has no node_modules.
 
-import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, closeSync, constants, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 
 // The largest JSON file readJson reads.
@@ -356,6 +357,104 @@ export function pidRuns(pid) {
   }
 }
 
+// Whether the lock at `lock` holds nothing any more. A holder of this host whose process is gone holds nothing, and no
+// lock holds past `staleMs`, on any host: a home shared between machines can carry another's. The lock is read without
+// following a link (readSmallJson), and its own `at` counts only when it is a number no later than now; a lock dated in
+// the future, with no usable date, or that cannot be read at all is judged by its own lstat mtime instead, so none of
+// them holds for ever. A lock gone since the create that found it is nothing to take over.
+function lockStale(lock, now, staleMs) {
+  let info;
+  try {
+    info = lstatSync(lock);
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+  const holder = readSmallJson(lock);
+  if (holder?.host === hostname() && Number.isSafeInteger(holder.pid) && holder.pid > 0 && !pidRuns(holder.pid)) return true;
+  const at = Number.isFinite(holder?.at) && holder.at <= now ? holder.at : info.mtimeMs;
+  return now - at >= staleMs;
+}
+
+const BUSY = Object.freeze({ status: 'busy', reason: 'another process on this machine holds the lock' });
+
+// Takes a lock judged stale away under a name of this caller's own, so of two callers that judged the same lock stale
+// only one rename finds it; the other moves whatever is there by then, a lock the first has just made, and judges that
+// again: one that is not stale goes back to its name, never over a lock made since. Null to try the create again, or
+// the answer when not.
+function takeOver(lock, now, staleMs, token) {
+  const aside = `${lock}.${token}`;
+  try {
+    renameSync(lock, aside);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    return { status: 'unavailable', reason: `a stale lock cannot be removed: ${error.code ?? error.message}` };
+  }
+  const stale = lockStale(aside, now, staleMs);
+  // Accepted gap: between the rename and the link back the lock's name is free, so a third caller can create a lock
+  // there and hold it beside the live holder just moved back; releaseLock has the same gap. No lock code closes it.
+  if (!stale) {
+    try {
+      linkSync(aside, lock);
+    } catch {
+      // A lock made since the rename stands.
+    }
+  }
+  rmSync(aside, { force: true });
+  return stale ? null : BUSY;
+}
+
+// A lock file made with O_EXCL, directly rather than through openOwnFile, which answers null for every failure alike:
+// only EEXIST is another holder. { token } once it is this process's, or { status, reason } for the answer when it is
+// not: `busy` for another holder, `unavailable` for a lock that cannot be made. A stale lock is taken over once
+// (takeOver). `judged` runs between the stale verdict and the takeover, the seam for a test of two callers at once.
+export function takeLock(lock, now, { staleMs, judged = () => {} }) {
+  const token = randomUUID();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let fd;
+    try {
+      fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
+    } catch (error) {
+      if (error.code !== 'EEXIST') return { status: 'unavailable', reason: `the lock cannot be made: ${error.code ?? error.message}` };
+      if (attempt === 0 && lockStale(lock, now, staleMs)) {
+        judged();
+        const refused = takeOver(lock, now, staleMs, token);
+        if (refused) return refused;
+        continue;
+      }
+      return BUSY;
+    }
+    try {
+      writeSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), token, at: now }));
+    } catch (error) {
+      closeSync(fd);
+      rmSync(lock, { force: true });
+      return { status: 'unavailable', reason: `the lock cannot be written: ${error.code ?? error.message}` };
+    }
+    closeSync(fd);
+    return { token };
+  }
+  return BUSY;
+}
+
+// Removes the lock only while it is still this process's own, judged after it is moved aside rather than before it is
+// removed: one taken over meanwhile is its new holder's, and goes back to its name.
+export function releaseLock(lock, token) {
+  const aside = `${lock}.${token}.released`;
+  try {
+    renameSync(lock, aside);
+  } catch {
+    return;
+  }
+  if (readSmallJson(aside)?.token !== token) {
+    try {
+      linkSync(aside, lock);
+    } catch {
+      // A lock made since the rename stands.
+    }
+  }
+  rmSync(aside, { force: true });
+}
+
 // The last `bytes` of the regular file `file`, or its first with `head`, as { text, start }, `start` the byte it begins at,
 // read without following a link or waiting on a FIFO, or null when it cannot be read, or is not the file of user `uid`
 // where one is given.
@@ -594,6 +693,57 @@ export function ownFolderSync(dir) {
     return stat.isDirectory() && !stat.isSymbolicLink() && (!Number.isInteger(uid) || stat.uid === uid);
   } catch {
     return false;
+  }
+}
+
+// Whether `dir` is this user's own plain folder, no link, made if missing and then left owner-only. ownFolderSync
+// applies its mode only to a folder it creates, so one that was already there open to the group or to anyone has those
+// bits cleared here. The owner's own bits are kept, so a folder its owner made read-only stays so, and a write into it
+// answers the error. Never throws.
+export function ownOnlyFolder(dir) {
+  if (!ownFolderSync(dir)) return false;
+  try {
+    chmodSync(dir, lstatSync(dir).mode & 0o700);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The text of this user's own regular file `file`, of one link and at most `cap` bytes, read without following a link
+// or waiting on a FIFO: { text }, { missing: true } when nothing is at that path, or { refused } naming why it cannot be
+// used. A reader that must tell a file it cannot use from no file at all reads it this way.
+export function readOwnSmall(file, { cap = 64 * 1024, uid = processUid() } = {}) {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | OWN_FLAGS);
+  } catch (error) {
+    return error.code === 'ENOENT' ? { missing: true } : { refused: error.code ?? 'cannot be opened' };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { refused: 'not a regular file' };
+    if (foreignFile(stat, uid)) return { refused: 'another user\'s file' };
+    if (stat.nlink !== 1) return { refused: 'more than one link' };
+    if (stat.size > cap) return { refused: `over ${cap} bytes` };
+    const bytes = Buffer.alloc(stat.size);
+    return { text: bytes.subarray(0, readSync(fd, bytes, 0, stat.size, 0)).toString('utf8') };
+  } catch (error) {
+    return { refused: error.code ?? 'cannot be read' };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The JSON object in this user's own file `file`, read as readOwnSmall reads it, or null for anything else.
+export function readOwnJson(file, options) {
+  const { text } = readOwnSmall(file, options);
+  if (text === undefined) return null;
+  try {
+    const value = JSON.parse(text);
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
   }
 }
 

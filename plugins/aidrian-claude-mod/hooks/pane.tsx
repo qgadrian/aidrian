@@ -97,6 +97,9 @@ export function alertsOn() {
 // it, with the argv and env it built.
 export async function engineIo($: EngineInterface) {
   const env = async (value: Promise<string | undefined>) => value.catch(() => undefined)
+  // The profile's folder decides whose account a measurement is filed under, so a read that failed is null, never
+  // unset: unset names the default profile, and profileOf files nothing for null.
+  const profile = async (value: Promise<string | undefined>) => value.catch(() => null)
 
   return {
     fs: {
@@ -106,7 +109,7 @@ export async function engineIo($: EngineInterface) {
     },
     run: (argv: readonly string[], init: { cwd?: string; env?: Record<string, string>; timeoutMs?: number }) => $.process.run(argv, init),
     now: () => $.clock.now(),
-    env: { PATH: await env($.env.get('PATH')), HOME: await env($.env.get('HOME')), CLAUDE_CONFIG_DIR: await env($.env.get('CLAUDE_CONFIG_DIR')) },
+    env: { PATH: await env($.env.get('PATH')), HOME: await env($.env.get('HOME')), CLAUDE_CONFIG_DIR: await profile($.env.get('CLAUDE_CONFIG_DIR')) },
     pluginRoot: $.plugin.root,
     enabledPlugins: () => $.settings.read({ key: 'enabledPlugins' }),
   }

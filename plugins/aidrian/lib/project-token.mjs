@@ -45,16 +45,36 @@ const whyNone = (read) => (read?.missing ? 'it is not there' : read?.problem ?? 
 export function keychainToken(entry, { env = process.env, exec = execFileSync, timeoutMs = TOKEN_TIMEOUT_MS } = {}) {
   const security = programOnPath(env, programNames('security'));
   if (!security) return { problem: 'cannot be read: macOS\'s security tool is not on PATH' };
-  let out;
+  const account = typeof entry.account === 'string' ? ['-a', entry.account] : [];
+  const read = findPassword(security, ['find-generic-password', '-s', entry.service, ...account, '-w'], { exec, timeoutMs, describe: true });
+  if (read.missing) return { missing: true };
+  if (read.out === undefined) return { problem: read.timedOut ? `it did not answer in ${timeoutMs / 1000} s` : `it could not be read (${read.line})` };
+  const token = String(read.out).trim();
+  return TOKEN_SHAPE.test(token) ? { token } : { problem: 'its password is not shaped like a token' };
+}
+
+// One `security find-generic-password` run, the read both keychain readers share: { out }, { missing: true } when no
+// entry matches, or { timedOut, status } for any other failure, with the error's first line only when `describe`
+// asks for it. The error itself is never kept: execFileSync's carries the run's stdout, which is the password.
+function findPassword(security, args, { exec, timeoutMs, maxBuffer, describe = false }) {
   try {
-    const account = typeof entry.account === 'string' ? ['-a', entry.account] : [];
-    out = exec(security, ['find-generic-password', '-s', entry.service, ...account, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs, killSignal: 'SIGKILL' });
+    return { out: exec(security, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs, killSignal: 'SIGKILL', ...(maxBuffer ? { maxBuffer } : {}) }) };
   } catch (error) {
     if (error?.status === NOT_FOUND) return { missing: true };
-    return { problem: error?.code === 'ETIMEDOUT' ? `it did not answer in ${timeoutMs / 1000} s` : `it could not be read (${firstLine(error)})` };
+    const failed = { timedOut: error?.code === 'ETIMEDOUT', status: Number.isInteger(error?.status) ? error.status : null };
+    return describe ? { ...failed, line: firstLine(error) } : failed;
   }
-  const token = String(out).trim();
-  return TOKEN_SHAPE.test(token) ? { token } : { problem: 'its password is not shaped like a token' };
+}
+
+// The password of the keychain item `service` of `account`, whatever it holds, for a reader that checks its own shape:
+// { password }, { missing: true } when no item matches, or { problem } naming the exit code or the timeout, and nothing
+// of the run's output. `security` is the absolute path of the tool, never one found on PATH, since what it prints is a
+// credential; the password is never in argv, where `-w` asks for it on stdout.
+export function keychainPassword({ service, account }, { exec = execFileSync, security = '/usr/bin/security', timeoutMs = 5000 } = {}) {
+  const read = findPassword(security, ['find-generic-password', '-a', account, '-w', '-s', service], { exec, timeoutMs, maxBuffer: 65536 });
+  if (read.missing) return { missing: true };
+  if (read.out !== undefined) return { password: String(read.out).replace(/\n$/u, '') };
+  return { problem: read.timedOut ? 'keychain read timed out' : `keychain read failed (exit ${read.status ?? 'unknown'})` };
 }
 
 // The forge CLI's login token for `host`, through the forge facade `forge`: { token } or { problem }.

@@ -4,7 +4,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { last, publish, windows } from '../aidrian/lib/subscription-cache.mjs';
+import { accountKey, last, legacyRecent, publish, usageState, windows } from '../aidrian/lib/subscription-cache.mjs';
 import { unpricedCost, usage } from './profile-outcomes.mjs';
 import { atLaunchDirectory } from './snapshot.mjs';
 
@@ -14,8 +14,10 @@ export function codexEnabled(options) {
   return options.codexLimits === true || (options.codexLimits !== false && Boolean(options.codexBinary));
 }
 
-// Whether this cockpit takes a Claude reading of its own, rather than only mirroring one another client left. Off unless
-// asked for: taking one costs a reply, which is a thing to opt into once rather than to discover.
+// Whether this cockpit takes a Claude reading of its own, rather than only mirroring one another client left, for the
+// account this process is signed in to. Off unless asked for: taking one reads Claude Code's saved login and sends it to
+// api.anthropic.com for the account's usage, and only its fallback runs Claude Code for a reply that costs tokens, which
+// is a thing to opt into once rather than to discover.
 export function claudeEnabled(options) {
   return options.claudeLimits === true && typeof options.binary === 'string';
 }
@@ -24,11 +26,18 @@ export function claudeEnabled(options) {
 // it — the provider starts Claude Code with its hooks off — so without this the row only ever ages. One is taken when
 // there is no reading or the one there has gone stale, which is the line the row itself is dated by, and the command
 // asked refuses to spend when the reading is fresher than it was told, so a poll that races one wastes nothing.
-// The attempt this process has in flight, and the moment another may be made. One cockpit, or several in one terminal,
-// ask once between them; and a reading that cost a reply and published nothing is not asked for again on the next poll,
-// which is what a Claude mod without its own `shareLimits` produces: a reply spent and nothing written. Tests reset it.
-export const claudeAttempt = { taking: null, nextAt: 0 };
-export const QUIET_AFTER_NOTHING_MS = 1800000;
+// The attempt this process has in flight: one cockpit, or several in one terminal, ask once between them. It keeps no
+// wait of its own. The command answers for every caller on the machine: after a reply that wrote nothing it answers
+// `quiet` for that account for half an hour, and that quiet holds the reply alone, so the free direct read still runs
+// on the next due poll, as when the fallback ran on an expired login that Claude Code has since refreshed. Tests reset it.
+export const claudeAttempt = { taking: null };
+
+// The line under the Claude row when an older aidrian published a reading in the last ten minutes that the keyed
+// reader ignores: that publisher files nothing this row can show, and updating it is the fix.
+export const LEGACY_LINE = 'A Claude reading from an older aidrian was ignored: update aidrian and aidrian-mod in each Claude Code profile';
+// The line under the Claude row while the usage endpoint refused the account's organization its plan: the refresh then
+// asks neither the endpoint nor for a reply for a day, so the row says why no reading arrives.
+export const NO_PLAN_LINE = 'no plan';
 
 export function refreshDue(limits, now) {
   const taken = (limits ?? []).map(item => item.at).filter(Number.isFinite);
@@ -138,7 +147,8 @@ export function readingLabel(age, stale) {
 // out or had nothing to say leaves its last reading on display, where its age tells the reader how
 // old it is. `limitRefresh` clears them for a new location, limit setting or enabled source, and
 // drops the reading of a source that left the eligible list, since nothing follows it any more.
-// Nothing here knows which account answered, so a reading can outlive a change of signed-in account.
+// The Claude reading is the signed-in account's: a change of account sends the new account's group, empty or not, so
+// it takes the old account's place, and the one reading this keeps across polls is never another account's.
 export function mergeGroups(previous, next) {
   const kept = previous.filter(group => !next.some(fresh => fresh.id === group.id));
   return [...next, ...kept];
@@ -175,15 +185,22 @@ export function providerGroups({ usage, groups, providers, options, showEmpty, l
     const configured = row.id === 'openai' && codexEnabled(options)
       || row.id === 'anthropic' && (options.shareLimits || claudeEnabled(options))
       || row.id === 'opencode-go' && options.goLimits !== false;
-    return {
+    // A group that holds no window and no age is no reading either: an account with none of its own, after a change.
+    const answered = Boolean(group) && (group.limits.length > 0 || age !== undefined);
+    const shown = {
       name: name ?? row.id,
       usage: usageLabel(row, showEmpty && !row.discovered),
       limits,
-      unavailable: Boolean(loaded && configured && !group),
+      unavailable: Boolean(loaded && configured && !answered),
       stale,
       age,
     };
-  }).filter(group => group.usage || group.limits.length || group.unavailable || group.age);
+    // Why the Claude account cannot be read, and that an older aidrian wrote a reading nobody reads: each its own line.
+    if (group?.problem) shown.problem = group.problem;
+    if (group?.legacy) shown.legacy = group.legacy;
+    if (group?.noPlan) shown.noPlan = group.noPlan;
+    return shown;
+  }).filter(group => group.usage || group.limits.length || group.unavailable || group.age || group.problem || group.legacy || group.noPlan);
 }
 
 export function windowLabel(kind) {
@@ -278,8 +295,8 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
 
 // One reading taken, through the installed command, which finds a checked `claude` and refuses to spend on a reading
 // that is already fresh. The reading itself lands in the exchange, where the next poll finds it; what comes back here is
-// only whether a reply was spent, which is what decides the wait. A command that spent nothing — no checked `claude`, a
-// key that would be billed, a reading it could not read — is a state that can clear on its own, so it buys no wait.
+// only whether a reply was spent. The cockpit keeps no wait on it: the command's own state holds the reply off after one
+// that wrote nothing, machine-wide.
 export function refreshClaude(binary, run = spawn) {
   return new Promise((resolve, reject) => {
     if (typeof binary !== 'string' || !isAbsolute(binary)) return reject(new Error('No aidrian command'));
@@ -296,13 +313,12 @@ export function refreshClaude(binary, run = spawn) {
       answer += chunk;
       if (answer.length > 65536) child.kill();
     });
-    // A command that never started spent nothing, and the state that stopped it — a path that is gone, a mode that
-    // refuses — is one an operator repairs and then asks again, so it buys no wait.
+    // A command that never started spent nothing.
     child.once('error', error => reject(Object.assign(error, { spent: false })));
     child.once('close', (code) => {
       if (code === 0) return resolve({ spent: false });
       // Spent unless the command says otherwise. A run killed after the reply and before the answer leaves nothing to
-      // read, and reading that as nothing spent would ask for another reply on the next poll, every few minutes.
+      // read, and reading that as nothing spent would understate what it cost.
       let spent = true;
       try {
         spent = JSON.parse(answer.split('\n').filter(Boolean).at(-1) ?? '').spent !== false;
@@ -314,7 +330,7 @@ export function refreshClaude(binary, run = spawn) {
   });
 }
 
-const localSources = { findCodex, readCodex, last, publish, refresh: refreshClaude };
+const localSources = { findCodex, readCodex, last, publish, refresh: refreshClaude, account: () => accountKey(process.env), legacyRecent: now => legacyRecent(now), usageState: (key, now) => usageState(key, now) };
 
 // The sources a refresh would read for these ids and settings. A reading from a source that is no
 // longer among them answers for a provider this sidebar no longer follows, so it is dropped rather
@@ -343,22 +359,30 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     if (options.shareLimits === true) void sources.publish('openai', limits, at).catch(() => {});
     return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
   });
-  // The last reading on disk, however old: the sidebar shows it with its age rather than nothing. With `claudeLimits`
-  // this also takes one when that reading has aged out, since no session of this host can write it; the taking is left
-  // running rather than awaited, so the row shows what is there now and the next poll shows what arrives.
+  // The last reading on disk of the account this process is signed in to, however old: the sidebar shows it with its
+  // age rather than nothing, and never another account's. With `claudeLimits` this also takes one when that reading has
+  // aged out, since no session of this host can write it; the taking is left running rather than awaited, so the row
+  // shows what is there now and the next poll shows what arrives. The group comes back even when it holds nothing, with
+  // its key, so `limitRefresh` can tell an account that has no reading from one that was not read.
   if (eligible.has('anthropic')) jobs.push(async () => {
-    const limits = await sources.last('anthropic', Date.now());
+    // The exchange loads the module that reads the account on first use, so its answer can be a promise; an answer
+    // given at once is read at once, so a poll still starts every source's read in the same turn.
+    const asked = sources.account();
+    const { key = null, problem } = typeof asked?.then === 'function' ? await asked : asked;
+    signal.throwIfAborted();
+    const limits = key ? await sources.last('anthropic', Date.now(), undefined, key) : [];
+    const legacy = !limits.length && await sources.legacyRecent(Date.now()) ? LEGACY_LINE : undefined;
+    // Read from the account's own state file, the one the refresh writes: a file read, never a request.
+    const noPlan = key && sources.usageState && sources.usageState(key, Date.now()).noPlanUntil > Date.now() ? NO_PLAN_LINE : undefined;
     signal.throwIfAborted();
     const at = Date.now();
-    if (claudeEnabled(options) && claudeAttempt.taking === null && at >= claudeAttempt.nextAt && refreshDue(limits, at)) {
+    if (key && claudeEnabled(options) && claudeAttempt.taking === null && refreshDue(limits, at)) {
+      // Whatever the command answered, the next due poll asks it again: its own state decides what that costs.
       claudeAttempt.taking = sources.refresh(options.binary)
-        .then(() => { claudeAttempt.nextAt = 0; })
-        // Only a reply that was spent and published nothing buys the wait: a command that spent nothing can succeed on
-        // the next poll, as soon as whatever stopped it is gone.
-        .catch(error => { if (error?.spent !== false) claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS; })
+        .catch(() => {})
         .finally(() => { claudeAttempt.taking = null; });
     }
-    return { id: 'anthropic', name: 'Anthropic · Claude', limits };
+    return { id: 'anthropic', name: 'Anthropic · Claude', key, problem, legacy, noPlan, limits };
   });
   if (eligible.has('opencode-go')) jobs.push(async () => {
     const info = await go();
@@ -373,7 +397,8 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
   signal.addEventListener('abort', aborted.resolve, { once: true });
   const reads = jobs.map(async (job, index) => {
     const group = await job();
-    if (!signal.aborted && group.limits.length) groups[index] = group;
+    // A source with nothing to say is left out, so the reading before it stays; the Claude group never is (above).
+    if (!signal.aborted && (group.limits.length || group.id === 'anthropic')) groups[index] = group;
   });
   await Promise.race([Promise.allSettled(reads), aborted.promise]);
   signal.removeEventListener('abort', aborted.resolve);
@@ -385,6 +410,8 @@ export function limitRefresh(show, go, sources) {
   let previous;
   let stop;
   let readings = [];
+  // The Claude account whose reading is on display.
+  let shownKey;
   function update(options, revision, location, ids) {
     const local = options.enabled !== false && atLaunchDirectory(location?.directory, location?.workspaceID);
     const codex = codexEnabled(options);
@@ -415,6 +442,21 @@ export function limitRefresh(show, go, sources) {
     }
     if (!local) return;
 
+    // The Claude group of a poll, settled against the account on display. A new account's group is kept even when it
+    // holds nothing, so mergeGroups puts it in place of the old account's and a row never shows the old numbers under
+    // the new account. The same account with nothing to say leaves its reading on display, as every other source does.
+    function accountGroups(groups) {
+      const account = groups.find(group => group.id === 'anthropic');
+      if (!account) return groups;
+      const changed = account.key !== shownKey;
+      shownKey = account.key;
+      // A line on display that this poll no longer gives, such as the older-aidrian line once its file aged out, goes.
+      const shown = readings.find(group => group.id === 'anthropic');
+      const cleared = ['problem', 'legacy', 'noPlan'].some(line => shown?.[line] && !account[line]);
+      const said = changed || cleared || account.limits.length || account.problem || account.legacy || account.noPlan;
+      return said ? groups : groups.filter(group => group !== account);
+    }
+
     const controller = new AbortController();
     let timer;
     stop = () => {
@@ -434,7 +476,7 @@ export function limitRefresh(show, go, sources) {
       const groups = await subscriptions(options, () => go(location, signal), signal, ids, sources);
       // A timeout drops only late sources. A replaced or disposed mount drops the whole batch.
       if (!current()) return;
-      readings = mergeGroups(readings, groups);
+      readings = mergeGroups(readings, accountGroups(groups));
       show(readings, true);
       if (!controller.signal.aborted) timer = setTimeout(refresh, 120000);
     }

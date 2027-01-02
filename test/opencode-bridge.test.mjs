@@ -303,7 +303,7 @@ test('before execution OpenCode`s session and worktree tools are refused by name
     [own('opencode.session', 'search'), /`opencode_session_search`.*reserved for the Human/u],
     [own('opencode', 'worktree_create'), /`opencode_worktree_create`.*aidrian worktree new/u],
     [own('opencode', 'worktree_list'), /`opencode_worktree_list`.*git worktree list/u],
-    [own('opencode', 'worktree_remove'), /`opencode_worktree_remove`.*`aidrian worktree cleanup plan --only <path>`.*`aidrian worktree cleanup execute --only <path>` with its decisions as JSON on stdin.*`\{\}` for a row the plan marks `auto`.*`\{"<path>": "delete"\}` for a `confirm` row.*plus `--force`, which only the Human authorizes, when that row has uncommitted changes or a detached HEAD/u],
+    [own('opencode', 'worktree_remove'), /`opencode_worktree_remove`.*`aidrian worktree cleanup plan --only <path>`, then `aidrian worktree cleanup execute --only <path>`, following the worktree-cleanup skill/u],
   ];
   for (const [fields, reason] of expected) {
     for (const sessionID of ['ses_main', undefined]) {

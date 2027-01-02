@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { CODEMODE_FLAG_REFUSAL } from '../plugins/aidrian/opencode/output.mjs';
 import { failureLine, main, verify, verifyFlagged } from '../scripts/opencode-codemode-proof.mjs';
+import { run as identityRun } from '../scripts/opencode-identity-proof.mjs';
 
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/opencode-codemode-proof.json', import.meta.url), 'utf8'));
 const run = () => structuredClone(recorded);
@@ -81,6 +82,11 @@ test('a failed verification prints its stage and none of the tools` output', asy
   }
   await main(async (probe) => probe.verify('', recorded.events, () => `{"${secret}`));
   assert.deepEqual(printed.mock.calls.at(-1).arguments, ['Code Mode proof failed at the recorded trace.'], 'a trace it cannot read');
+  await main(async (probe) => probe.verify('', recorded.events, (file) => (file === 'trace' ? lines(recorded.trace) : `{"${secret}`)));
+  assert.deepEqual(printed.mock.calls.at(-1).arguments, ['Code Mode proof failed at the calls the server recorded.'], 'calls it cannot read');
+  // The identity run's own read of the tool calls, with no host launched and so no events file written.
+  await main((probe) => identityRun({ ...probe, configure() {} }, { launch: async () => {}, checkBase() {} }));
+  assert.deepEqual(printed.mock.calls.at(-1).arguments, ['Code Mode proof failed at the recorded tool calls.'], 'tool calls it cannot read');
   process.exitCode = undefined;
   assert.doesNotMatch(String(failureLine(new Error(secret))), new RegExp(secret, 'u'), 'an error of no stage prints no message either');
 });

@@ -136,11 +136,11 @@ test('the merge guard refuses an unattended merge whose finished review was plan
   const r = repo(t);
   const flowed = JSON.stringify(configOf({ review: { flows: { payments: { files: ['src/pay/**'] } } } }));
   const onBranches = (main, base = main, name = 'main') => trailOf(r.text, { base: name, branches: { default: { name: 'main', pointer: null, config: main, knowledge: null }, base: { name, pointer: null, config: base } } });
-  const again = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
+  const again = 'the Human reviews the change again or merges it by hand';
   r.record(forged());
   assert.equal(merge(r, MERGE), null, 'planned under the settings main holds');
   const denied = merge(r, MERGE, { trail: onBranches(flowed) }) ?? '';
-  assert.ok(denied.startsWith('Blocked: no Human attends this session, and this merges pull request #7, but the review of head abcdef1 is `received`, and it was planned under other review settings than main holds now (review.flows): ' + again + '. '), denied);
+  assert.ok(denied.startsWith('Blocked: no Human attends this session, and this merges pull request #7, but the review of head abcdef1 is `received`, and the review settings of main changed since this review (review.flows): ' + again + '. '), denied);
   assert.equal(autoMerge(t, { ...r, text: flowed }, { trail: onBranches(flowed) }).result.reason, 'review', 'auto-merge refuses the same record');
   // A feature base whose settings are not the default branch's.
   r.record((state) => (forged()(state), state.outcome.settings = plannedOn(flowed, 'feat/stack')));
@@ -149,7 +149,7 @@ test('the merge guard refuses an unattended merge whose finished review was plan
   assert.match(merge(r, MERGE) ?? '', /planned under the review settings of feat\/stack, and the pull request's base is main/u, 'a base it was not planned under');
   // A none_needed, and a record written before the settings were recorded.
   r.record((state) => (forged()(state), state.outcome.status = 'none_needed'));
-  assert.match(merge(r, MERGE, { trail: onBranches(flowed) }) ?? '', /is `none_needed`, and it was planned under other review settings than main holds now/u, 'none_needed');
+  assert.match(merge(r, MERGE, { trail: onBranches(flowed) }) ?? '', /is `none_needed`, and the review settings of main changed since this review/u, 'none_needed');
   r.record((state) => (forged()(state), state.outcome.settings = undefined));
   assert.match(merge(r, MERGE) ?? '', /its record holds no review settings it was planned under/u, 'no settings');
   // A config.json on the trail that does not parse.
@@ -1606,7 +1606,7 @@ test('the merge guard holds a waived round limit to the review settings it was p
   const record = readLocalState(fx.project, 7, 'acme/widgets');
   record.outcome.settings = plannedOn(JSON.stringify({ version: 1, review: { flows: { pay: { files: ['src/pay/**'] } } } }));
   writeLocalState(fx.project, record);
-  assert.match(run({ root: fx.dir, project: 'launch', issue: 'ENG-1' }) ?? '', /the review of head abcdef1 is `round_limit`, and it was planned under other review settings than main holds now \(review\.flows/u);
+  assert.match(run({ root: fx.dir, project: 'launch', issue: 'ENG-1' }) ?? '', /the review of head abcdef1 is `round_limit`, and the review settings of main changed since this review \(review\.flows/u);
   assert.deepEqual(taken(), [], 'a refused merge spends none of the run`s budget');
 });
 

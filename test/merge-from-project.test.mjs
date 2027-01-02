@@ -782,7 +782,7 @@ test('a merge from another project holds that repository`s review to the review 
     fx.received()(state);
     state.outcome.settings = plannedOn(JSON.stringify({ version: 1, review: { flows: { pay: { files: ['src/pay/**'] } } } }));
   });
-  const moved = /the review of head abcdef1 is `received`, and it was planned under other review settings than main holds now \(review\.flows\): run `aidrian pr review` again/u;
+  const moved = /the review of head abcdef1 is `received`, and the review settings of main changed since this review \(review\.flows\): the Human reviews the change again or merges it by hand/u;
   assert.match(guard(fx) ?? '', moved, 'the guard');
   assert.match(gate(t, fx).result.why, moved, 'as the gate decides it');
   fx.bRecord((state) => {

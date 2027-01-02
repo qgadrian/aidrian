@@ -386,7 +386,7 @@ async function proportionCap(s, extra) {
 // the plan requires an independent model, which no fallback gives.
 function quotaStop(s, pass, stage, reason, extra = {}) {
   const { opts, state, head, plan, passes, map, n } = s;
-  const stop = quota.recordStop(state, { head, stage, pass, reason, settings: s.settings?.digest ?? null });
+  const stop = quota.recordStop(state, { head, stage, pass, reason });
   const refused = quota.refusal(plan, stop, passes, map);
   return finish(s, 'blocked_quota', { reason, pass: pass.id, ...extra, ...(refused ? { fallback_refused: refused } : quota.question({ pr: n, stop, withBot: opts.withBot, repo: s.repo, repoArg: s.repoArg ?? '' })) });
 }
@@ -414,7 +414,6 @@ function settle(s, result) {
   // the marked record.
   // A `received` whose tail could not read the posted record again (closeOut) may stand on a copy another machine's mark
   // made stale: it is saved as the retry too.
-  // Every outcome keeps the review settings the step planned under (step.mjs prepareStep), a carried one included.
   const decide = (taken) => {
     if (s.rereadError && result.status === 'received') retryInstead(result, [], `${s.rereadError}: run the step again`);
     else if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
@@ -422,6 +421,7 @@ function settle(s, result) {
       const holding = blockingPasses(s, state);
       if (holding.length) retryInstead(result, holding);
     }
+    // Every outcome keeps the review settings the step planned under (step.mjs prepareStep), a carried one included.
     noteOutcome(state, { ...result, settings: s.settings }, (a, b) => isAncestor(root, a, b), repo);
   };
   writeLocalState(project, state, { repo, removed, decide, settleExtensions: true });

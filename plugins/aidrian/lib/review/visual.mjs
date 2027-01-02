@@ -312,19 +312,15 @@ function failureReason(run, jobs, dir) {
   }
 }
 
-// Whether `manifest` is a capture of its head's whole matrix under the review settings of digest `settings` (step.mjs
-// prepareStep): a capture taken before the base changed its `review` group, such as its viewports or locales, is not.
-export const capturedUnder = (manifest, settings) => manifest?.status === 'captured' && (manifest.settings ?? null) === (settings ?? null);
-
-// Captures this head's matrix and writes its manifest; a captured manifest already there for the head, under the same
-// review settings (capturedUnder), is returned as is, so the capture runs once per head and settings. Every write keeps the images ingested for the head (withIngested), and an
+// Captures this head's matrix and writes its manifest; a captured manifest already there for the head is returned as
+// is, so the capture runs once per head. Every write keeps the images ingested for the head (withIngested), and an
 // ingest-only manifest is captured over, never taken for a capture. `withBase(use)` runs `use(hook)` in a checkout of the base, where `hook(command,
 // input)` runs a review.visual command line from the base branch with `input` on stdin and returns its stdout:
 // a pull request cannot change the login or preview code it is captured with. `baseUrl` is this machine's setting.
-export async function captureVisual({ project, pr, head, visual, entries, baseUrl, env, withBase, spawn = spawnSync, settings = null }) {
+export async function captureVisual({ project, pr, head, visual, entries, baseUrl, env, withBase, spawn = spawnSync }) {
   // A capture that worked is reused; one that did not (no base URL, a server that was down) runs again next time.
   const known = readManifest(project, pr, head);
-  if (capturedUnder(known, settings)) return known;
+  if (known?.status === 'captured') return known;
   const dir = captureDir(project, pr, head);
   // Each attempt starts with no error output of an earlier one; a log that cannot go stays, and is no reason to stop.
   try {
@@ -337,7 +333,7 @@ export async function captureVisual({ project, pr, head, visual, entries, baseUr
     writeFileSync(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     return manifest;
   };
-  const base = { version: 1, head, platform: visual.platform, at: new Date().toISOString(), ...(settings ? { settings } : {}) };
+  const base = { version: 1, head, platform: visual.platform, at: new Date().toISOString() };
   const authFiles = [];
   // The entries known to have no capture, each with its error, which every manifest of this run keeps.
   const refusals = entries.filter((entry) => entry.error);

@@ -100,7 +100,7 @@ test('the recorded stand-in lets no capped head through that was planned under o
   r.record((state) => (capped(OPEN, { entry: ENTRY })(state), state.outcome.settings = plannedOn(flowed)));
   const stale = gate(t, on, r);
   assert.deepEqual([stale.code, stale.result.reason], [1, 'review']);
-  assert.match(stale.result.why, /^the review of head abcdef1 is `round_limit`, and it was planned under other review settings than main holds now \(review\.flows, review\.record\): run `aidrian pr review` again/u);
+  assert.match(stale.result.why, /^the review of head abcdef1 is `round_limit`, and the review settings of main changed since this review \(review\.flows, review\.record\): the Human reviews the change again or merges it by hand/u);
 });
 
 // The merge guard in a session a Human attends, its forge reads through `forge` (the waiver's seam).

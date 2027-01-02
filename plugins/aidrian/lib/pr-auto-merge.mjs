@@ -1038,7 +1038,8 @@ export function plannedProblem(state, head, settings) {
   return planned ? `the review of head ${head.slice(0, 7)} is \`${outcome.status}\`, and ${planned}` : null;
 }
 
-const REVIEW_AGAIN = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
+// A review step on a record whose settings changed stops for the Human (review/step.mjs), so no step run again clears it.
+const REVIEW_AGAIN = 'the Human reviews the change again or merges it by hand';
 // Why a finished outcome was planned under other review settings than the pull request's branches hold now, or null.
 // `outcome.settings` is what the review step recorded (state.mjs noteOutcome): the base branch it planned under and the
 // digest of that branch's `review` group (review/config.mjs reviewSettings). `policies` is branchPolicies' answer (or
@@ -1067,7 +1068,7 @@ export function settingsProblem(outcome, { policies, base }) {
   const settings = outcome?.settings;
   if (!isSettings(settings)) return `its record holds no review settings it was planned under, as a review recorded before the gate compared them: ${REVIEW_AGAIN}`;
   if (settings.branch !== base) return `it was planned under the review settings of ${settings.branch}, and the pull request's base is ${base}: ${REVIEW_AGAIN}`;
-  if (onBase.digest !== settings.digest) return `it was planned under other review settings than ${base} holds now (${named(differing(onBase, settings))}): ${REVIEW_AGAIN}`;
+  if (onBase.digest !== settings.digest) return `the review settings of ${base} changed since this review (${named(differing(onBase, settings))}): ${REVIEW_AGAIN}`;
   return null;
 }
 // Why an acceptance on record keeps a review stopped at its round cap from merging on full autonomy's stand-in

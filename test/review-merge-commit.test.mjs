@@ -314,21 +314,22 @@ test('a body line dropped on a clean merge re-runs only the pass whose finding i
   assert.ok(result.plan.reasons.includes('a finding the body\'s residual lines accepted is open again: the merge from main carries no review'), JSON.stringify(result.plan.reasons));
 });
 
-test('a clean merge that brings in a new flow over the change reviews the merge head against it', async (t) => {
+// A step on a review that main's `review` group changed under stops for the Human, runs no reviewer, and carries
+// nothing (#257): the review was judged under other settings (state.mjs settingsChanged).
+const stoppedOnSettings = (result, seen) => {
+  assert.deepEqual([result.status, result.carried_from, seen.inputs.length], ['human_required', undefined, 0], JSON.stringify(result));
+  assert.match(result.reason, /^the review settings of main changed since this review of #7 began/u);
+};
+
+test('a clean merge that brings in a new flow over the change stops for the Human rather than carry the review (#257)', async (t) => {
   const r = repo(t);
   assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
   const merge = r.mergeMain({ '.aidrian/config.json': JSON.stringify({ version: 1, review: { flows: { app: { files: ['src/**'] } } } }) });
   assert.equal(cleanBaseMerge(r.dir, merge, { priorHead: r.first, base: 'main' }), true, 'git resolved nothing');
   const seen = recorder();
-  const result = await r.step({ exec: seen.exec });
-  assert.deepEqual([result.status, result.carried_from], ['dispatch', undefined], 'the reviewed head was never judged against the flow');
-  assert.ok(result.plan.flows.includes('app'), JSON.stringify(result.plan.flows));
-  assert.ok(result.dispatch.some((pass) => (pass.flows ?? []).some((flow) => flow.id === 'app')), 'the flow pass is dispatched');
-  // main changed its review group, so the step started the record over: a new review, on another first round.
-  assert.equal(readLocalState(r.project(), 7).rounds.length, 1, 'reviewed as a new review');
-  assert.notEqual(r.guard(merge), null, 'the merge guard refuses the merge head until its review finishes');
-  const again = await r.step({ exec: seen.exec });
-  assert.deepEqual([again.status, again.carried_from], ['dispatch', undefined], 'a later step on the merge head reviews it whole too');
+  stoppedOnSettings(await r.step({ exec: seen.exec }), seen);
+  assert.notEqual(r.guard(merge), null, 'the merge guard refuses the merge head');
+  stoppedOnSettings(await r.step({ exec: seen.exec }), seen);
 });
 
 // Commits `files` on main after feat merged it, and returns to feat: the base tip moves past the merged commit.
@@ -340,51 +341,47 @@ const advanceMain = (r, files) => {
 };
 const NEW_FLOW = { '.aidrian/config.json': JSON.stringify({ version: 1, review: { flows: { app: { files: ['src/**'] } } } }) };
 
-test('a clean merge carries no review once main, after the merged commit, adds a flow over the change', async (t) => {
+test('a clean merge carries no review once main, after the merged commit, adds a flow over the change: the step stops (#257)', async (t) => {
   const r = repo(t);
   assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
   const merge = r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
   advanceMain(r, NEW_FLOW);
-  const result = await r.step({ exec: recorder().exec });
-  assert.deepEqual([result.status, result.head, result.carried_from], ['dispatch', merge, undefined], 'the reviewed head was never judged under the flow main has now');
-  assert.ok(result.plan.flows.includes('app'), JSON.stringify(result.plan.flows));
-  // main changed its review group, so the step started the record over: a new review, on another first round.
-  assert.equal(readLocalState(r.project(), 7).rounds.length, 1, 'reviewed as a new review');
+  const seen = recorder();
+  const result = await r.step({ exec: seen.exec });
+  stoppedOnSettings(result, seen);
+  assert.equal(result.head, merge);
 });
 
-test('a carried head is reviewed whole on a later call once main adds a flow after the merged commit', async (t) => {
+test('a carried head stops for the Human on a later call once main adds a flow after the merged commit (#257)', async (t) => {
   const r = repo(t);
   await r.step({ exec: recorder().exec });
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
   const carried = await r.step({ exec: recorder().exec });
   assert.deepEqual([carried.status, carried.carried_from], ['received', r.first]);
   advanceMain(r, NEW_FLOW);
-  const again = await r.step({ exec: recorder().exec });
-  assert.deepEqual([again.status, again.carried_from], ['dispatch', undefined], 'the carried review does not hold under the new flow');
-  assert.notEqual(r.guard(carried.head), null, 'the merge guard refuses the head until its review under the flow finishes');
+  const seen = recorder();
+  stoppedOnSettings(await r.step({ exec: seen.exec }), seen);
+  assert.notEqual(r.guard(carried.head), null, 'the merge guard refuses the head');
 });
 
-test('a resolved merge is reviewed whole, not by its resolution alone, once main adds a review rule after the merged commit', async (t) => {
+test('a resolved merge stops for the Human, not reviewed by its resolution alone, once main adds a review rule after the merged commit (#257)', async (t) => {
   const r = repo(t);
   await r.step({ exec: recorder().exec });
   r.mergeMain(CONFLICT, RESOLVED);
   advanceMain(r, { '.aidrian/config.json': JSON.stringify({ version: 1, review: { rules: [{ when: { lines: { over: 1 } }, depth: 'single' }] } }) });
   const seen = recorder();
-  const result = await r.step({ exec: seen.exec });
-  assert.equal(result.status, 'received');
-  assert.deepEqual([seen.inputs[0].remerge, seen.inputs[0].files], [undefined, null], 'no remerge scope: the pass reads the whole change');
-  assert.equal(readLocalState(r.project(), 7).remerge, undefined);
+  stoppedOnSettings(await r.step({ exec: seen.exec }), seen);
+  assert.equal(readLocalState(r.project(), 7).remerge, undefined, 'no remerge scope was recorded');
 });
 
-test('a merge that brings in a resolution and a new review rule reviews the whole change, not the resolution alone', async (t) => {
+test('a merge that brings in a resolution and a new review rule stops for the Human, not reviewed by the resolution alone (#257)', async (t) => {
   const r = repo(t);
   await r.step({ exec: recorder().exec });
   const merge = r.mergeMain({ ...CONFLICT, '.aidrian/config.json': JSON.stringify({ version: 1, review: { rules: [{ when: { lines: { over: 1 } }, depth: 'single' }] } }) }, RESOLVED);
   const seen = recorder();
   const result = await r.step({ exec: seen.exec });
-  assert.equal(result.status, 'received');
-  assert.deepEqual([seen.inputs[0].remerge, seen.inputs[0].files], [undefined, null], 'no remerge scope: the pass reads the whole change');
-  assert.equal(readLocalState(r.project(), 7).remerge, undefined);
+  stoppedOnSettings(result, seen);
+  assert.equal(readLocalState(r.project(), 7).remerge, undefined, 'no remerge scope was recorded');
   assert.equal(merge, result.head);
 });
 
@@ -805,7 +802,7 @@ test('an exec reviewer of a delta after a base merge reads the merge base as `ba
   assert.doesNotMatch(own, /^\+F$/mu, 'main\'s line is not the pull request\'s');
 });
 
-test('a file-scoped pass reuses no earlier result across a base merge that changed how the project is reviewed', async (t) => {
+test('a file-scoped pass reuses no earlier result across a base merge that changed the review settings: the step stops (#257)', async (t) => {
   const planner = "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>console.log(JSON.stringify({depth:'single',stages:[{name:'independent',passes:[{id:'extra:lint',reviewer:'lint',kind:'exec',files:['docs/guide.md']}]}]})))";
   const review = { planCommand: 'node scripts/plan.mjs', reviewers: { lint: { kind: 'exec', command: ['node', 'scripts/lint.mjs'], stage: 'independent' } } };
   const r = repo(t, {
@@ -822,10 +819,7 @@ test('a file-scoped pass reuses no earlier result across a base merge that chang
   // A rule that changes no pass of this plan: only the review's rules moved, and docs/guide.md is untouched since.
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n', '.aidrian/config.json': JSON.stringify({ version: 1, review: { ...review, rules: [{ when: { lines: { over: 100000 } }, depth: 'split' }] } }) });
   const seen = recorder();
-  await r.step({ exec: seen.exec });
-  const lint = seen.inputs.find(isLint);
-  assert.ok(lint, `the lint pass runs again: its earlier result was judged without main's new rule (${JSON.stringify(seen.inputs.map((input) => input.files))})`);
-  assert.deepEqual([lint.base, lint.context, lint.baseMerged], [r.git('rev-parse', 'main'), 'full', undefined]);
+  stoppedOnSettings(await r.step({ exec: seen.exec }), seen);
 });
 
 test('the flow brief of a delta after a base merge points at the pull request\'s own change, never the range that holds the base\'s code', () => {
@@ -941,16 +935,14 @@ test('after fix_required, a flow\'s agent pass of a delta after a base merge is 
   assert.doesNotMatch(pass.brief, new RegExp(`${r.first}\\.\\.`, 'u'));
 });
 
-test('after fix_required, a merge from a base that changed how the project is reviewed reviews the whole change, not its own files alone', async (t) => {
+test('after fix_required, a merge from a base that changed the review settings stops for the Human, not reviewed by its own files alone (#257)', async (t) => {
   const r = await fixRequired(t);
   r.write('src/app.js', 'export const app = 3;\n');
   r.commit('fix');
   // A rule that changes no pass of this plan: only the review's rules moved, not what runs.
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n', '.aidrian/config.json': JSON.stringify({ version: 1, review: { rules: [{ when: { lines: { over: 100000 } }, depth: 'split' }] } }) });
   const seen = recorder();
-  await r.step({ exec: seen.exec });
-  const [input] = seen.inputs;
-  assert.deepEqual([input.base, input.context, input.files, input.baseMerged], [r.git('rev-parse', 'main'), 'full', null, undefined], 'the earlier head was reviewed without main\'s new rule');
+  stoppedOnSettings(await r.step({ exec: seen.exec }), seen);
 });
 
 test('a merge with -s ours, which drops what main brought, is no clean merge, and its reviewer runs on the drop', async (t) => {
@@ -996,10 +988,8 @@ test('a carried outcome answers no owed review: a gate review dispatched for the
 test('a resolved merge with a flow points the flow brief at the remerge diff, and an agent pass is briefed on it', async (t) => {
   const r = repo(t, { baseConfig: { version: 1, review: { flows: { app: { files: ['src/**'] } } } } });
   await r.step({ exec: recorder().exec });
-  // The flow has no invariants doc, so the first step does not finish: the record says it did, as a reviewed head,
-  // under the review settings that step planned under.
-  const first = readLocalState(r.project(), 7);
-  writeLocalState(r.project(), noteOutcome(first, { status: 'received', head: r.first, settings: first.outcome.settings }));
+  // The flow has no invariants doc, so the first step does not finish: the record says it did, as a reviewed head.
+  writeLocalState(r.project(), noteOutcome(readLocalState(r.project(), 7), { status: 'received', head: r.first }));
   const merge = r.mergeMain(CONFLICT, RESOLVED);
   const result = await r.step({ exec: recorder().exec });
   assert.equal(result.status, 'dispatch');

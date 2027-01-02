@@ -16,7 +16,7 @@ import { buildPlan, classify, DEPTHS, detectFlows, HARNESS_FLOW, mergePlans, mer
 import { flowsFloor, policyFilesLifted } from './merge-trust.mjs';
 import { botCommentsOf, BUILT_IN, confinedReason, resolveEngine, reviewerMap, satisfies } from './reviewers.mjs';
 import { buildHistory, closingSwitch, extensionLogger, stopConsent, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
-import { heldMessage, keepPlannedUnder, noteLocalOutcome, plannedElsewhere, publishState, readLocalState, readRecord, recordFile, sameCommit, startOver, summaryToEdit } from './state.mjs';
+import { heldMessage, noteLocalOutcome, publishState, readLocalState, readRecord, recordFile, sameCommit, settingsChanged, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { repoFlag } from '../remotes.mjs';
 import { isFindingId, MAX_COUNTER, notedPlan, recordFindings, scopeFindings } from './findings.mjs';
@@ -249,14 +249,15 @@ export async function prepareStep(s) {
     noteLocalOutcome(project, n, repo, { status: 'incomplete', head, reason });
     return { status: 'incomplete', pr: n, repo, head, reason, retry_recommended: false };
   }
+  // A review judged under other review settings than the base holds now, or under none on record, stops for the Human
+  // (state.mjs settingsChanged): nothing judged under the old settings is reused, carried, or certified, and the step
+  // writes no evidence. The stop keeps the old settings on record, so a later head on the same record stops too.
+  if (settingsChanged(record.state, s.settings)) {
+    const reason = `the review settings of ${s.settings.branch} changed since this review of #${n} began, so nothing it judged is reused under them: the Human reviews the change again or merges it by hand. Starting a fresh review on a settings change is not automatic yet`;
+    noteLocalOutcome(project, n, repo, { status: 'human_required', head, reason });
+    return { status: 'human_required', pr: n, repo, head, reason, flows: [], command: [], retry_recommended: false };
+  }
   let state = record.state;
-  // A record whose last outcome was planned under other review settings than the base holds now, or a decided one that
-  // names none, starts over (state.mjs plannedElsewhere, startOver): the step reviews the change as a new review, on
-  // another first round, and reuses, carries, and certifies nothing judged under the old settings. Then every result and
-  // quota stop recorded under other settings, or none, as a dispatch from before the start over attested late, goes
-  // (state.mjs keepPlannedUnder), what it held for the Human kept.
-  if (plannedElsewhere(state.outcome, s.settings)) startOver(state);
-  if (s.settings) keepPlannedUnder(state, s.settings.digest);
   // The record is floored before any id is minted: `aidrian pr attest` mints only into a floored record. Where the
   // record is posted, the floor is the highest id among the members' markers (R4); a read of them that failed before
   // the record's first id floors nothing, so neither this step nor attest mints one.
@@ -549,9 +550,8 @@ export async function prepareStep(s) {
   // reviewed, a merge git cannot read, or `mergeNote`) is never reused, whatever files the pass covers: it was judged
   // without that rule, or on a range nobody could read.
   // Accepted residual (tracked on pull request #457): after a resolution-only review, a commit on the base branch that
-  // changes how the project is reviewed outside its `review` group, while the pull request's head stays the same, runs
-  // no pass again: a result for this head is reused by its head alone. Main behaves the same. A change to the base's
-  // `review` group starts the record over (plannedElsewhere above), so no result is left to reuse.
+  // changes how the project is reviewed, while the pull request's head stays the same, runs no pass again: a result for
+  // this head is reused by its head alone. Main behaves the same.
   const resultFor = (pass) => {
     const result = state.passes[pass.id];
     if (!result || result.evidenceWithheld === true || result.notesWithheld === true || !sameFiles(pass, result)) return null;

@@ -225,6 +225,8 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
   under `fix_required` says, with `<flow>/signoff` or `stage:<name>/signoff` in the option's label, and run `command` on "Approve". The
   `review-signoff` rule blocks it with no such answer. A flow's sign-off holds across later pushes that
   touch nothing of the flow; a stage's holds for its head only.
+  With no flow and no `command`, the review settings changed since this review began: report the reason to the Human,
+  who reviews the change again or merges it by hand, and run nothing.
 - `unsatisfied`: the plan needs a reviewer this machine cannot run, such as `independent-model` with no Codex login.
 - `stuck`: a reviewer failed 3 times on this head. `too_large`: the change is past what one review covers, or its
   visual capture is past 200 images; `reason` names the routes.

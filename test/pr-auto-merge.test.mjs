@@ -872,7 +872,7 @@ test('review: a listed file that is a dot path, a host instruction file, a guard
 // base branch and the digest of that branch's `review` group, and the gate reads both branches' groups from GitHub now.
 const PAY_FLOW = { pay: { files: ['src/pay/**'] } };
 const SPLIT_RULE = [{ when: { anyFiles: ['src/**'] }, depth: 'split' }];
-const AGAIN = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
+const AGAIN = 'the Human reviews the change again or merges it by hand';
 // A visual target whose widths and locales ask for 63 images per route, past the limit of 60.
 const TOO_MANY_IMAGES = { platform: 'web', targets: [{ files: ['src/**'], routes: ['/'] }], viewports: [320, 360, 390, 414, 768, 1024, 1280], locales: ['en', 'el', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'sv'] };
 const settingsGate = (t, r, ghOptions) => {
@@ -892,12 +892,12 @@ test('review: a received review planned under other review settings than the def
   r.record((state) => finished(state));
   assert.deepEqual(settingsGate(t, r), [0, null, null], 'planned under main as main holds it now');
   assert.deepEqual(settingsGate(t, r, { files: onMain(TEAM, { flows: PAY_FLOW }) }),
-    [1, 'review', `the review of head abcdef1 is \`received\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`], 'the default branch added a flow');
+    [1, 'review', `the review of head abcdef1 is \`received\`, and the review settings of main changed since this review (review.flows): ${AGAIN}`], 'the default branch added a flow');
   assert.deepEqual(settingsGate(t, r, { files: onMain(TEAM, { rules: SPLIT_RULE, flows: PAY_FLOW }) })[2],
-    `the review of head abcdef1 is \`received\`, and it was planned under other review settings than main holds now (review.flows, review.rules): ${AGAIN}`, 'every key that moved');
+    `the review of head abcdef1 is \`received\`, and the review settings of main changed since this review (review.flows, review.rules): ${AGAIN}`, 'every key that moved');
   // A setting the checker leaves out hashes as its default, so an error in the group refuses whatever the digest says.
   assert.match(settingsGate(t, r, { files: onMain(TEAM, { flows: [] }) })[2] ?? '',
-    /is `received`, and the review settings of main have an error \(\.aidrian\/config\.json: "review\.flows" must be an object\), so the ones it was planned under cannot be confirmed: fix the config on main, then run `aidrian pr review` again/u, 'a review.flows that is no object, which hashes as no flows');
+    /is `received`, and the review settings of main have an error \(\.aidrian\/config\.json: "review\.flows" must be an object\), so the ones it was planned under cannot be confirmed: fix the config on main, then the Human reviews the change again or merges it by hand/u, 'a review.flows that is no object, which hashes as no flows');
   // An error whose line quotes no key, as a visual target past the image limit words it: the checker drops the whole
   // visual group, which then hashes as the default a review planned before it was added holds.
   assert.match(settingsGate(t, r, { files: onMain(TEAM, { visual: TOO_MANY_IMAGES }) })[2] ?? '',
@@ -932,7 +932,7 @@ test('review: a none_needed review planned under other review settings is off to
   const docs = (files, view = {}) => ({ files, view: { ...changing('README.md'), ...view } });
   assert.deepEqual(settingsGate(t, r, docs(onMain())), [0, null, null], 'unchanged');
   assert.deepEqual(settingsGate(t, r, docs(onMain(listing(), { rules: SPLIT_RULE }))),
-    [1, 'review', `the review of head abcdef1 is \`none_needed\`, and it was planned under other review settings than main holds now (review.rules): ${AGAIN}`], 'a rule added on the default branch');
+    [1, 'review', `the review of head abcdef1 is \`none_needed\`, and the review settings of main changed since this review (review.rules): ${AGAIN}`], 'a rule added on the default branch');
   const feature = { ...onMain(), 'acme/notes@feature:.aidrian/config.json': policy(listing(), { flows: PAY_FLOW }) };
   r.record((state) => noneNeeded(state, HEAD, [ONLY_PROSE], 'none', plannedUnder({ flows: PAY_FLOW }, 'feature')));
   assert.deepEqual(settingsGate(t, r, docs(feature, { baseRefName: 'feature' })),
@@ -2489,7 +2489,7 @@ test('auto-merge falls back to a judge\'s waive at the cap when the round-cap-fi
 test('a round_limit a judge\'s waiver or full autonomy\'s stand-in lets through stands only under the review settings it was planned under (#257)', (t) => {
   const r = waiverRepo(t);
   const stale = plannedUnder({ flows: PAY_FLOW });
-  const moved = `the review of head abcdef1 is \`round_limit\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`;
+  const moved = `the review of head abcdef1 is \`round_limit\`, and the review settings of main changed since this review (review.flows): ${AGAIN}`;
   r.record((state) => (capped()(state), state.outcome.settings = stale));
   logJudge(r);
   const judged = waived(t, r, { asIs: true });

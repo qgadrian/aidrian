@@ -519,11 +519,6 @@ const aboveLow = (word) => word !== undefined && word !== null && severityOf(wor
 const stepHeld = (finding) => finding.ended !== true
   && ((finding.accepted_by === TABLE_ACCEPTED && (aboveLow(finding.severity) || aboveLow(finding.settled_severity)))
     || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security)));
-// The one pass record a start over leaves of the old review, and a step leaves of results it drops, of the Human's holds
-// alone (settled.mjs restartHolds, state.mjs startOver, keepPlannedUnder). Its id is no plan's, since `+` is in no config
-// name, so no step reuses it as a result, packs it away, or runs it; every gate reads its holds as it reads any pass's,
-// and a posted copy keeps it (publish.mjs namesBy).
-export const RESTART_HOLDS = 'restart+holds';
 // Whether a pass's entry holds the merge for the Human: the step accepted it (stepAcceptedHeld), or a residual line of
 // the body did (bodyAcceptedHeld).
 export const holdsMerge = (finding) => stepHeld(finding) || (isBodyAccepted(finding) && heldForHuman(finding));

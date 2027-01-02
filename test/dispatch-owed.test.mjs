@@ -14,7 +14,7 @@ import { judgeBriefObligation, logWindow, OWED_WINDOW_MS, owedObligation, owedRo
 import { judgeMark, RESIDUALS, SECURITY } from '../plugins/aidrian/lib/review/judge-mark.mjs';
 import { OBLIGATION_CAP } from '../plugins/aidrian/lib/continuation.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
-import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
+import { recordPass } from './attest-fixture.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { clean, repo } from './review-run-fixture.mjs';
 

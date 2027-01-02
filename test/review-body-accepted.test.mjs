@@ -11,7 +11,7 @@ import { bodyProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge
 import { blocks, BODY_ACCEPTED, bodyAccepted, bodyAcceptedHeld, droppedLow, heldForHuman, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { findingsTable, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
-import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
+import { recordPass } from './attest-fixture.mjs';
 import { acceptByBody, bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';

@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { stateDir } from '../plugins/aidrian/lib/project.mjs';
-import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
+import { recordPass } from './attest-fixture.mjs';
 import { closingRange, findingsFile, shellQuote } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { listedTo, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { emptyState, readLocalState, recordFile, stateFromComment, summaryBody, summaryHeader, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';

@@ -47,7 +47,7 @@ import { answerThreads } from './replies.mjs';
 import { loadTable } from '../finding-disposition.mjs';
 import { dedupe } from './split.mjs';
 import { runExec } from './reviewers.mjs';
-import { where } from './settled.mjs';
+import { restartedPasses, where } from './settled.mjs';
 import { countedFor, humanMerge, noteAnswers } from './settled-bot.mjs';
 import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
@@ -370,8 +370,8 @@ const RESTART_REASON = 'the base branch holds other review settings than the one
 // under, and when it first was. None on a record a step planned on, as one written before it was kept, counts as other
 // settings (holdsJudged). The step
 // then reviews the change afresh rather than sorting old results from new: it records the retry before any stage runs,
-// and the write drops every pass result, dispatch note, and carry the record holds (restartReview), so the next step
-// plans from a record with none. So nothing that step reads was judged under the old settings: no result is reused, none
+// and the write drops every pass result, dispatch note, and carry the record holds, keeping only the holds on the merge
+// (restartReview), so the next step plans from a record with no result. So nothing that step reads was judged under the old settings: no result is reused, none
 // anchors a delta (dispatch.mjs passInput), none lets a confined session past the reviewers it cannot launch or stands
 // as a flow's evidence (step.mjs prepareStep), and no outcome leaves a head for a merge to carry or scope a review from.
 // A record that holds nothing judged yet, as a new pull request's, takes the settings and goes on. A base with no
@@ -401,11 +401,15 @@ const holdsJudged = (state) => (isObject(state.settingsSeen) || stepped(state)) 
 const seenAs = (now) => ({ branch: now.branch, digest: now.digest, at: new Date().toISOString() });
 
 // `state`, in place, as a record with no result judged under settings other than `now`: no pass result, dispatch
-// note, or merge head to carry from, and `now` as the settings it plans under from here. What the Human, a judge, or the
-// bot's own reads recorded outside the passes stays: sign-offs, waivers, delegations, owed reviews, the rounds and the
-// finding index, whose findings open again as the passes that raised them run again.
+// note, or merge head to carry from, and `now` as the settings it plans under from here. What holds the merge for the
+// Human stays, since a restart must never loosen a hold: each pass keeps a record of its holds alone, under its id and
+// with no head, which no step reuses as a result (settled.mjs restartedPasses): every waiver above low, ended, so the
+// next review of the head weighs it again before it lets go, and every finding the table, the late-round rule, or a
+// residual line of the body accepted. What the Human, a judge, or the bot's own reads recorded outside the passes stays
+// too: sign-offs, waivers, delegations, owed reviews, the rounds and the finding index, whose findings open again as
+// the passes that raised them run again.
 function restartReview(state, now) {
-  state.passes = {};
+  state.passes = restartedPasses(state.passes);
   delete state.dispatched;
   delete state.remerge;
   state.settingsSeen = seenAs(now);

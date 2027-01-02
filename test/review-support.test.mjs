@@ -7,7 +7,8 @@ import test from 'node:test';
 
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { completedRulingAnswers, completedRulingSupport, eligibleFlowResults } from '../plugins/aidrian/lib/review/evidence.mjs';
-import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/record.mjs';
+import { recordOverrule } from '../plugins/aidrian/lib/review/record.mjs';
+import { recordPass } from './attest-fixture.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { emptyState, readLocalState, readRecord, recordFile, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { clean, holdsAll, OPEN, repo } from './review-run-fixture.mjs';

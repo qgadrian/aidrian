@@ -8,7 +8,8 @@ import { lastSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
 import { answersFor, citationProblem, flowState } from '../plugins/aidrian/lib/review/flows.mjs';
 import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
-import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
+import { recordOverrule } from '../plugins/aidrian/lib/review/run.mjs';
+import { recordPass } from './attest-fixture.mjs';
 import { emptyState, readLocalState, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { holdsAll, repo, summaryOf } from './review-run-fixture.mjs';
 

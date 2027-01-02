@@ -4,7 +4,8 @@ import { writeFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { fillWithheld } from '../plugins/aidrian/lib/review/publish.mjs';
-import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/record.mjs';
+import { recordOverrule } from '../plugins/aidrian/lib/review/record.mjs';
+import { recordPass } from './attest-fixture.mjs';
 import { readLocalState, readRecord, recordFile, summaryBody } from '../plugins/aidrian/lib/review/state.mjs';
 import { clean, OPEN, repo } from './review-run-fixture.mjs';
 

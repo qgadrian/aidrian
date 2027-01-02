@@ -8,10 +8,11 @@ import { homedir, hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { acceptanceProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { configFromText } from '../plugins/aidrian/lib/config.mjs';
 import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
 import { plannedSettings } from '../plugins/aidrian/lib/review/run.mjs';
+import { bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
 import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
@@ -1954,4 +1955,106 @@ test('a clean merge from a base that changed its review settings carries nothing
   assert.deepEqual([next.status, typeof next.carried_from], ['received', 'undefined'], 'reviewed, not carried');
   assert.ok(runs > first, 'the reviewer ran');
   assert.deepEqual(readLocalState(r.project, 7).outcome.settings, onMain({ ignore: ['other/**'] }));
+});
+
+// main changes its review settings to `review`, in a real commit the step reads as the base tip, and feat stays.
+const changeMainReview = (r, review) => {
+  // process-proof: the settings change is a real commit on main, checked out for it, which the step reads through git.
+  r.git('switch', '-q', 'main');
+  r.write('.aidrian/config.json', JSON.stringify({ version: 1, review }));
+  // process-proof: the commit on main, then back to the reviewed branch, as the step reads them from git.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'review settings'], ['switch', '-q', 'feat']]) r.git(...args);
+};
+
+// An ended waiver above low: an accepted residual waived finding `ruled`, raised by `pass`, which no pass offers now.
+const endedWaiver = (ruled, title) => ({ id: 'R1-9', mint: '00000009', ruled_id: ruled, title, already_ruled: title, file: 'src/app.js', severity: 'medium', settled_severity: 'medium', residual: `${title}: callers time out first`, from: 'residual', ended: true });
+// A fix_now above low that a residual line of the body accepted (settled.mjs acceptByBody).
+const bodyAcceptedFinding = (id, title) => ({ id, mint: '0000000b', title, file: 'src/app.js', line: 1, body: 'x', severity: 'medium', likelihood: 'plausible', affects: 'operators', state: 'accepted', disposition: 'fix_now', accepted_by: 'residual' });
+
+test('a restart keeps an ended waiver above low: the fresh review weighs it again, and the gate still refuses while the pass that raised it did not (#257)', async (t) => {
+  const inputs = [];
+  const counting = async (reviewer, input) => (inputs.push(input), runClean());
+  // process-proof: the step reads the base tip's committed config.json through git, over a real reviewed head.
+  const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  const seeded = readLocalState(r.project, 7);
+  const head = seeded.outcome.head;
+  const [live] = Object.keys(seeded.passes);
+  // Two waivers the record holds, ended: one raised by the pass the plan still runs, one by a pass the settings in
+  // force no longer plan, as a reviewer a settings change removed.
+  seeded.passes[live].carried = [endedWaiver('R1-1', 'Retry loop')];
+  seeded.passes['agent:old'] = { head, reviewer: 'code-reviewer', findings: 1, open: 0, list: [], carried: [{ ...endedWaiver('R1-2', 'Lost update'), id: 'R1-8', mint: '00000008' }] };
+  seeded.index = { ...seeded.index, 'R1-1': { id: 'R1-1', pass: live, title: 'Retry loop', file: 'src/app.js', severity: 'medium', state: 'accepted' }, 'R1-2': { id: 'R1-2', pass: 'agent:old', title: 'Lost update', file: 'src/app.js', severity: 'medium', state: 'accepted' } };
+  writeLocalState(r.project, seeded);
+  changeMainReview(r, { ignore: ['dist/**', 'build/**'] });
+  assert.equal((await r.step({ exec: counting })).status, 'incomplete', 'the restart');
+  const restarted = readLocalState(r.project, 7);
+  assert.equal(restarted.passes[live].head, undefined, 'no result is left to reuse');
+  assert.match(acceptanceProblem(restarted, head, null) ?? '', /waived a finding above low severity/u, 'the restart drops no hold');
+  const before = inputs.length;
+  assert.equal((await r.step({ exec: counting })).status, 'received', 'a full review under the new settings');
+  assert.ok(inputs.length > before, 'the pass ran again');
+  const context = inputs.at(-1).priorFindings.map((each) => each.title);
+  assert.ok(context.includes('Retry loop') && context.includes('Lost update'), `the fresh review weighs both again: ${JSON.stringify(context)}`);
+  const record = readLocalState(r.project, 7);
+  assert.equal(record.outcome.head, head);
+  // The body no longer lists either. The waiver the live pass weighed again on this head ends, as on any head; the one
+  // whose pass did not run again still waits for the Human.
+  const accepts = bodyAccepts('## Summary\n\nNothing accepted.\n');
+  const problem = reviewProblem(record, head, {}, { accepts }) ?? '';
+  assert.match(problem, /Lost update/u, 'the gate still refuses on the waiver no pass weighed again');
+  assert.doesNotMatch(problem, /Retry loop/u);
+  assert.match(reviewProblem(record, head) ?? '', /waived a finding above low severity and no listing holds it fixed/u, 'and a judge reading the record at the cap still waits');
+});
+
+test('a restart keeps a fix_now above low that a residual line accepted, until its pass runs again (#257)', async (t) => {
+  // process-proof: the step reads the base tip's committed config.json through git, over a real reviewed head.
+  const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  // The body accepts the finding by a residual line, before and after the settings change.
+  const body = '## Summary\n\nWhy.\n\n## Accepted residuals\n\n- Unbounded retry: the caller times out first\n';
+  const change = r.forge.change;
+  r.forge.change = (...args) => ({ ...change(...args), body });
+  assert.equal((await r.step({ exec: runClean })).status, 'received');
+  const seeded = readLocalState(r.project, 7);
+  const head = seeded.outcome.head;
+  // A pass the settings in force no longer plan holds a fix_now the body accepted.
+  seeded.passes['agent:old'] = { head, reviewer: 'code-reviewer', itemized: true, findings: 1, open: 0, list: [bodyAcceptedFinding('R1-3', 'Unbounded retry')] };
+  writeLocalState(r.project, seeded);
+  assert.match(reviewProblem(readLocalState(r.project, 7), head) ?? '', /R1-3|residual line/u, 'the hold before the settings change');
+  changeMainReview(r, { ignore: ['dist/**', 'build/**'] });
+  assert.equal((await r.step({ exec: runClean })).status, 'incomplete', 'the restart');
+  assert.match(acceptanceProblem(readLocalState(r.project, 7), head, null) ?? '', /R1-3|residual line/u, 'the restart drops no hold');
+  assert.equal((await r.step({ exec: runClean })).status, 'received', 'a full review under the new settings');
+  const record = readLocalState(r.project, 7);
+  assert.equal(record.outcome.head, head);
+  const problem = reviewProblem(record, head, {}, { accepts: bodyAccepts(body) }) ?? '';
+  assert.match(problem, /R1-3|residual line/u, `the gate still refuses: ${problem}`);
+});
+
+test('an attest answers only the dispatch it was printed for: a late one from before a restart is refused, a new dispatch of the pass or not (#257)', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'], invariants: 'docs/flows/booking.md', require: ['agent:product-manager'] } };
+  // process-proof: the step reads the base tip's committed config.json through git and dispatches the flow's agent pass.
+  const r = runRepo(t, { baseConfig: { version: 1, review: { flows } }, change: (write) => write('src/booking/book.js', 'export function book() {\n  return lock();\n}\n') });
+  const first = await r.step({ exec: runClean });
+  assert.equal(first.status, 'dispatch');
+  const [pass] = first.dispatch;
+  const old = readLocalState(r.project, 7).settingsSeen.digest;
+  assert.ok(pass.record.includes(` --settings ${old}`), `the record command carries the digest it was dispatched under: ${pass.record}`);
+  assert.equal(readLocalState(r.project, 7).dispatched[pass.pass].settings, old, 'and so does its dispatch note');
+  const verdicts = JSON.stringify(pass.flows[0].invariants.map((each) => ({ flow: 'booking', invariant: each.id, verdict: 'not_affected', evidence: 'src/booking/book.js:1' })));
+  const attest = (settings) => () => recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: 'product-manager', findings: 0, fixed: 0, verdictsText: verdicts, settings });
+  const refused = /dispatched under other review settings than the ones this review plans under now/u;
+  changeMainReview(r, { flows, ignore: ['dist/**'] });
+  assert.equal((await r.step({ exec: runClean })).status, 'incomplete', 'the restart');
+  assert.throws(attest(old), refused, 'the late attest, with no dispatch noted since the restart');
+  assert.equal(readLocalState(r.project, 7).passes[pass.pass], undefined, 'nothing was recorded');
+  const again = await r.step({ exec: runClean });
+  assert.equal(again.status, 'dispatch', 'the pass is dispatched again under the new settings');
+  const now = readLocalState(r.project, 7).settingsSeen.digest;
+  assert.notEqual(now, old);
+  assert.throws(attest(old), refused, 'the late attest, after the new dispatch of the same pass');
+  assert.throws(attest(null), refused, 'an attest with no digest, where the dispatch printed one');
+  assert.equal(readLocalState(r.project, 7).passes[pass.pass], undefined, 'nothing was recorded');
+  attest(now)();
+  assert.equal(readLocalState(r.project, 7).passes[pass.pass].head, first.head, 'the attest of the new dispatch is recorded');
 });

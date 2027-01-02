@@ -23,7 +23,7 @@ import { patternsOf, textChecker } from './publish.mjs';
 import * as quota from './quota.mjs';
 import { attachMode, captureKeys, captureVisual, capturesBody, keepUploaded, readManifest, uploadCaptures, VISUAL_MARKER, signedVariants, visualInput } from './visual.mjs';
 import { visualReviewed } from './state.mjs';
-import { repoKey } from './state.mjs';
+import { repoKey, settingsDigest } from './state.mjs';
 import { inBaseWorktree, runHook } from './base-worktree.mjs';
 
 // The pull request's captures comment that aidrian may edit: the first that opens with the marker and that a member or
@@ -399,7 +399,9 @@ export function dispatchFor(s, pass, stage) {
     // release dispatched.
     // The findings file is the one path the command carries, as one shell argument: a state folder may hold a space
     // or a quote. The pass id and the reviewer are names of the config's name format, and `<file.json>` a placeholder.
-    record: `aidrian pr attest ${n} --pass ${pass.id} --head ${head} --reviewer ${pass.reviewer} --findings-file ${shellQuote(file)}${input.flows.length ? ' --verdicts -' : ''}`,
+    // `--settings` is the digest of the review settings the pass is dispatched under, hex: its attest answers this
+    // dispatch alone, never one after the review restarted under others (record.mjs settingsAnswered).
+    record: `aidrian pr attest ${n} --pass ${pass.id} --head ${head} --reviewer ${pass.reviewer} --findings-file ${shellQuote(file)}${settingsDigest(s.state) ? ` --settings ${settingsDigest(s.state)}` : ''}${input.flows.length ? ' --verdicts -' : ''}`,
   };
 }
 

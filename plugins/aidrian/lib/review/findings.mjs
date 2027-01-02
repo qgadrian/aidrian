@@ -485,7 +485,7 @@ export function bodyAccepted(state) {
 // as in a shared copy whose text check withheld `affects`, holds for the Human (heldForHuman) until the next step takes
 // the mark off. bodyAccepted and holdsMerge both read this one predicate, so what a gate holds for the Human an attest
 // that replaces the result carries too.
-const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && finding.state !== 'fixed';
+export const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && finding.state !== 'fixed';
 
 // The first of those above low severity, or that no longer qualifies (bodyAcceptable), such as one a security twin
 // marked since, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` and a judge's

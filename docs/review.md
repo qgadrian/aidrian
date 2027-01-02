@@ -1167,7 +1167,8 @@ A project adds its own in `review.reviewers`:
   and returns `incomplete` with `checkout_head`, the head to check out, and `retry_recommended: true`; when the hold
   would refuse that head, it returns `retry_recommended: false` with the hold's reason and no `checkout_head`.
 - `agent`: the command cannot start an agent, so it returns `dispatch` and the skill runs it and records the result with
-  `aidrian pr attest <PR> --pass <id> --head <sha> --reviewer <who> --findings-file <the file the step's record names> --verdicts -`, its
+  `aidrian pr attest <PR> --pass <id> --head <sha> --reviewer <who> --findings-file <the file the step's record names> --settings <digest> --verdicts -`,
+  where `--settings` is the digest of the review settings the pass was dispatched under ([Merge trust](#merge-trust)), its
   findings one by one in the file, which the dispatching session writes from the `findings` array of the agent's final
   JSON (the agent writes no file), and which the step names under the state folder, outside every checkout, so their text is
   never committed: the pass id with every character but a letter, digit, `.`, `_`, or `-` as `-`, its first 100
@@ -2359,7 +2360,20 @@ whose base holds others, or that finds none on a record a step reviewed on, rest
 `incomplete` with `retry_recommended` before any reviewer runs, or in place of the carry or other end it reached, and
 drops every pass result, dispatch note, and merge head to carry from, so the next step reviews the whole change under
 the new settings: no result is reused or anchors a delta, a reviewer redefined under the same pass id included, and no
-clean merge carries a review judged under the old ones. A record no step reviewed on yet, such as a new pull request's
+clean merge carries a review judged under the old ones. A restart never loosens a hold on the merge: each pass whose
+record holds one keeps a record of those holds alone, under its id, with no head, counts, or findings list, so no step
+reuses it as a result. It keeps every waiver above `low` through an accepted residual, marked ended, so it settles
+nothing, the pass's next input offers it as a finding to weigh again, and it holds until the review of the current head
+weighed it again and the body no longer lists it, as on any head; and every finding the disposition table, the
+late-round rule, or a residual line of the body accepted that holds the merge for the Human. The pass's next result
+replaces that record, as any result replaces the one before, and its holds then live on as on any other head; a pass
+the settings in force no longer plan keeps it, so its holds wait for the Human. An agent pass's attest answers the
+dispatch that printed it alone: the dispatch note and the record command carry the digest of the settings the pass was
+dispatched under, `--settings <digest>`, and `aidrian pr attest` refuses a digest that is not the record's
+`settingsSeen`, one missing where the pass's dispatch note holds one, and a write after a step restarted the review
+while the command ran. So a reviewer dispatched before a restart records nothing after it, whether or not the pass was
+dispatched again. An attest of a pass no dispatch noted, as one an older release dispatched, is taken as before.
+A record no step reviewed on yet, such as a new pull request's
 or one an attest wrote first, takes the settings and restarts nothing. `aidrian pr auto-merge` holds every
 merge to it, attended or not; the [merge guard](hooks.md#merge-guard) holds the merges of a session no Human attends.
 

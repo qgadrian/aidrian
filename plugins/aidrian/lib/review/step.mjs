@@ -535,8 +535,9 @@ export async function prepareStep(s) {
   // reviewed, a merge git cannot read, or `mergeNote`) is never reused, whatever files the pass covers: it was judged
   // without that rule, or on a range nobody could read.
   // Accepted residual (tracked on pull request #457): after a resolution-only review, a commit on the base branch that
-  // changes how the project is reviewed, while the pull request's head stays the same, runs no pass again: a result for
-  // this head is reused by its head alone. Main behaves the same.
+  // changes how the project is reviewed outside its `review` group, while the pull request's head stays the same, runs
+  // no pass again: a result for this head is reused by its head alone. Main behaves the same. A change to the base's
+  // `review` group is the exception: run.mjs settingsRestart restarts the review, so no result is left to reuse.
   const resultFor = (pass) => {
     const result = state.passes[pass.id];
     if (!result || result.evidenceWithheld === true || result.notesWithheld === true || !sameFiles(pass, result)) return null;

@@ -460,7 +460,12 @@ function withoutLocal(state) {
     delete entry.reviewer;
     if (isClosed(entry)) delete entry.title;
   }
-  for (const note of Object.values(isObject(view?.dispatched) ? view.dispatched : {})) if (isObject(note)) delete note.listed;
+  // So is the digest of the review settings each dispatch was made under (record.mjs settingsAnswered).
+  for (const note of Object.values(isObject(view?.dispatched) ? view.dispatched : {})) {
+    if (!isObject(note)) continue;
+    delete note.listed;
+    delete note.settings;
+  }
   // What stopped the review at the round cap, and the judge's agent id and recording session of each waiver, are this
   // machine's alone: auto-merge reads them here, never from a posted copy. So are the review settings a finished review
   // was planned under (state.mjs noteOutcome `settings`), which auto-merge compares with the branches' now.
@@ -919,7 +924,7 @@ function allowlisted(state, post, counter) {
         by: check((each) => isWord(each) || names.reviewers.has(each)),
       }),
     })),
-    dispatched: keyed((value) => object(value, { head: sha, files: (files) => (files === null ? null : paths_(value?.head)(files)), stage, security: bool, base: sha, listed: () => undefined }), name(names.passes)),
+    dispatched: keyed((value) => object(value, { head: sha, files: (files) => (files === null ? null : paths_(value?.head)(files)), stage, security: bool, base: sha, listed: () => undefined, settings: () => undefined }), name(names.passes)),
     index: keyed(indexEntry, isFindingId),
     planNote: (value) => object(value, {
       head: sha,

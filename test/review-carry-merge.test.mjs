@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import test from 'node:test';
 
-import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
+import { recordOverrule } from '../plugins/aidrian/lib/review/run.mjs';
+import { recordPass } from './attest-fixture.mjs';
 import { readLocalState, recordFile } from '../plugins/aidrian/lib/review/state.mjs';
 import { repo } from './review-run-fixture.mjs';
 

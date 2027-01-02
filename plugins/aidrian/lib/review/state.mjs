@@ -125,6 +125,9 @@ export const FINISHED = new Set(['received', 'none_needed']);
 // A finished outcome's `settings`: the branch its review settings were read from, and their digest (review/config.mjs
 // reviewSettings), whole and by key.
 const HEX64 = /^[0-9a-f]{64}$/u;
+// The digest of the review settings `state` judges its results under (`settingsSeen`), or null: what a dispatch of an
+// agent pass prints in its record command, and its attest must answer (record.mjs settingsAnswered).
+export const settingsDigest = (state) => (isObject(state?.settingsSeen) && typeof state.settingsSeen.digest === 'string' && HEX64.test(state.settingsSeen.digest) ? state.settingsSeen.digest : null);
 export const isSettings = (settings) => isObject(settings) && typeof settings.branch === 'string' && settings.branch !== '' && typeof settings.digest === 'string' && HEX64.test(settings.digest)
   && isObject(settings.keys) && Object.values(settings.keys).every((each) => typeof each === 'string' && HEX64.test(each));
 // The review step's statuses on a head where the review is stopped at its round limit and nothing runs: the cap's check
@@ -1444,7 +1447,9 @@ export function prunePasses(state, slices, keep = new Set()) {
   const live = new Map();
   for (const [id, result] of Object.entries(state.passes)) {
     const reviewer = /^slice:(.+):[0-9a-f]{10}(?:\.[ab])*$/u.exec(id)?.[1];
-    if (!reviewer || keep.has(id)) continue;
+    // A pass's holds a review restart kept (settled.mjs restartedPasses) stay until its next result: a packing that no
+    // longer makes its slice leaves them for the Human.
+    if (!reviewer || keep.has(id) || result?.restarted) continue;
     if (!live.has(reviewer)) live.set(reviewer, new Map(splitPasses(reviewer, slices, { halved: state.halved ?? {} }).filter((pass) => pass.role === 'slice').map((pass) => [pass.id, JSON.stringify([...pass.files].sort())])));
     if (live.get(reviewer).get(id) === JSON.stringify(result.files ?? null)) continue;
     const carried = listOf(result.carried).filter((finding) => isObject(finding) && finding.attested && holdsMerge(finding));

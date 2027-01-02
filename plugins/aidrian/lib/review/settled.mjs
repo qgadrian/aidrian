@@ -9,7 +9,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, flagged, holdsMerge, isFindingId, isOutside, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, TABLE_ACCEPTED } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, entriesOf, FINDING_STATES, flagged, holdsMerge, isBodyAccepted, isFindingId, isOutside, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, TABLE_ACCEPTED } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -343,6 +343,32 @@ function unofferedWaivers(state, offered) {
 export function withEndedWaivers(state, ruled, carried) {
   const ended = unofferedWaivers(state, [...ruled, ...carried]);
   return [...carried, ...ended.map(({ accepted_by: _acceptedBy, settled_by: _settledBy, ...entry }) => ({ ...entry, ended: true }))];
+}
+
+// The record's `passes` as a review restart leaves them (run.mjs restartReview): for each pass whose record holds the
+// merge for the Human, a record of those holds alone, under the same id, with no head, no counts, and no list, so it is
+// no result of any head and the step reuses none of it (step.mjs resultFor asks a head and `open` of 0, and passInput
+// reads no list from it); every other pass goes. What it keeps, in `carried`: each waiver above low, marked ended as
+// withEndedWaivers marks one, so it settles nothing, holds the merge until the review of the current head weighed it
+// again (heldWaivers), and is in the next pass input's ended context (endedContext); and each finding that holds the
+// merge for the Human (findings.mjs holdsMerge) or that a residual line accepted (bodyAccepted), as it stood. The pass's
+// next result replaces it, as any pass's does (findings.mjs recordFindings, record.mjs writePass), and the holds then
+// live on only as they do on any head: an ended waiver the result carries again (withEndedWaivers, writePass's
+// `rulings`), an acceptance the reviewer reports again and the body still accepts, a hold an attest kept. A pass no plan
+// runs again keeps its record, so its holds wait for the Human: prunePasses leaves it alone. `restarted` is when.
+export function restartedPasses(passes, at = new Date().toISOString()) {
+  const kept = {};
+  for (const [id, result] of Object.entries(isObject(passes) ? passes : {})) {
+    const held = entriesOf(result).flatMap((each) => {
+      if (waiverAboveLow(each)) {
+        const { accepted_by: _acceptedBy, settled_by: _settledBy, ...entry } = each;
+        return [{ ...entry, ended: true }];
+      }
+      return holdsMerge(each) || isBodyAccepted(each) ? [each] : [];
+    });
+    if (held.length) kept[id] = { restarted: at, at, files: null, carried: held };
+  }
+  return kept;
 }
 
 // The waivers above low that this pass's input no longer offers, then the rulings `reweighed` (tableHeld), each title and

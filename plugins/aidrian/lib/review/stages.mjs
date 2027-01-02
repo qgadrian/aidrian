@@ -4,7 +4,7 @@
 
 import { markerFor } from '../review-gate.mjs';
 import { ANSWERED, cleanBotAnswer, keepsRecordedCap } from '../pr-await-review.mjs';
-import { sameCommit } from './state.mjs';
+import { sameCommit, settingsDigest } from './state.mjs';
 import { computeVerdict } from '../pr-checks.mjs';
 import { namesCheck } from '../check-names.mjs';
 import { isClean, resolve } from './diff.mjs';
@@ -299,9 +299,10 @@ export async function runStages(s) {
         if (visualEntries.length && agents.some(isVisual) && s.manifest?.status !== 'captured') await captureAndAttach(s);
         // What each dispatched pass covers, so its attest records the same files, its stage and whether the head's plan
         // requires the security reviewer for it, which its attest's findings take, the delta base its input named, and
-        // the ids it listed, the only ids a finding it returns may take (findings.mjs recordFindings).
+        // the ids it listed, the only ids a finding it returns may take (findings.mjs recordFindings), and the digest of the
+        // review settings it was dispatched under, which its record command carries (record.mjs settingsAnswered).
         const dispatch = agents.map((pass) => dispatchFor(s, pass, stage));
-        state.dispatched = { ...(state.dispatched ?? {}), ...Object.fromEntries(agents.map((pass, i) => [pass.id, { head, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, stage: stage.name, security: state.planNote?.passes?.[pass.id]?.security === true, base: dispatch[i].base, listed: listedFor(s, pass) }])) };
+        state.dispatched = { ...(state.dispatched ?? {}), ...Object.fromEntries(agents.map((pass, i) => [pass.id, { head, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, stage: stage.name, security: state.planNote?.passes?.[pass.id]?.security === true, base: dispatch[i].base, listed: listedFor(s, pass), ...(settingsDigest(state) ? { settings: settingsDigest(state) } : {}) }])) };
         return finish('dispatch', { stage: stage.name, dispatch });
       }
     }

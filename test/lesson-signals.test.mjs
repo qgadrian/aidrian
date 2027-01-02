@@ -224,6 +224,19 @@ test('noteDenial records a lesson on the third block of one rule for one cause i
   for (let i = 0; i < REPEATED_DENIALS; i += 1) assert.equal(noteDenial({ session_id: 's9', cwd: outside }, 'git-amend', { dir: temp }), null);
 });
 
+// A script that piped one made-up payload into the Bash hook to measure it filed a hook-deny:attribution lesson
+// (317bac04): its transcript_path named no file, so no host wrote that session.
+test('noteDenial counts nothing for a payload whose transcript file does not exist', (t) => {
+  const { dir, temp, plugin: all } = project(t);
+  const input = (transcript) => ({ session_id: 'measure', cwd: dir, transcript_path: transcript });
+  for (let i = 0; i < REPEATED_DENIALS; i += 1) assert.equal(noteDenial(input(path.join(temp, 'nonexistent.jsonl')), 'attribution', { dir: temp }), null);
+  assert.deepEqual(all(), []);
+  const transcript = path.join(temp, 'real.jsonl');
+  writeFileSync(transcript, '{}\n');
+  const results = Array.from({ length: REPEATED_DENIALS }, () => noteDenial(input(transcript), 'attribution', { dir: temp }));
+  assert.deepEqual(results.map(Boolean), [false, false, true], 'a transcript that exists counts');
+});
+
 // Long sessions once filed hook-deny lessons for three blocks days apart, by the main thread and two subagents, on two
 // pull requests, for three causes, each a block the rule was right to make.
 test('noteDenial counts a repeat only within one agent run and for one cause', (t) => {

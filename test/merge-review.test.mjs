@@ -767,9 +767,11 @@ test('a review step that needs no review leaves a finished outcome the guard rea
   r.git('add', 'docs');
   r.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'docs');
   const head = r.git('rev-parse', 'HEAD');
+  // process-proof: the forge names main's tip as the base commit, as gh does, so the range is a confirmed one.
+  const baseRefOid = r.git('rev-parse', 'main');
   const comments = [];
   const forge = {
-    change: () => ({ number: 8, headRefOid: head, baseRefName: 'main' }),
+    change: () => ({ number: 8, headRefOid: head, baseRefName: 'main', baseRefOid }),
     repo: () => 'acme/notes',
     conversationComments: () => comments,
     reviews: () => [],

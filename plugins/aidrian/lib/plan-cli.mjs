@@ -5,6 +5,7 @@
 //   aidrian plan record FILE --by WHO (--text TEXT | --text-file FILE)
 //   aidrian plan marks FILE
 //   aidrian plan adopt FILE
+//   aidrian plan status FILE [--json]
 //
 // `set` changes one slice's `status` line, and with `--note` adds to its `notes` field, or the frontmatter's `status`. `record`
 // appends one dated entry to `## Revision history`. Neither touches another byte: the edit works on the plan's own text,
@@ -17,7 +18,9 @@
 // the session's mark, as a session resuming a handoff brief does for the plan the brief names, so the plan's progress
 // shows before its first `set`, then warns as `set` does. It refuses a file and an operand as the others do; with no
 // session the host names, or a record refused or not written, it exits 1 with one line, since the record is all it
-// does (adoptPlan). Exit 2 gives the reason, and writes nothing. An unknown option, an
+// does (adoptPlan). `status` reads the plan as `set` finds its slices, takes no lock and writes nothing, and prints
+// the frontmatter's status and each slice's id and status, in the plan's order, or with --json one object of them
+// (showStatus): the one reader of slice state, so no session parses the file by hand. Exit 2 gives the reason, and writes nothing. An unknown option, an
 // invalid config.json, a plan another process keeps locked, or a write the system refuses exits 1, and leaves the plan
 // as it was. docs/project-folder.md#marking-a-plan has the rules. Which plan a session no Human attends may edit is the
 // write guard's to judge, before the command runs (unattended-shell.mjs planTarget).
@@ -52,13 +55,15 @@ const ACTIONS = {
   marks: { options: { project: word }, edit: null },
   // No edit and no lock either: the session's mark alone.
   adopt: { options: { project: word }, edit: null },
+  // A read of the plan's own text: no lock, no mark, no warning.
+  status: { options: { project: word, json: { type: 'boolean' } }, edit: null },
 };
 
 export const commands = {
   plan: {
     usage: `set FILE SLICE ${SLICE_STATUSES.join('|')} [--note TEXT] [--project DIR] | set FILE --plan ${PLAN_STATUSES.join('|')} [--project DIR] ` +
-      '| record FILE --by WHO (--text TEXT | --text-file FILE) [--project DIR] | adopt FILE [--project DIR] | marks FILE [--project DIR]',
-    about: 'mark a slice or a local plan with its status, or record an outcome that changes no slice in its revision history; --note adds to the notes a slice has, and an empty one clears them; any other line stays as it is; marks names the other sessions that marked the plan recently, and refuses nothing; adopt records this session as one working on the plan and changes no byte of it',
+      '| record FILE --by WHO (--text TEXT | --text-file FILE) [--project DIR] | adopt FILE [--project DIR] | status FILE [--json] [--project DIR] | marks FILE [--project DIR]',
+    about: 'mark a slice or a local plan with its status, or record an outcome that changes no slice in its revision history; --note adds to the notes a slice has, and an empty one clears them; any other line stays as it is; marks names the other sessions that marked the plan recently, and refuses nothing; adopt records this session as one working on the plan and changes no byte of it; status prints the plan\'s status and each slice\'s id and status, and writes nothing',
     run: planCommand,
   },
 };
@@ -77,6 +82,7 @@ export function planCommand([action, ...args]) {
     const state = stateDir(project, { config });
     const file = planFile(given, state);
     if (action === 'adopt') return adoptPlan(project, config, state, file);
+    if (action === 'status') return showStatus(file, values.json === true);
     if (edit === null) return showMarks(project, config, state, file);
     const changes = change(file, make);
     console.log(visible([file, ...(changes.length ? changes.flatMap(shown) : ['nothing to change: the plan holds that already'])]));
@@ -195,6 +201,21 @@ function adoptPlan(project, config, state, file) {
   }
   console.log(visible([file, `adopted for session ${session}`]));
   warnOthers(project, config, state, file, session);
+  return 0;
+}
+
+// `aidrian plan status`: the plan's frontmatter status, null when it has none, and each slice's id and status, found as
+// `set` finds them (ownBlock, statusOf), so a slice `set` would refuse to mark is refused here too, with its reason.
+// Text: the file, `plan: <status>`, then one `<id> <status>` line a slice; --json: { file, status, slices: [{ id, status }] }.
+function showStatus(file, json) {
+  const plan = outline(readPlan(file).text);
+  const status = plan.front && fieldAt(plan, plan.front, 'status', 'the frontmatter') !== null ? statusOf(plan, plan.front, 'the frontmatter').value : null;
+  const found = slices(plan).map((slice) => ({ id: slice.id, status: statusOf(plan, ownBlock(plan, slice), sliceName(slice)).value }));
+  if (json) {
+    console.log(JSON.stringify({ file, status, slices: found }));
+    return 0;
+  }
+  console.log(visible([file, `plan: ${status ?? '(none)'}`, ...(found.length ? found.map((slice) => `${slice.id} ${slice.status || '(empty)'}`) : ['no slice'])]));
   return 0;
 }
 

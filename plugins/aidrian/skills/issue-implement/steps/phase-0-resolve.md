@@ -41,6 +41,7 @@ When the issue's branch (phase 1) exists with commits ahead of `origin/<base>`:
 - Mark each plan slice whose commit subject appears there `complete`.
 - `gh pr list --head <branch> --state open --json number,url`. An open pull request: stop and ask whether to update it or start over.
 - Otherwise resume at the first incomplete slice. Do not plan again or rewind.
+  A local plan's slice statuses come from `aidrian plan status <plan> [--json]`, never from parsing the file by hand.
 
 ## 6. Parse the description
 

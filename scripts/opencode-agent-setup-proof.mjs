@@ -6,14 +6,15 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dispatch, run } from './opencode-identity-proof.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { dispatchClosure } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
 
 const explorer = 'aidrian-explorer';
-const catalog = agentSnippet(['aidrian-orchestrator', explorer]).agents;
-const expected = {
-  [coordinator]: { ...catalog['aidrian-orchestrator'], mode: 'primary' },
-  [explorer]: catalog[explorer],
-};
+const catalog = agentSnippet(Object.keys(readCatalog())).agents;
+const expected = { ...catalog, [coordinator]: { ...catalog['aidrian-orchestrator'], mode: 'primary' } };
+// The roles an install of the coordinator and the explorer writes: the two, then every role the coordinator dispatches.
+export const installed = dispatchClosure([coordinator, explorer]);
 
 function fingerprint(messages) {
   return createHash('sha256').update(JSON.stringify(messages)).digest('hex');
@@ -31,9 +32,11 @@ export function primaryRequests(requests, observations) {
   });
 }
 
-export function verify(agents, requests, disabled) {
+// `listed` is every role the install wrote; the disabled explorer is not listed, and only the coordinator and the
+// explorer are dispatched.
+export function verify(agents, requests, disabled, listed = installed) {
   const ids = disabled ? [coordinator] : [coordinator, explorer];
-  assert.deepEqual(agents.map(role => role.id).sort(), ids);
+  assert.deepEqual(agents.map(role => role.id).sort(), listed.filter(id => !disabled || id !== explorer).sort());
   for (const { id, description, mode, system, permissions, model } of agents) {
     const role = expected[id];
     assert.ok(model == null, `${id} must inherit its model`);
@@ -65,19 +68,21 @@ export function installFixture(dir) {
   const row = (id, action) => action === 'preserve'
     ? { id, action, reason: 'edited', path: join(folder, `${id}.md`) }
     : { id, action };
+  // Install names the two roles and writes the roles the coordinator dispatches after them; removal takes only the
+  // roles it is given, so it is given every one the install wrote.
   function check(operation, apply, first, second) {
     const flags = apply ? ['--apply'] : [];
-    const args = [cli, ...flags, operation, coordinator, explorer];
+    const named = operation === 'remove' ? installed : [coordinator, explorer];
+    const args = [cli, ...flags, operation, ...named];
     const output = execFileSync(process.execPath, args, { cwd: dir, env, timeout: 10000 });
-    assert.deepEqual(JSON.parse(output), { root, apply, roles: [
-      row(coordinator, first), row(explorer, second),
-    ] });
+    assert.deepEqual(JSON.parse(output), { root, apply, roles: installed.map(id => row(id, id === explorer ? second : first)) });
     assert.deepEqual(readFileSync(config), operator);
   }
   check('install', false, 'install', 'install');
   assert.deepEqual(readdirSync(root), ['opencode.json']);
   check('install', true, 'install', 'install');
-  const files = [coordinator, explorer].map(id => `${id}.md`);
+  const files = installed.map(id => `${id}.md`).sort();
+  const edit = files.indexOf(`${explorer}.md`);
   const snapshot = () => {
     assert.deepEqual(readdirSync(folder).sort(), files);
     return files.map(name => readFileSync(join(folder, name)));
@@ -87,11 +92,11 @@ export function installFixture(dir) {
   assert.deepEqual(snapshot(), original);
   return () => {
     assert.deepEqual(snapshot(), original);
-    const edited = Buffer.concat([original[1], Buffer.from('\nFixture edit.\n')]);
-    const path = join(folder, files[1]);
+    const edited = Buffer.concat([original[edit], Buffer.from('\nFixture edit.\n')]);
+    const path = join(folder, files[edit]);
     writeFileSync(path, edited);
     check('remove', true, 'remove', 'preserve');
-    assert.deepEqual(readdirSync(folder), [files[1]]);
+    assert.deepEqual(readdirSync(folder), [files[edit]]);
     assert.deepEqual(readFileSync(path), edited);
   };
 }

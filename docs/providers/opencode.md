@@ -905,12 +905,14 @@ On OpenCode 2.6.6, `node scripts/opencode-agent-setup-proof.mjs` verified the
 [Markdown definitions](https://opencode.ai/docs/agents), effective deny rules, coordinator
 dispatch, model inheritance and a project disable for the explorer. The command runs three
 disposable standalone sessions against a scripted loopback provider. In each private home,
-the public setup CLI previews without writing, installs both roles and reapplies without
-changing their bytes. The proof edits only the disposable explorer, after the first two
-sessions and before starting the third.
-Removal must delete the coordinator and preserve the edited explorer and global JSON byte for byte.
+the public setup CLI previews without writing, installs both roles with the
+[dispatch closure](#managed-global-setup) the coordinator brings and reapplies without
+changing their bytes, and `ctx.agent.list()` must list every role it wrote and no other. The proof edits only the
+disposable explorer, after the first two sessions and before starting the third.
+Removal of every written role must delete all but the edited explorer and preserve it and global JSON byte for byte.
 In the third session, `ctx.agent.list()` must show the explorer with its edited system prompt
 and no coordinator. This checks fresh discovery, not refresh in a running host.
+On OpenCode 2.7.0 it passed with the closure, the coordinator's routed roles listed beside the two.
 
 ### Project model defaults
 

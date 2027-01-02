@@ -4,7 +4,7 @@ import test from 'node:test';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installFixture, primaryRequests, setupEnv, verify, verifyRemoval } from '../scripts/opencode-agent-setup-proof.mjs';
+import { installFixture, installed, primaryRequests, setupEnv, verify, verifyRemoval } from '../scripts/opencode-agent-setup-proof.mjs';
 
 test('public setup CLI stays in the fixture and removes only unedited roles', t => {
   const dir = mkdtempSync(join(tmpdir(), 'managed-roles-'));
@@ -23,7 +23,9 @@ test('public setup CLI stays in the fixture and removes only unedited roles', t 
   const folder = join(dir, 'config/opencode/agents');
   const path = join(folder, 'aidrian-explorer.md');
   const before = readFileSync(path, 'utf8');
-  assert.deepEqual(readdirSync(folder).sort(), ['aidrian-coordinator.md', 'aidrian-explorer.md']);
+  // The two roles it names, and the roles the coordinator dispatches, among them the issue writer.
+  assert.ok(installed.includes('aidrian-agent-issue-writer'));
+  assert.deepEqual(readdirSync(folder).sort(), installed.map(id => `${id}.md`).sort());
   remove();
   assert.deepEqual(readdirSync(folder), ['aidrian-explorer.md']);
   assert.equal(readFileSync(path, 'utf8'), `${before}\nFixture edit.\n`);
@@ -60,15 +62,18 @@ test('managed native proof detects changed roles, inheritance failures and reviv
     { ...catalog['aidrian-explorer'], id: 'aidrian-explorer' },
   ];
   const requests = agents.map(({ id }) => ({ id, model: 'parent', instructions: true }));
-  verify(agents, requests, false);
-  verify(agents.slice(0, 1), requests.slice(0, 1), true);
-  assert.throws(() => verify(agents, requests.slice(0, 1), true), assert.AssertionError);
+  const listed = agents.map(({ id }) => id);
+  verify(agents, requests, false, listed);
+  verify(agents.slice(0, 1), requests.slice(0, 1), true, listed);
+  // The install writes the roles the coordinator dispatches, so a host listing only the two fails the default check.
+  assert.throws(() => verify(agents, requests, false), assert.AssertionError);
+  assert.throws(() => verify(agents, requests.slice(0, 1), true, listed), assert.AssertionError);
   for (const patch of [{ system: 'changed' }, { mode: 'subagent' }, { model: 'parent' }]) {
-    assert.throws(() => verify([{ ...agents[0], ...patch }, agents[1]], requests, false), assert.AssertionError);
+    assert.throws(() => verify([{ ...agents[0], ...patch }, agents[1]], requests, false, listed), assert.AssertionError);
   }
   for (const patch of [{ model: 'probe' }, { instructions: false }]) {
-    assert.throws(() => verify(agents, [requests[0], { ...requests[1], ...patch }], false), assert.AssertionError);
+    assert.throws(() => verify(agents, [requests[0], { ...requests[1], ...patch }], false, listed), assert.AssertionError);
   }
   agents[1].permissions.push({ action: '*', resource: '*', effect: 'allow' });
-  assert.throws(() => verify(agents, requests, false), assert.AssertionError);
+  assert.throws(() => verify(agents, requests, false, listed), assert.AssertionError);
 });

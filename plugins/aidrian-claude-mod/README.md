@@ -70,19 +70,21 @@ Each is a row of Claude Code's config menu:
   takes the reply instead; `ALL_PROXY` alone keeps the free read, and a `settings.json` it cannot read stops both.
   On a machine with Claude Code's managed settings (`managed-settings.json` or `managed-settings.d/` in the
   system folder, or on macOS a `com.anthropic.claudecode` managed preferences profile) nothing runs: no login
-  is read or sent and no reply is spent, and `claudeLimits: false` hides the row.
+  is read or sent and no reply is spent, and `claudeLimits: false` stops the cockpit asking.
   Only when that cannot answer does it spend one short reply, which this mod publishes. A relative
   `CLAUDE_CONFIG_DIR` or `CLAUDE_SECURESTORAGE_CONFIG_DIR`, or a store that is not the profile's own, stops
   both. A keychain prompt for it is answered
   **Deny**, never **Always Allow**. `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or a
   cloud-provider switch such as `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY`,
   in the environment or in `settings.json`'s `env`, or an `apiKeyHelper`, stop both. Server-managed settings,
-  Windows registry policy and Windows managed settings that WSL inherits are not detected, so a proxy or login set
-  only there may see the token or bill the fallback reply; `claudeLimits: false`, with no `refresh` run by hand or on a
+  Windows registry policy and Windows managed settings that WSL inherits are not detected: the direct read sends the
+  token straight to Anthropic past a proxy set only there, and the fallback reply runs Claude Code under that policy's
+  routing and login; `claudeLimits: false`, with no `refresh` run by hand or on a
   schedule, avoids that gap. Each wait it keeps, the 429 backoff,
   the no-plan day, the other 4xx, keychain and direct-read waits and the fallback quiet, is cleared by deleting
   `~/.cache/aidrian/anthropic-usage.*.json`. It shares its budget with any other tool reading that endpoint,
-  such as cswap; `claudeLimits: false` in the cockpit removes aidrian's share. Windows is unverified.
+  such as cswap; `claudeLimits: false` in the cockpit, with no `refresh` run by hand or on a schedule, removes
+  aidrian's share. Windows is unverified.
   The pane also shows recent Codex measurements from OpenCode. Only window names, percentages,
   reset times and measurement times go into private files under `~/.cache/aidrian`. Claude readings are
   per account: each measurement names the profile it was taken in, `CLAUDE_CONFIG_DIR` or the default one,

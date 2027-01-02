@@ -318,7 +318,7 @@ async function refreshHeld({ home, values, maxAgeMs, exec, clock, send, keychain
   // read, so on a machine that has them, or may, nothing runs. Another login in the environment or the settings answers
   // for an account the saved one may not be, and bills a run.
   if (managedSettings(managedSources)) {
-    return print({ status: 'unavailable', spent: false, reason: 'Claude Code\'s managed settings are in use, so aidrian neither sends the saved login nor spends a reply; set claudeLimits: false to hide the row', ...shown(before, now) });
+    return print({ status: 'unavailable', spent: false, reason: 'Claude Code\'s managed settings are in use, so aidrian neither sends the saved login nor spends a reply; set claudeLimits: false to stop the cockpit asking', ...shown(before, now) });
   }
   const settings = readSettings(process.env);
   const login = loginOverride(process.env, settings);

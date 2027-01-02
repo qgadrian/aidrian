@@ -1238,7 +1238,7 @@ async function managedFixture(t, files, plists = []) {
   return { ...f, dir, read };
 }
 
-const MANAGED = 'Claude Code\'s managed settings are in use, so aidrian neither sends the saved login nor spends a reply; set claudeLimits: false to hide the row';
+const MANAGED = 'Claude Code\'s managed settings are in use, so aidrian neither sends the saved login nor spends a reply; set claudeLimits: false to stop the cockpit asking';
 
 test('managed settings in use, or not ruled out: unavailable, and no login is read, nothing is sent, no reply runs', async (t) => {
   const cases = [

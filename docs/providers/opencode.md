@@ -2151,7 +2151,8 @@ Subscription meters are independent of the Context meter:
   It is off by default because the direct read uses Claude Code's stored login: aidrian reads the keychain
   item `Claude Code-credentials` (or a profile's own hashed item, or `.credentials.json` where there is no
   keychain) and sends its access token to `api.anthropic.com`, naming itself `aidrian` and never presenting
-  as Claude Code. Turn it on knowing that; `claudeLimits: false` stops both the read and the reply. The
+  as Claude Code. Turn it on knowing that; `claudeLimits: false` stops the cockpit's read and reply, and a
+  `refresh` run by hand or on a schedule still runs until it stops too. The
   fallback needs the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md) installed with its own
   `shareLimits` on, since that mod is what publishes a measurement; without it a reply is spent and writes
   nothing. The poll asks only when there is no reading or the one there has reached the same ten-minute line
@@ -2281,7 +2282,7 @@ reply, a `NO_PROXY` there lifts one the shell set, and an empty value there canc
 is there and cannot be read may set one, so it sends nothing at all.
 On a machine where Claude Code runs under managed settings nothing runs: no login is read, nothing is sent,
 and no reply is spent, since managed settings can set a proxy or a login this does not read. The refresh
-answers `unavailable`, and `claudeLimits: false` hides the row. Managed means any of these is there, or
+answers `unavailable`, and `claudeLimits: false` stops the cockpit asking. Managed means any of these is there, or
 cannot be looked for:
 `managed-settings.json` or the `managed-settings.d/` folder in `/Library/Application Support/ClaudeCode/` on
 macOS, `/etc/claude-code/` on Linux and WSL, or `C:\Program Files\ClaudeCode\` on Windows, or on macOS the
@@ -2295,8 +2296,8 @@ Code inherits. A machine managed only through them still gets the direct read an
 proxy or login they set is not seen; `claudeLimits: false`, with no `refresh` run by hand or on a schedule, avoids the gap.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
-another client present Claude Code's login there is not settled: `claudeLimits: false`, and not running
-`refresh` by hand, keep aidrian from sending it at all. The login is read only from the store of the profile
+another client present Claude Code's login there is not settled: `claudeLimits: false`, and no `refresh` run by
+hand or on a schedule, keep aidrian from sending it at all. The login is read only from the store of the profile
 whose `.claude.json` names the account, so `CLAUDE_SECURESTORAGE_CONFIG_DIR`, when set, must be that
 profile's folder, and a profile other than the default never borrows the default login. A relative
 `CLAUDE_CONFIG_DIR` or `CLAUDE_SECURESTORAGE_CONFIG_DIR` is refused, since it names another profile in the
@@ -2385,7 +2386,8 @@ Under the lock the refresh takes the first of these that applies, in this order:
 
 Every request counts toward the floor whatever its answer. The budget is shared with anything else on this
 machine that reads the same endpoint for the same account, such as cswap: aidrian's six an hour can add to a
-`429` that then holds that tool back too, and `claudeLimits: false` takes aidrian's share away.
+`429` that then holds that tool back too, and `claudeLimits: false`, with no `refresh` run by hand or on a
+schedule, takes aidrian's share away.
 
 Each wait is a time in the account's state file: the `429` backoff (`until`), the no-plan day (`until` and
 `noPlanUntil`), another `4xx`'s 30 minutes (`until`), the keychain's day (`keychainUntil`), the direct read's

@@ -7,23 +7,74 @@ import { runGit, showPrefix } from '../git.mjs';
 
 const TIMEOUT = { timeout: 30_000, maxBuffer: 256 * 1024 * 1024 };
 
-function git(root, args) {
-  const result = runGit(args, root, TIMEOUT);
+function git(root, args, options = TIMEOUT) {
+  const result = runGit(args, root, options);
   if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${(result.stderr || '').trim() || 'no output'}`);
   return result.stdout;
 }
 
 // The merge base of `base` and `head`: the review covers what the pull request adds, not what the base gained since.
-export const mergeBase = (root, base, head) => git(root, ['merge-base', base, head]).trim();
+export const mergeBase = (root, base, head, options = TIMEOUT) => git(root, ['merge-base', base, head], options).trim();
+
+// The options of a read whose answer must not depend on the machine's language: git under the C locale, so any text
+// git prints, a warning on stderr included, is its own English. The proportion stop's reads take it.
+export const cLocale = () => ({ ...TIMEOUT, env: { ...process.env, LC_ALL: 'C' } });
 
 // [{ file, added, removed, status }] between two commits. A binary file counts 0 lines; a rename is its new path. Git prints
 // both lists in one run: first each file's raw record, `:<modes and ids> <status>` and then its path, then its numstat one.
-export function changedFiles(root, from, to) {
-  const words = git(root, ['diff', '--relative', '--raw', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, to]).split('\0');
+export function changedFiles(root, from, to, options = TIMEOUT) {
+  const words = git(root, ['diff', '--relative', '--raw', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, to], options).split('\0');
   const names = [];
   let at = 0;
   for (; words[at]?.startsWith(':'); at += 2) names.push(words[at].slice(words[at].lastIndexOf(' ') + 1), words[at + 1]);
   return fileList(words.slice(at).join('\0'), [...names, ''].join('\0'));
+}
+
+// What the fixes did to each file from `from` to `to`, for the proportion stop (proportion.mjs overflowBase): one
+// { from, to, removed, deleted } per file git lists, `to` its path at `to`, `from` its old path when git reads it as a
+// whole-file rename (`-M`), else `to` again, `removed` the lines it lost, null for a binary file, whose lines git does not
+// count, and `deleted` whether git's status for it is a deletion, since an empty file deleted loses no line. No copy
+// detection: a copy names no first file. Read as `--raw --numstat -z`, machine output, in one run under the C locale
+// (cLocale): first each file's raw record, `:<modes and ids> <status>` and its one path, or a rename's two, then its
+// numstat one. A diff where git skipped rename detection, or any failed read, throws, so the stop files nothing.
+export function fixChanges(root, from, to) {
+  const args = ['diff', '--relative', '--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', from, to];
+  const result = runGit(args, root, cLocale());
+  if (result.status !== 0 || /detection was skipped/u.test(result.stderr ?? '')) throw new Error(`git ${args.join(' ')} could not read every file: ${(result.stderr || '').trim() || 'no output'}`);
+  const words = result.stdout.split('\0');
+  const statusOf = new Map();
+  let at = 0;
+  for (; words[at]?.startsWith(':'); ) {
+    const status = words[at].slice(words[at].lastIndexOf(' ') + 1);
+    const paths = /^[RC]/u.test(status) ? 2 : 1;
+    const path = words[at + paths];
+    if (!status || path === undefined) throw new Error(`git printed a raw record it cannot read: ${JSON.stringify(words[at])}`);
+    // A path whose bytes are not UTF-8 decodes with U+FFFD, so two distinct paths may read as one and one's status
+    // would take the other's: the split is off (the stop files nothing) rather than pair them by a lossy name.
+    if (path.includes('\uFFFD') || statusOf.has(path)) throw new Error(`git printed a path that cannot be told apart without loss: ${JSON.stringify(path)}`);
+    statusOf.set(path, status);
+    at += 1 + paths;
+  }
+  const out = [];
+  const record = (change) => {
+    const status = statusOf.get(change.to);
+    if (status === undefined) throw new Error(`git printed no status for ${JSON.stringify(change.to)}`);
+    out.push({ ...change, deleted: status === 'D' });
+  };
+  while (at < words.length && words[at] !== '') {
+    const [added, removed, ...rest] = words[at].split('\t');
+    if (added === undefined || removed === undefined || !rest.length) throw new Error(`git printed a numstat record it cannot read: ${JSON.stringify(words[at])}`);
+    const lost = removed === '-' ? null : Number(removed);
+    // A rename's record holds no path, and its old and new paths follow as two words.
+    if (rest.join('\t') === '') {
+      record({ from: words[at + 1], to: words[at + 2], removed: lost });
+      at += 3;
+    } else {
+      record({ from: rest.join('\t'), to: rest.join('\t'), removed: lost });
+      at += 1;
+    }
+  }
+  return out;
 }
 
 // The file list of one `--numstat -z` and one `--name-status -z` output of the same diff. A record is

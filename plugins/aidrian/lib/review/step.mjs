@@ -15,7 +15,7 @@ import { touchedCitations } from './cited.mjs';
 import { buildPlan, classify, DEPTHS, detectFlows, HARNESS_FLOW, mergePlans, mergeStages, pathPattern } from './plan.mjs';
 import { flowsFloor, policyFilesLifted } from './merge-trust.mjs';
 import { botCommentsOf, BUILT_IN, confinedReason, resolveEngine, reviewerMap, satisfies } from './reviewers.mjs';
-import { buildHistory, closingSwitch, extensionLogger, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
+import { buildHistory, closingSwitch, extensionLogger, stopConsent, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
 import { heldMessage, noteLocalOutcome, plannedElsewhere, publishState, readLocalState, readRecord, recordFile, sameCommit, startOver, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { repoFlag } from '../remotes.mjs';
@@ -164,6 +164,9 @@ export async function prepareStep(s) {
   if (capped) throw new Error(capped);
   // Full autonomy's switch for the closing round past the cap, read only once a step asks it.
   const closing = closingSwitch({ project, committed, forge, repo, url: info.url, base: info.baseRefName });
+  // The proportion stop's consent (run.mjs proportionStop): full autonomy, or the team's github.autoMerge.allow, read
+  // only once a step asks it.
+  const consent = stopConsent({ project, forge, repo, url: info.url, base: info.baseRefName, pr: n });
 
   // The config in force, and what in the change touches how the project is reviewed.
   // The head's review config is read from the head commit, not this checkout, which may be on another branch; only
@@ -270,7 +273,7 @@ export async function prepareStep(s) {
   try {
     botComments = botCommentsOf(onPr ? comments : conversation(), committed.github.reviewer ?? null);
   } catch {}
-  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments });
+  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, consent, review, onPr, comments, summary, state, paths, post, botComments });
 
   // The pull request's own change, the files it adds, changes, or deletes against the merge base with the base's current
   // tip, read from commits once a step, never a merge's own scope, which after a merge from the base holds only what the

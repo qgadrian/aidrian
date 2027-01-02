@@ -34,6 +34,7 @@ import { sessionIdentity } from '../hosts/index.mjs';
 import { givenRepo, hostOf, mergeHint, namesChange, repoName } from '../remotes.mjs';
 import { prNumber } from '../review-gate.mjs';
 import { isFindingId, isSecured, noHigher, RESIDUAL_CAP, severityOf } from './findings.mjs';
+import { unsignedTakeovers } from './quota.mjs';
 import { CAPPED, heldMessage, mergePending, openCount, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, unchangedReview, writeLocalState } from './state.mjs';
 
 export const KIND = 'round_cap';
@@ -97,6 +98,9 @@ export function openAtCap(state, head, ceiling, covered = null) {
     return { ok: false, why: `the record does not hold what stopped the review of head ${sha7} in every stage` };
   }
   if (!Array.isArray(cap.waiting)) return { ok: false, why: `the record does not say whether a remote reviewer still owes head ${sha7} its review` };
+  // A stage the Human took over from an out-of-quota reviewer and has not signed off, read from the record's stops as
+  // well as the cause, so a cause an older plugin kept without it refuses too.
+  if (unsignedTakeovers(state, head).length || (Array.isArray(cap.takeover) && cap.takeover.length)) return { ok: false, why: `the review of head ${sha7} waits for the Human's sign-off of a stage they took over from an out-of-quota reviewer` };
   const stops = [[cap.unrun, 'a pass that never reviewed it'], [cap.waiting, 'a remote reviewer that has not answered'], [cap.flows, 'a flow invariant not held'], [cap.unsigned, 'an unsigned flow'], [cap.tests_removed, 'a removed flow test'], [cap.human, 'a flow the Human signs off']];
   const stop = stops.find(([list]) => Array.isArray(list) && list.length);
   if (stop) return { ok: false, why: `the review of head ${sha7} stopped on ${stop[1]} too` };

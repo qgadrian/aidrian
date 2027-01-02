@@ -178,7 +178,18 @@ Fix every finding a review identified; never leave one silently open. Do not go 
   fixed, stop before the next pass: whether the rest is worth its cost is a `scope` decision.
   From round 2 on, every `fix_required` result of `aidrian pr review` names which of the two this round meets in
   `proportion.raised`, with the reasons and evidence. It stops nothing and its exit stays the same: the stop is this step.
-  Its options: fix the open
+- Under full autonomy, or the team's `github.autoMerge.allow` on the default branch and the base, the stop asks no one,
+  and `proportion.stop` splits the round's open work. Fix only its `fix` findings and the `unnamed` ones: those in the
+  files the pull request first changed, every `high`, `critical`, or security finding, and every finding of the review
+  bot's, wherever it sits. Leave its `overflow` unfixed, then push. A `stop` with `unfiled` lists every finding in `fix`:
+  the filing could not take them, so fix them all. `unfiled` says why: a consent read that failed, no review bot set, a
+  stage the Human took over, or a record the filing refuses.
+  Once only overflow is open, the review step stops with `round_limit` and `proportion_stop`. The overflow is then filed
+  as one follow-up issue by § At the cap: full autonomy files the findings in `pr-review-loop`'s `references/review-plan.md`,
+  with every check of the round cap's filing under the same consent, and the pull request finishes. What no route files
+  waits for the Human.
+  The filing bounds the cost. Fixes inside the first files can still grow the change, so they stay under the round cap.
+- With neither consent, the stop is a `scope` decision. Its options: fix the open
   findings within the round cap, record the open findings whose disposition is `accepted_residual`
   as accepted residuals; any other follows its own disposition action; or split the pull request.
   Its class is `backlog-rank`: the question is which findings get fixed now and which become residuals or follow-ups.

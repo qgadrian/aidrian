@@ -58,7 +58,8 @@
 //      waived merge too, and comes first.
 //      Under full autonomy, `round_limit` on exactly the head counts in its place, before any judge's verdict, when the
 //      record holds a follow-up issue `aidrian pr file-findings` recorded for that head (lib/review/round-cap-filed.mjs
-//      filedStands), attended or not, and only while full autonomy is on under the policies above, so with it off no
+//      filedStands), attended or not, and only while full autonomy is on under the policies above, or, at the
+//      proportion stop, the team's github.autoMerge.allow (round-cap-filed.mjs capConsent), so with neither no
 //      read of the stand-in's is made: a review trail of the base the policies above were read for; full autonomy on
 //      under both branches' policies as that trail gives them (trailPolicies, else read again), which the rest of the
 //      stand-in's decision takes too; the review bot's pass of exactly the head; no sign-off the Human owes on the head,
@@ -173,7 +174,7 @@ import { reviewErrorsOf, reviewSettings } from './review/config.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { residualConsent, resolveFullAutonomy } from './full-autonomy.mjs';
-import { capIssue, fileableAtCap, fileCommand, filedFor, filedStands, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
+import { capIssue, fileableAtCap, fileCommand, filedFor, filedStands, proportionStopped, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
 import { issueAsk } from './review/security-filed.mjs';
 import { briefTaken, heldAt, residualFor, residualRoute, residualsAt, residualWait, STAND_INS, standInsCover, standProblem } from './review/residual-filed.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
@@ -1783,9 +1784,14 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         }
       }
       const recorded = !from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap' && filedFor(state, pr.head);
-      // A recorded filing full autonomy no longer backs: the refusal says so, from what was read already.
-      if (recorded && !autonomyOn()) problem = `${problem}, and the follow-up issue recorded for it cannot stand in for the Human: full autonomy is off (${autonomy.why})`;
-      if (recorded && autonomyOn()) {
+      // The consent the round cap's stand-in rests on: full autonomy, but at the proportion stop either consent
+      // (round-cap-filed.mjs capConsent), the team's github.autoMerge.allow included.
+      const proportion = proportionStopped(state, pr.head);
+      const capOn = () => (proportion ? consentOn() : autonomyOn());
+      const capOff = () => (proportion ? residualOk.why : `full autonomy is off (${autonomy.why})`);
+      // A recorded filing that consent no longer backs: the refusal says so, from what was read already.
+      if (recorded && !capOn()) problem = `${problem}, and the follow-up issue recorded for it cannot stand in for the Human: ${capOff()}`;
+      if (recorded && capOn()) {
         let stand;
         const at = standInReads();
         if (at.error) return fail(at.error);
@@ -1839,7 +1845,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // the merge would refuse, as on a sign-off the Human owes or a residual line the body no longer holds, is never named.
       // While full autonomy is off, it reads nothing.
       if (problem && !filed && !waived && !from && !outsider && !changes && waiverKind(state, pr.head) === 'round_cap' && (refile || !filedFor(state, pr.head))
-        && fileableAtCap(state, pr.head, { covered }).ok && autonomyOn()) {
+        && fileableAtCap(state, pr.head, { covered }).ok && capOn()) {
         const at = standInReads();
         if (at.error) return fail(at.error);
         let blocked;
@@ -1855,10 +1861,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         if (!blocked) {
           const fixed = capIssue(covered, { forge, repo: pr.repo, host: pr.host, pr: pr.number, ids: fileableAtCap(state, pr.head, { covered }).ids });
           route = { kind: 'file-findings', command: fileCommand({ pr: pr.number, head: pr.head, flag: repoFlag(project, pr.repo) }), ...(fixed ? { issue: { title: fixed.title, body: fixed.body } } : {}) };
-          problem = `${problem}; under full autonomy, file the open findings as one ${refile ? 'new ' : ''}follow-up issue${issueAsk(fixed)}, run \`${route.command}\` as its own command, then merge naming that head`;
+          problem = `${problem}; under ${proportion ? 'the team\'s auto-merge consent or full autonomy' : 'full autonomy'}, file the open findings as one ${refile ? 'new ' : ''}follow-up issue${issueAsk(fixed)}, run \`${route.command}\` as its own command, then merge naming that head`;
         } else if (waits(blocked)) {
           route = awaitBot();
-          problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why })}`;
+          problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why, proportion })}`;
         }
       }
       // Once the review stands, a round limit a judge's waiver or a stand-in let through included: it stands only under

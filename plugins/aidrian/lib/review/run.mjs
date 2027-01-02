@@ -55,7 +55,7 @@ import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcom
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
-import { proportionOf } from './proportion.mjs';
+import { overflowBase, overflowSplit, proportionOf } from './proportion.mjs';
 import { capFlows, runStages } from './stages.mjs';
 
 export { DEPENDENCY_DIRS, stderrTail } from './base-worktree.mjs';
@@ -102,6 +102,8 @@ async function stepOnce(opts, { project, config, env = process.env, forge = forg
     settle: (result) => settle(s, result),
     finish: (status, extra) => finish(s, status, extra),
     capReached: (extra) => capReached(s, extra),
+    proportionStop: (extra, options) => proportionStop(s, extra, options),
+    proportionCap: (extra) => proportionCap(s, extra),
     quotaStop: (pass, stage, reason, extra) => quotaStop(s, pass, stage, reason, extra),
     closeOut: (result) => closeOut(s, result),
     publishSummary: (result, write) => publishSummary(s, result, write),
@@ -176,10 +178,12 @@ const CAUSE_ITEMS = 50;
 // a head past the cap, gives `unsigned: null`, which refuses until a round reviews a head. `counted` is the open count, `itemized` whether every one of them is listed;
 // `tests_removed` and `checks_failing` this step's evidence stops and flow tests deleted with no sign-off on `head`;
 // `bot` that the review bot's own round limit stopped it; `human` the flows the Human signs off with no sign-off kept
-// on `head`.
+// on `head`; `takeover` the stages the Human chose to review in place of an out-of-quota reviewer on `head` and has not
+// signed off (quota.mjs), which no stand-in and no verdict decides.
 function capCause(s, extra) {
   const { state, head, plan, map, resultFor, keptSignoffs, removedTests = [], flowStatus } = s;
   const round = state.rounds.at(-1) ?? null;
+  const takeover = quota.unsignedTakeovers(state, head);
   const tests = [...new Set([...(extra.tests_removed ?? []), ...removedTests.filter((each) => state.signoffs?.[each.flow]?.head !== head)].map((each) => each.flow))];
   const human = plan.flows.filter((flow) => flow.signoff === 'human' && state.signoffs?.[flow.id]?.head !== head && !keptSignoffs?.has(flow.id)).map((flow) => flow.id);
   const bot = extra.bot !== undefined;
@@ -203,10 +207,11 @@ function capCause(s, extra) {
         kept.reconstructed = true;
       }
     }
-    if (!kept) return { head, reviewed: round?.head ?? null, items: [], counted: null, itemized: false, unrun: [], unsigned: null, flows: [], tests_removed: tests, checks_failing: 0, bot, human };
+    if (!kept) return { head, reviewed: round?.head ?? null, items: [], counted: null, itemized: false, unrun: [], unsigned: null, flows: [], tests_removed: tests, checks_failing: 0, bot, human, takeover };
     return {
       ...kept, head, reviewed: kept.head, unsigned: [...(kept.flows ?? [])], flows: [],
       tests_removed: [...new Set([...(kept.tests_removed ?? []), ...tests])], bot: kept.bot === true || bot, human: [...new Set([...(kept.human ?? []), ...human])],
+      takeover: [...new Set([...(Array.isArray(kept.takeover) ? kept.takeover : []), ...takeover])],
     };
   }
   const securityPass = (id) => state.planNote?.passes?.[id]?.security === true || state.dispatched?.[id]?.security === true;
@@ -231,6 +236,7 @@ function capCause(s, extra) {
     checks_failing: Array.isArray(extra.checks_failing) ? extra.checks_failing.length : 0,
     bot,
     human,
+    takeover,
   };
   // A later cap on a head no round reviewed reads this round's whole cause. The cause of a head past the cap replaces
   // it, its head not the round's, so a later head no pass reviewed has no cause to inherit: it refuses.
@@ -277,6 +283,103 @@ function capReached(s, extra) {
   // A check waiting for its judge keeps the cause too: a judge's `land` (`aidrian pr extend --verdict land`) stops the
   // check, and the cap then stands with this cause, as the next step would return it.
   return finish(s, status, { ...extra, ...carried, ...(CAPPED.has(status) ? { cap: cause } : {}) }, flows);
+}
+
+// The proportion stop (lib/review/proportion.mjs): whether the open work of a stage, `extra.open`, with the overflow
+// earlier stages of this step passed on (`s.overflow`), is all overflow the stop files, so the step passes the stage on
+// to the next. It holds only from round 2, where § Proportion raised `bloating` or `looping` this round, under the
+// stop's consent (`s.consent`, full autonomy or the team's github.autoMerge.allow, read last since it reads the forge),
+// with no flow left unsigned and no stage the Human took over from an out-of-quota reviewer still unsigned
+// (`advance` false), and for a finding every copy of which on record is medium or lower and no security finding
+// (round-cap-filed.mjs ceilingProblem), as the round cap's floor reads it. When it holds, `s.overflow` takes the
+// stage's open work and `s.proportionRead` the reading. Under the consent, `s.proportionSplit` keeps the split of every
+// finding open so far, rebuilt on each call, so a `fix_required` result names both halves for the session (withStop);
+// with a declined consent, or no raised reading, it keeps none. Where the stop cannot prove a filing would take the
+// overflow, a consent read that failed, no review bot set, or a stage the Human took over, the split puts every finding
+// in `fix` and says why as `unfiled`: the fix route, never a stop. Exported for its tests.
+export async function proportionStop(s, extra, { advance = true } = {}) {
+  const { state, map } = s;
+  s.proportionSplit = null;
+  const open = [...(s.overflow ?? []), ...(Array.isArray(extra.open) ? extra.open : [])];
+  if (!open.length) return false;
+  if (typeof s.planHistory !== 'function' || !Array.isArray(state.rounds) || state.rounds.length < 2) return false;
+  // The reading counts this round's findings, as finish reads them after noteFindings; finish notes them again.
+  noteFindings(s, { ...extra, open });
+  const history = s.planHistory();
+  const reading = proportionOf(s, history);
+  if (!reading?.raised.length) return false;
+  const securityPass = (id) => state.planNote?.passes?.[id]?.security === true || state.dispatched?.[id]?.security === true;
+  const split = overflowSplit(open, overflowBase(history), { remote: (entry) => map?.[entry.reviewer]?.kind === 'remote', securityPass });
+  // A finding a round once called high, or one marked security by a copy on record, is fixed, as the round cap's floor
+  // would refuse to file it.
+  const { ceilingProblem } = await import('./round-cap-filed.mjs');
+  const peaked = split.overflow.filter((id) => ceilingProblem(state, id));
+  const splitNow = { overflow: split.overflow.filter((id) => !peaked.includes(id)), fix: [...split.fix, ...peaked], unnamed: split.unnamed };
+  // The consent is read last, as it reads the forge (extension.mjs stopConsent): a team that declined it files
+  // nothing, reports no split, and § Proportion's scope decision stands as before. A read that failed, or a review bot
+  // that is not set, keeps the fix route and says why (`unfiled`).
+  const consent = typeof s.consent === 'function' ? s.consent() : null;
+  if (!consent?.on && !consent?.unfiled) return false;
+  if (consent.unfiled) return unfiledSplit(s, splitNow, consent.unfiled);
+  // A stage the Human took over is never passed on, and no step prints its sign-off while a finding is open there: the
+  // stop cannot file, so every finding is to fix, as before the stop.
+  if (!advance) return unfiledSplit(s, splitNow, TAKEN_OVER);
+  s.proportionSplit = splitNow;
+  if ((extra.flows ?? []).length) return false;
+  if (!splitNow.overflow.length || splitNow.fix.length || splitNow.unnamed) return false;
+  s.overflow = open;
+  s.proportionRead = reading;
+  return true;
+}
+
+// Why the stop files nothing where a stage the Human took over from an out-of-quota reviewer is still unsigned.
+export const TAKEN_OVER = 'a stage the Human took over from an out-of-quota reviewer is not signed off, so the stop cannot pass it on';
+
+// The stop's split where it cannot file: every finding to fix, the fix route as before the stop, with `why` as `unfiled`.
+function unfiledSplit(s, split, why) {
+  s.proportionSplit = { overflow: [], fix: [...split.overflow, ...split.fix], unnamed: split.unnamed, unfiled: why };
+  return false;
+}
+
+// The proportion stop's end: every stage passed but the overflow it passed on, so the review stops on this head as at
+// the round cap, `round_limit` with the cap's cause marked `proportion`, before `github.maxReviewRounds`. No
+// extra-round check runs and no raise is asked: the stop's question is settled by filing the overflow
+// (`aidrian pr file-findings`), and a push opens the next round as before the cap. The round keeps the cause unmarked,
+// so no later cap inherits the mark. The record it would leave is first held to the round cap floor's own reading
+// (round-cap-filed.mjs fileableAtCap): where that floor could not file it, as when a slice and the cross-cutting pass
+// name one mistake by two ids or the cause cannot list every finding, the round stays `fix_required`, every finding
+// to fix, and `proportion.stop.unfiled` says why. So it stays where the consent or the review bot's verdict on the head,
+// both read from the forge by the filing's own one read, under the policies its trail gives (extension.mjs stopConsent
+// botBlocks), refuses the filing and no wait would clear it.
+async function proportionCap(s, extra) {
+  const { state, head } = s;
+  noteFindings(s, extra);
+  const round = state.rounds.at(-1);
+  const kept = round && Object.hasOwn(round, 'cap') ? { cap: round.cap } : null;
+  const cause = { ...capCause(s, extra), proportion: true };
+  // The bot reviews the Human asked for that this step's answers close are closed first, as finish closes them, so
+  // the trial reads the record the step leaves, never one that still owes them.
+  answerRequests(s);
+  const { fileableAtCap } = await import('./round-cap-filed.mjs');
+  const trial = fileableAtCap({ ...state, outcome: { ...(state.outcome ?? {}), status: 'round_limit', head, cap: cause } }, head);
+  // The review bot's verdict on the head, as the filing reads it: one no wait clears refuses the filing, so the fix
+  // route stays; one still pending keeps the stop, whose merge gate waits for it.
+  let blocked = trial.ok ? null : trial.why;
+  blocked ??= typeof s.consent?.botBlocks === 'function' ? s.consent.botBlocks(head) : 'the review bot\'s verdict cannot be read';
+  if (blocked) {
+    if (round) {
+      if (kept) round.cap = kept.cap;
+      else delete round.cap;
+    }
+    unfiledSplit(s, s.proportionSplit ?? { overflow: [], fix: [], unnamed: 0 }, blocked);
+    return finish(s, 'fix_required', extra);
+  }
+  const reading = s.proportionRead;
+  return finish(s, 'round_limit', {
+    ...extra,
+    proportion_stop: { raised: reading.raised, reasons: reading.reasons, overflow: s.proportionSplit.overflow },
+    cap: cause,
+  });
 }
 
 // A reviewer out of quota: the stop goes on the record for this head, and the Human is asked what replaces it, unless
@@ -460,6 +563,14 @@ function publishSummary(s, result, write) {
   return result;
 }
 
+// A `fix_required` reading with § Proportion raised, and the stop's split of the round's open work (proportionStop) read
+// on this step, carries it as `stop`: `overflow`, the ids the stop files once nothing else is open, and `fix`, the ids
+// the session fixes first, with `unnamed`, the open findings of no id it fixes too.
+function withStop(s, reading) {
+  if (!reading?.raised.length || !s.proportionSplit) return reading;
+  return { ...reading, stop: s.proportionSplit };
+}
+
 // `flows` is the list the result prints, when it holds more than the round keeps (capReached).
 function finish(s, status, extra, flows = extra.flows) {
   const { forge, repo, n, head, base, onPr, summary, state, plan, passes, resultFor, fallbacks, keptSignoffs, maxRounds, flowStatus, disputesOf, outsideClosed, approvalPath, approvals } = s;
@@ -467,7 +578,7 @@ function finish(s, status, extra, flows = extra.flows) {
   noteFindings(s, extra);
   // § Proportion's signals (lib/review/proportion.mjs), read after noteFindings, so this round's own findings are in
   // the history. Every `fix_required` round from round 2 on carries them; they change neither the status nor its exit.
-  const proportion = status === 'fix_required' ? proportionOf(s) : null;
+  const proportion = status === 'fix_required' ? withStop(s, proportionOf(s)) : null;
   // `round_kept`: a quiet push kept the round (lib/review/stages.mjs), the head it moved from and why.
   const result = { status, pr: n, repo, head, base, depth: plan.depth, round: state.rounds.length, ...(s.roundKept ? { round_kept: s.roundKept } : {}), max_rounds: maxRounds, engine: plan.engine, ...extra, ...(proportion ? { proportion } : {}), ...(flows ? { flows } : {}) };
   // A security mark this step set itself (an exec pass's findings, the plan note, the ids given late, each through the
@@ -573,7 +684,8 @@ export async function runReview(args, config, project, deps = {}) {
       const { offerLand } = await import('./extension.mjs');
       offerLand(result, offerWaiver(result, project, config, { ...(deps.forge ? { forge: deps.forge } : {}), ...(deps.gate ?? {}) }), repoFlag(project, result.repo));
     }
-    if (result.status === 'round_limit' && capStillOpen(result)) {
+    // A proportion stop is no bot round limit: it comes before the cap, the bot's or the plan's (proportion.mjs).
+    if (result.status === 'round_limit' && !result.proportion_stop && capStillOpen(result)) {
       const { recordSignal, roundLimitSignal } = await import('../lesson-signals.mjs');
       recordSignal(project, roundLimitSignal({ repo: result.repo, pr: result.pr, maxRounds: result.max_rounds, rounds: result.round, ...sessionIdentity(deps.env ?? process.env) }), { config });
     }

@@ -303,7 +303,7 @@ test('before execution OpenCode`s session and worktree tools are refused by name
     [own('opencode.session', 'search'), /`opencode_session_search`.*reserved for the Human/u],
     [own('opencode', 'worktree_create'), /`opencode_worktree_create`.*aidrian worktree new/u],
     [own('opencode', 'worktree_list'), /`opencode_worktree_list`.*git worktree list/u],
-    [own('opencode', 'worktree_remove'), /`opencode_worktree_remove`.*aidrian worktree cleanup/u],
+    [own('opencode', 'worktree_remove'), /`opencode_worktree_remove`.*`aidrian worktree cleanup plan --only <path>`.*`aidrian worktree cleanup execute --only <path>`.*delete decision/u],
   ];
   for (const [fields, reason] of expected) {
     for (const sessionID of ['ses_main', undefined]) {

@@ -1712,7 +1712,7 @@ An MCP server of another namespace that shares the spelling keeps its own routes
 | `opencode_session_move` | Refused as `move`, on its own path ([coordinated sessions](#coordinated-sessions-and-personal-settings)) |
 | `opencode_worktree_create` | Use `aidrian worktree new`, whose shell call the guards check |
 | `opencode_worktree_list` | Use `git worktree list` in the shell |
-| `opencode_worktree_remove` | Use `aidrian worktree cleanup` |
+| `opencode_worktree_remove` | Use `aidrian worktree cleanup plan --only <path>`, then `aidrian worktree cleanup execute --only <path>`: it removes the worktree unasked only when its pull request merged and its tree is clean, otherwise only on the Human's delete decision for that path, and `--only` leaves every other worktree and the state folder's drafts alone ([task worktrees](../project-folder.md#task-worktrees)) |
 
 Each is refused whoever calls it, a root session the Human attends included.
 The guards cannot tell a start the Human asked for from one the model chose, and a session such a call starts has no
@@ -3861,7 +3861,9 @@ replaced with `fetch()` inside Code Mode, so the leaf's mapping for it serves th
 - `opencode_worktree_*`: create, list, and remove a repository's worktrees; none moves the session into one, as `EnterWorktree` does.
   The adapter does not treat removal as a file edit, but OpenCode 2.6.6 uses the same `edit` permission
   for both. See [Limits](#limits) before approving a request.
-  With session guards on each is refused by name, with the aidrian or git command that does its job.
+  With session guards on each is refused by name, with the guarded command to use instead
+  ([the table](#opencodes-session-and-worktree-tools)); none of them is an equivalent of OpenCode's tool, since each
+  applies this plugin's own rules, such as the cleanup's delete decision for a worktree it cannot prove merged.
 - `opencode_models`: searches the models available to use.
 - `opencode_list_mcp_events`: the types of events an MCP server pushes, to trigger an automation with.
 - `opencode_artifact_*`: OpenCode's artifacts, behind its `artifacts` flag.

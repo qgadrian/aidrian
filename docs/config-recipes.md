@@ -359,8 +359,9 @@ produce it: what stays writable there is the own write of a main session the gua
 host.
 
 `false` is still the default there, and it is the compliant choice rather than a gap left open. With the checks on,
-every tool the bridge cannot identify is refused (`plugins/aidrian/opencode/bridge.mjs`), OpenCode's own
-`opencode_*`, `automation_*` and `generate_image` tools among them, so an install that gained the checks on an upgrade
+every tool the bridge cannot read by a standard name is refused (`plugins/aidrian/opencode/bridge.mjs`), OpenCode's own
+`opencode_*`, `automation_*` and `generate_image` tools among them: its session and worktree tools by name, the rest
+as unidentified. So an install that gained the checks on an upgrade
 nobody asked for would lose tools that worked. Native and MCP tools keep working and are guarded, in Code Mode as much
 as directly: the outer `execute` wrapper runs no route and each tool call its program makes is judged like any other
 call, while what a program does without a tool call, such as `fetch()`, reaches no hook, and the wrapper is refused

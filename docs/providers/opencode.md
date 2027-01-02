@@ -1647,9 +1647,11 @@ their installation paths. They save no hook payload, environment, `PATH` or sess
 ### Optional session guards
 
 The option defaults to `false` for two reasons. With the checks on, every tool whose standard name the bridge cannot
-read is refused before any route runs (the `unknown` refusal in `opencode/bridge.mjs`): this host's own tools, such as
+read is refused before any route runs (`opencode/bridge.mjs`): this host's own tools, such as
 `automation_create` and `generate_image`, an MCP tool with no `info`, and each tool of
-[this list](#built-in-tools-no-gate-names-by-a-standard-name), so an install that gained the checks on an upgrade
+[this list](#built-in-tools-no-gate-names-by-a-standard-name). Most are refused as `unknown`; OpenCode's session and
+worktree tools are refused by name as `reserved` ([the table](#opencodes-session-and-worktree-tools)), and a session
+move as `move`. So an install that gained the checks on an upgrade
 nobody asked for would lose tools that worked, while native and MCP tools keep working and get checked. Code Mode is no
 longer among them: the outer `execute` wrapper runs no route (`codeModeWrapper` in `lib/hosts/opencode-names.mjs`),
 and each tool call its program makes reaches the hooks itself and is judged as a direct call is
@@ -1699,8 +1701,9 @@ See [Limits](#limits).
 
 #### OpenCode's session and worktree tools
 
-With the checks on, each of these is refused before any route runs, traced `refuse` with status `reserved`, and
-the refusal names the tool and the guarded way to do its job (`ownToolRefusal`, in the leaf beside `standardToolName`).
+With the checks on, each of these is refused before any route runs. Each but `opencode_session_move` is traced
+`refuse` with status `reserved`, and its refusal names the tool and the guarded way to do its job; the session move
+keeps its own path and status `move` (`ownToolRefusal`, in the leaf beside `standardToolName`).
 A call is one of them only when its name and its `info` agree, as `tools.opencode.session.create` in Code Mode reaches
 the hook: `opencode_session_create`, with name `create` and namespace `opencode.session`.
 An MCP server of another namespace that shares the spelling keeps its own routes, as the move test shows for `move`.
@@ -4029,7 +4032,7 @@ attempted, so nothing registered after it can change what it says.
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk | The OpenCode hook, such as `execute.after`, or `missing` for a script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored. The `script` field is an optional attribution, not a measure of the loss: where the bridge can attribute the refusal to a named script it writes one row for each, and where it cannot it writes a single row with no `script`, which the hook in the status identifies. A scriptless row is never evidence that no script was lost, since the refused callback can be one that runs scripts. `test/opencode-bridge.test.mjs` holds rows of both shapes |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses the call, a root session's own as much as a subagent's |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `wrapper` (Code Mode's outer `execute`, before and after the call, whose program's own calls are each judged), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (child idle without `SubagentStop`, idle with unreadable ancestry even with guards on, or child end since only roots run `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
-| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `reserved` (one of [OpenCode's session and worktree tools](#opencodes-session-and-worktree-tools), by name), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a call whose script did not start, and that nothing else refused in words), or `codemode` (Code Mode's outer `execute` while `codemode_agents` or `full_codemode` is on in the registry's tool list, `OPENCODE_FLAGS`, or a config document's `experimental`, or while the tool list or a config document cannot be read ([Limits](#limits))) |
+| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `reserved` (one of [OpenCode's session and worktree tools](#opencodes-session-and-worktree-tools) other than `opencode_session_move`, by name), `move` (a session move, `opencode_session_move`), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a call whose script did not start, and that nothing else refused in words), or `codemode` (Code Mode's outer `execute` while `codemode_agents` or `full_codemode` is on in the registry's tool list, `OPENCODE_FLAGS`, or a config document's `experimental`, or while the tool list or a config document cannot be read ([Limits](#limits))) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
 - No `setup` line: OpenCode did not load the plugin, or the variable is not in its plugins' environment. Check the

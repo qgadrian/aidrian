@@ -323,14 +323,6 @@ test('before execution OpenCode`s session and worktree tools are refused by name
   assert.equal(calls.length, 0);
 });
 
-test('a direct MCP tool sharing a session tool`s spelling reaches its own permission route', async () => {
-  const route = preRoute({ matcher: '^mcp__opencode_session__create$', script: 'hook-agent-gates.mjs' });
-  const { context, calls } = await bridge({ events: BLOCKING, routes: routesFile('create-mcp.json', [route]) });
-  await context.hooks['execute.before'](beforeEvent({ tool: 'opencode_session_create', codemode: false,
-    info: { name: 'create', options: { namespace: 'opencode_session' } }, input: {} }));
-  assert.equal(calls.length, 1);
-});
-
 // What OpenCode 2.7.0 hands execute.before for Code Mode's own `execute` (scripts/opencode-codemode-proof.mjs).
 const WRAPPER_INFO = Object.freeze({ name: 'execute', description: 'Run JavaScript', options: {} });
 const wrapperEvent = (fields = {}) => beforeEvent({ tool: 'execute', codemode: false, info: WRAPPER_INFO, input: { code: 'return "x"' }, ...fields });

@@ -1703,7 +1703,7 @@ With the checks on, each of these is refused before any route runs, traced `refu
 the refusal names the tool and the guarded way to do its job (`ownToolRefusal`, in the leaf beside `standardToolName`).
 A call is one of them only when its name and its `info` agree, as `tools.opencode.session.create` in Code Mode reaches
 the hook: `opencode_session_create`, with name `create` and namespace `opencode.session`.
-An MCP server of another namespace that shares the spelling keeps its own routes.
+An MCP server of another namespace that shares the spelling keeps its own routes, as the move test shows for `move`.
 
 | Tool | Decision |
 | --- | --- |

@@ -1704,8 +1704,9 @@ See [Limits](#limits).
 With the checks on, each of these is refused before any route runs. Each but `opencode_session_move` is traced
 `refuse` with status `reserved`, and its refusal names the tool and the guarded way to do its job; the session move
 keeps its own path and status `move` (`ownToolRefusal`, in the leaf beside `standardToolName`).
-A call is one of them only when its name and its `info` agree, as `tools.opencode.session.create` in Code Mode reaches
+A call is refused as `reserved` only when its name and its `info` agree, as `tools.opencode.session.create` in Code Mode reaches
 the hook: `opencode_session_create`, with name `create` and namespace `opencode.session`.
+A call named `opencode_session_move` that has no standard name is refused as `move` by that name alone, with no such agreement.
 An MCP server of another namespace that shares the spelling keeps its own routes, as the move test shows for `move`.
 
 | Tool | Decision |

@@ -120,7 +120,7 @@ export async function run(probe, { launch = promisify(execFile), checkBase = che
       { cwd: dir, env, timeout: 45000 }).catch(error => stage(
       runStage({ started, ended: performance.now(), arrivals, answered, timedOut: error.killed === true }), () => { throw error; }));
     const read = (name) => readFileSync(path.join(dir, name), 'utf8');
-    const events = read('events').trim().split('\n').map(JSON.parse);
+    const events = stage('the recorded tool calls', () => read('events').trim().split('\n').map(JSON.parse));
     if (probe) return probe.verify(dir, events, read);
     console.log(JSON.stringify(verifyIdentity(events, read('root.id'), read('child.id')), null, 2));
   } finally {

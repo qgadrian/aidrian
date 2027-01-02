@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { CODEMODE_FLAG_REFUSAL } from '../plugins/aidrian/opencode/output.mjs';
-import { failureLine, verify, verifyFlagged } from '../scripts/opencode-codemode-proof.mjs';
+import { failureLine, main, verify, verifyFlagged } from '../scripts/opencode-codemode-proof.mjs';
 
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/opencode-codemode-proof.json', import.meta.url), 'utf8'));
 const run = () => structuredClone(recorded);
@@ -65,18 +65,21 @@ test('the verifier reads each refusal in its call`s own slot, not anywhere in th
 
 // A failed run prints its stage alone: neither a result that is no JSON nor one with a refusal out of its slot puts
 // what the tools returned into the line, though the parse error and the assertion diff both quote it.
-test('a failed verification prints its stage and none of the tools` output', () => {
+test('a failed verification prints its stage and none of the tools` output', async (t) => {
   const secret = 'tool-output-7f3a';
   const unparsed = run();
   unparsed.results[0].content = `[{"reserved":"${secret}`;
   const misplaced = run();
   misplaced.results[0].content = JSON.stringify(['x', secret, 'y', { reserved: secret }, {}, {}]);
+  const printed = t.mock.method(console, 'error', () => {});
+  // The command's own handler, over the probe's own verify: only the live launch is stood in for.
+  const lines = (rows) => rows.map((row) => JSON.stringify(row)).join('\n');
   for (const [name, changed] of Object.entries({ 'no JSON': unparsed, 'a refusal out of its slot': misplaced })) {
-    let error;
-    try { verify(changed); } catch (thrown) { error = thrown; }
-    assert.ok(error, `${name}: the verifier refused it`);
-    assert.equal(failureLine(error), 'Code Mode proof failed at the result the model saw.', name);
+    await main(async (probe) => { probe.calls(false, changed.results); return probe.verify('', changed.events, (file) => lines(file === 'trace' ? changed.trace : changed.received)); });
+    assert.equal(process.exitCode, 1, name);
+    assert.deepEqual(printed.mock.calls.at(-1).arguments, ['Code Mode proof failed at the result the model saw.'], name);
   }
+  process.exitCode = undefined;
   assert.doesNotMatch(String(failureLine(new Error(secret))), new RegExp(secret, 'u'), 'an error of no stage prints no message either');
 });
 

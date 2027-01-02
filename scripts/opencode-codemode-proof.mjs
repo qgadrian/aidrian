@@ -178,8 +178,8 @@ export function codemodeProbe(flag) {
     },
     verify(dir, events, read) {
       const lines = name => read(name).trim().split('\n').filter(Boolean).map(JSON.parse);
-      const trace = lines('trace').map(({ at, ...row }) => row);
-      const evidence = { events, results, received: lines('received'), trace };
+      const trace = stage('the recorded trace', () => lines('trace').map(({ at, ...row }) => row));
+      const evidence = { events, results, received: stage('the calls the server recorded', () => lines('received')), trace };
       if (flag) {
         const version = verifyFlagged(evidence, flag);
         flaggedRuns[flag] = evidence;
@@ -202,12 +202,13 @@ export const failureLine = (error) => `Code Mode proof failed at ${failedStage(e
 // The host's own launch with OPENCODE_FLAGS added to the environment the identity proof builds for it.
 const flagged = flag => (command, args, options) => promisify(execFile)(command, args, { ...options, env: { ...options.env, OPENCODE_FLAGS: flag } });
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// The command's whole run and its failure handler; `runProof` stands in for the live run in the test.
+export async function main(runProof = run) {
   try {
-    const version = await run(codemodeProbe());
+    const version = await runProof(codemodeProbe());
     console.log(`OpenCode ${version}: the Code Mode wrapper ran no route; inside it the tracker guard refused the first write, allowed the read and the retry, refused the session start and the worktree list by name and the unidentified model search; the server saw only the read and the retry.`);
     for (const flag of ['codemode_agents', 'full_codemode']) {
-      await run(codemodeProbe(flag), { launch: flagged(flag) });
+      await runProof(codemodeProbe(flag), { launch: flagged(flag) });
       console.log(`OpenCode ${version} with OPENCODE_FLAGS=${flag}: the bridge refused the wrapper, no inner call ran, and the server saw nothing.`);
     }
     if (process.argv.includes('--record')) {
@@ -219,3 +220,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exitCode = 1;
   }
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

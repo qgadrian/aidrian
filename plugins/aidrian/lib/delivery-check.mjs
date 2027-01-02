@@ -46,6 +46,13 @@ const DELIVERY_LINE = /(?<![\w./-])(?:wrote|written|created|saved|handoffs?|outp
 const ELIDED = /(?:^|\/)\.{3,}(?:\/|$)/u;
 // A path no agent writes a file at: one name right under the root, or a folder named like a .md or .json file.
 const NO_FILE = /^\/[^/]+$|\.(?:md|json)\//u;
+// Text a report quotes rather than says, whose paths it does not present: a code span with whitespace inside, such as
+// `cat > sub/new.md <<EOF`, a command or its output, where a path is an argument (a span that holds only a path has
+// none; spans pair left to right); and a path in single quotes, such as a test's `actual 'folder/config.json'`, a value.
+const CODE_SPAN = /`[^`\n]*`/gu;
+const SINGLE_QUOTED = /'[^'\s]+'/gu;
+const blank = (text) => ' '.repeat(text.length);
+const quotedOut = (line) => line.replace(CODE_SPAN, (span) => (/\s/u.test(span) ? blank(span) : span)).replace(SINGLE_QUOTED, blank);
 // This plugin's folder: lib/ is one below it.
 const PLUGIN_FOLDER = path.resolve(import.meta.dirname, '..');
 
@@ -282,13 +289,17 @@ export function handoffRecord(report) {
 }
 
 // The .md and .json paths a message presents as delivered, once each, at most CLAIMED_PATHS. A path on any other line
-// is a mention, such as "docs/old.md does not exist", and is never checked; nor is a path shortened with `...` or `…`,
-// nor one that is no file an agent writes: a name right under the root, `/openapi.json`, is a service's route, and one
-// with a .md or .json folder, `base.json/local.json`, is a list of file names joined by slashes.
+// is a mention, such as "docs/old.md does not exist", and is never checked; nor is one the line quotes (quotedOut), as
+// in `cat > sub/new.md <<EOF` or 'folder/config.json', nor a path shortened with `...` or `…`, nor one that is no file
+// an agent writes: a name right under the root, `/openapi.json`, is a service's route, one with a .md or .json folder,
+// `base.json/local.json`, is a list of file names joined by slashes. A path that climbs with `..`, `made/../new.md`,
+// is read like any other: a report that presents one as written is checked, resolved, wherever it stands on the line.
+// The delivery word is read on the whole line, quotes included. A line read sentence by sentence lost real claims,
+// "HAL9K wrote the handoff. It is at <path>.", so a delivery word elsewhere on the line still counts.
 export function claimedPaths(message) {
   if (typeof message !== 'string') return [];
   const lines = message.split('\n').filter((line) => DELIVERY_LINE.test(line));
-  const claims = lines.flatMap((line) => [...line.matchAll(CLAIM)].map((match) => match[1].replace(/[.]+$/u, '')));
+  const claims = lines.flatMap((line) => [...quotedOut(line).matchAll(CLAIM)].map((match) => match[1].replace(/[.]+$/u, '')));
   return [...new Set(claims.filter((claim) => !ELIDED.test(claim) && !NO_FILE.test(claim)))].slice(0, CLAIMED_PATHS);
 }
 

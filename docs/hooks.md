@@ -2710,6 +2710,14 @@ A path shortened with `...` or `…`, such as `.../review/x.json`, cannot be che
 Nor is the tail of a glob, such as `kills/x.md` in `.claude/[!{}]kills/x.md`, nor a path no agent writes a file at:
 one name right under the root, such as a service's `/openapi.json` route, or a folder named like a `.md` or `.json` file,
 such as the list of names `.aidrian.json/.aidrian.local.json/config.json` a grep's include filter joins with slashes.
+A path that climbs with `..`, such as `docs/../out/x.json`, is read like any other and checked resolved, as `out/x.json`,
+so a report that quotes one that does not exist as an example, bare or in a code span that holds only the path,
+is sent back once.
+Nor is a path the line quotes rather than presents: one inside a code span with whitespace in it,
+a command or its output such as `` `cat > sub/new.md <<EOF` ``, or one in single quotes, a value such as a test's
+`actual 'folder/config.json'`. A code span that holds only the path, `` `docs/new.md` ``, is still a claim.
+The delivery word still counts anywhere on the line, quotes included: read sentence by sentence, the check lost
+real claims such as "wrote the handoff. It is at `<path>`."
 
 An agent the host runs for itself delivers nothing, so its stop is never checked: no send-back, no lesson, and one
 [`side_stop`](dispatch-log.md#side_stop-when-an-agent-the-host-runs-for-itself-ends) row instead of a `stop` row.

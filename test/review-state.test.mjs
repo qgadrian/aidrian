@@ -1912,6 +1912,7 @@ test('a clean merge onto a head a step reviewed before the record kept its setti
 test('a record an attest wrote before any step restarts nothing: the first step judges what it holds (#257)', async (t) => {
   // process-proof: the step reads the base tip's committed config.json through git, over a real reviewed head.
   const r = runRepo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  // process-proof: the attest names the real head commit, whose result the first step must reuse rather than drop.
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:codex-local', head: r.git('rev-parse', 'HEAD'), reviewer: 'codex-local', findings: 0, fixed: 0 });
   let runs = 0;
   const result = await r.step({ exec: async () => (runs += 1, runClean()) });

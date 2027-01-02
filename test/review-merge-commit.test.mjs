@@ -409,6 +409,7 @@ test('a clean merge that edits a flow\'s invariants doc reviews the merge head; 
     const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'docs/flows/app.md': doc } });
     // The flow's agent pass has no result yet: the record says the head was reviewed, as a received outcome, under the
     // review settings main holds, as the step that recorded it kept them (run.mjs settingsRestart).
+    // process-proof: the settings are read from main's real tip commit, as the step reads the base it plans under.
     writeLocalState(r.project(), { ...noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: r.first }), settingsSeen: { ...plannedSettings(r.project(), r.git('rev-parse', 'main'), 'main'), at: '2026-11-03T14:00:00.000Z' } });
     return r;
   };

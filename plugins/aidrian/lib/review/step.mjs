@@ -16,7 +16,7 @@ import { buildPlan, classify, DEPTHS, detectFlows, HARNESS_FLOW, mergePlans, mer
 import { flowsFloor, policyFilesLifted } from './merge-trust.mjs';
 import { botCommentsOf, BUILT_IN, confinedReason, resolveEngine, reviewerMap, satisfies } from './reviewers.mjs';
 import { buildHistory, closingSwitch, extensionLogger, stopConsent, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
-import { heldMessage, noteLocalOutcome, plannedElsewhere, publishState, readLocalState, readRecord, recordFile, sameCommit, startOver, summaryToEdit } from './state.mjs';
+import { heldMessage, keepPlannedUnder, noteLocalOutcome, plannedElsewhere, publishState, readLocalState, readRecord, recordFile, sameCommit, startOver, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { repoFlag } from '../remotes.mjs';
 import { isFindingId, MAX_COUNTER, notedPlan, recordFindings, scopeFindings } from './findings.mjs';
@@ -252,8 +252,11 @@ export async function prepareStep(s) {
   let state = record.state;
   // A record whose last outcome was planned under other review settings than the base holds now, or a decided one that
   // names none, starts over (state.mjs plannedElsewhere, startOver): the step reviews the change as a new review, on
-  // another first round, and reuses, carries, and certifies nothing judged under the old settings.
+  // another first round, and reuses, carries, and certifies nothing judged under the old settings. Then every result and
+  // quota stop recorded under other settings, or none, as a dispatch from before the start over attested late, goes
+  // (state.mjs keepPlannedUnder), what it held for the Human kept.
   if (plannedElsewhere(state.outcome, s.settings)) startOver(state);
+  if (s.settings) keepPlannedUnder(state, s.settings.digest);
   // The record is floored before any id is minted: `aidrian pr attest` mints only into a floored record. Where the
   // record is posted, the floor is the highest id among the members' markers (R4); a read of them that failed before
   // the record's first id floors nothing, so neither this step nor attest mints one.

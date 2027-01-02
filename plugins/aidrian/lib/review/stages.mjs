@@ -14,7 +14,7 @@ import { CUTTABLE, dedupe } from './split.mjs';
 import { approveLine } from './approvals.mjs';
 import { HARNESS_FLOW } from './plan.mjs';
 import * as quota from './quota.mjs';
-import { captureKeys } from './visual.mjs';
+import { captureKeys, capturedUnder } from './visual.mjs';
 import { inBaseWorktree } from './base-worktree.mjs';
 import { captureAndAttach, closingRange, dispatchFor, listedFor, passInput, planPasses } from './dispatch.mjs';
 import { refusedAtHead } from './in-force.mjs';
@@ -56,6 +56,9 @@ export async function runStages(s) {
   // A stop after the proportion stop passed a stage on (run.mjs proportionStop) lists that stage's open work first, so
   // nothing it found is dropped from the round or the result.
   const carried = (extra) => (s.overflow?.length ? { ...extra, open: [...s.overflow, ...(extra.open ?? [])] } : extra);
+  // The review settings every result and dispatch note this step records was planned under (step.mjs prepareStep), which
+  // a later step reuses it under alone (state.mjs keepPlannedUnder).
+  const planned = s.settings?.digest ? { settings: s.settings.digest } : {};
   const current = state.rounds.at(-1);
   // A head that only caught up with the base at the cap (step.mjs `catchUp`) runs no pass: the cap carries to it.
   if (s.catchUp && state.rounds.length >= maxRounds) return capReached({ max_rounds: maxRounds });
@@ -135,7 +138,7 @@ export async function runStages(s) {
     return { marker: markerFor({ pr: n, repo, head, reviewer: 'code-reviewer', findings, fixed: findings - open }) };
   };
   const wait = awaitBot ?? (await import('../pr-await-review.mjs')).awaitReview;
-  const botWait = (extra) => wait({ pr: String(n), repo, head, request: true, reviewer: config.github.reviewer, timeoutSec: opts.timeoutSec ?? 840, intervalSec: 60, maxRounds, keepRecordedCap: keepsRecordedCap(env, opts.maxRounds !== undefined), validHead: head, grantFloor, ...extra }, { gate });
+  const botWait = (extra) => wait({ pr: String(n), repo, head, request: true, reviewer: config.github.reviewer, timeoutSec: opts.timeoutSec ?? 840, intervalSec: 60, maxRounds, keepRecordedCap: keepsRecordedCap(env, opts.maxRounds !== undefined), validHead: head, grantFloor, notBefore: state.startedOver ?? null, ...extra }, { gate });
   const headMoved = (bot) => finish('incomplete', { reason: `the pull request moved to ${String(bot.head_sha).slice(0, 7)} before the request on an extra round: run the step again, which reads the grant on the new head`, retry_recommended: true });
   // The bot's answer for this head, recorded as its pass's result. A 👍, or the clean comment it answers a draft with
   // (pr-await-review.mjs latestBotSignal `clean`), leaves nothing open; any other answer holds at least one finding.
@@ -152,7 +155,7 @@ export async function runStages(s) {
     const settled = clean && bot.signal?.settled_finding === true;
     const threadsOpen = holds && bot.signal?.threads_open === true;
     const signal = { kind: bot.signal?.kind ?? null, review_id: bot.signal?.review_id ?? null, ...(holds ? { holds_finding: true } : {}), ...(threadsOpen ? { threads_open: true } : {}), ...(settled ? { settled_finding: true } : {}) };
-    state.passes[pass.id] = { head, reviewer: pass.reviewer, findings: open, open, ...(floor ? { floor: true } : {}), bot: signal, at: new Date().toISOString() };
+    state.passes[pass.id] = { head, reviewer: pass.reviewer, findings: open, open, ...(floor ? { floor: true } : {}), bot: signal, at: new Date().toISOString(), ...planned };
     recorded = true;
     reread.delete(pass.id);
   };
@@ -251,7 +254,7 @@ export async function runStages(s) {
           recordFindings(state, pass.id, {
             head, exec: true, reviewer: pass.reviewer, seconds, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, findings: list.length + ruled.length, open: list.filter(blocks).length, list, verdicts: outcome.verdicts,
             ...(ruled.length ? { ruled } : {}), ...(carried.length ? { carried } : {}),
-            ...(pass.role ? { contracts: outcome.contracts ?? [], cross_notes: outcome.cross_notes ?? [] } : {}), dropped: outcome.dropped,
+            ...(pass.role ? { contracts: outcome.contracts ?? [], cross_notes: outcome.cross_notes ?? [] } : {}), dropped: outcome.dropped, ...planned,
           }, { mint: state.floored === true, securityPass, paths: s.paths.at(head), listed: listed.get(pass.id), plan: planPasses(plan), stage: stage.name, reviewer: pass.reviewer, range: closingRange(root, s.base), changed: s.ownPaths });
           recorded = true;
         }
@@ -299,12 +302,12 @@ export async function runStages(s) {
       const agents = pending.filter((pass) => map[pass.reviewer]?.kind === 'agent' || pass.kind === 'agent');
       if (agents.length) {
         recorded = true;
-        if (visualEntries.length && agents.some(isVisual) && s.manifest?.status !== 'captured') await captureAndAttach(s);
+        if (visualEntries.length && agents.some(isVisual) && !capturedUnder(s.manifest, s.settings?.digest)) await captureAndAttach(s);
         // What each dispatched pass covers, so its attest records the same files, its stage and whether the head's plan
         // requires the security reviewer for it, which its attest's findings take, the delta base its input named, and
         // the ids it listed, the only ids a finding it returns may take (findings.mjs recordFindings).
         const dispatch = agents.map((pass) => dispatchFor(s, pass, stage));
-        state.dispatched = { ...(state.dispatched ?? {}), ...Object.fromEntries(agents.map((pass, i) => [pass.id, { head, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, stage: stage.name, security: state.planNote?.passes?.[pass.id]?.security === true, base: dispatch[i].base, listed: listedFor(s, pass) }])) };
+        state.dispatched = { ...(state.dispatched ?? {}), ...Object.fromEntries(agents.map((pass, i) => [pass.id, { head, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, stage: stage.name, security: state.planNote?.passes?.[pass.id]?.security === true, base: dispatch[i].base, listed: listedFor(s, pass), ...planned }])) };
         return finish('dispatch', { stage: stage.name, dispatch });
       }
     }

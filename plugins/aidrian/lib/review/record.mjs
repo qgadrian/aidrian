@@ -15,7 +15,7 @@ import { recordHumanSignoff, signoffCompanion } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
 import * as quota from './quota.mjs';
 import { countedFor } from './settled-bot.mjs';
-import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, SHA_FULL, unchangedReview, writeLocalState } from './state.mjs';
+import { FINISHED, heldMessage, isSettings, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, SHA_FULL, unchangedReview, writeLocalState } from './state.mjs';
 
 // The record to change, as readRecord gives it: the newer of this machine's and the one in the pull request's
 // comments (`remote`, as remoteState read them), so a write never builds on a stale copy. A held comment newer than
@@ -73,12 +73,20 @@ export function remoteState(repo, pr, forge = forgeFor(undefined), config = null
 // fixed, ends one (lib/review/settled.mjs). A finding that holds the merge for the Human stays in `carried` too
 // (findings.mjs recordFindings), until a listing as fixed by its id releases it, or is refused whole (holds.mjs).
 // The read and the write share one call's git facts (lib/git.mjs withGitFacts): each folder's roots, prefix, and remotes.
+// The result keeps the review settings its dispatch was planned under (`settings` on the dispatch note, stages.mjs), or,
+// for a pass no step dispatched, such as the bot's or an engine's, the ones the record's outcome names; the step reuses
+// it under those alone (state.mjs keepPlannedUnder). `settings`, the digest the dispatch printed in its record command
+// (dispatch.mjs dispatchFor `--settings`), must be the note's: an attest of a dispatch from before the review started
+// over, or from before the base changed its review settings, records nothing.
 export function recordPass(project, args) {
   return withGitFacts(() => writePass(project, args));
 }
 
-function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, accepted = 0, verdictsText = null, findingsText = null, remote = null, reading = undefined }) {
+function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, accepted = 0, verdictsText = null, findingsText = null, remote = null, reading = undefined, settings = null }) {
   const state = current(project, pr, repo, remote, reading);
+  const dispatched = isObject(state.dispatched?.[pass]) ? state.dispatched[pass] : null;
+  const noted = typeof dispatched?.settings === 'string' ? dispatched.settings : null;
+  if (settings !== null && settings !== noted) throw new Error(`pass ${pass} was dispatched under other review settings than the review of #${pr} plans under now, or before that review started over, so this result counts for nothing and nothing was recorded. Run \`aidrian pr review ${pr}\`, and record the pass with the command its new dispatch prints`);
   const support = completedRulingSupport(state);
   const unmoved = support.size ? completedDecisionUnmoved(state) : () => {};
   // The record's round count, as the step reads an exec reviewer's findings (stages.mjs): a quiet push keeps it. A head
@@ -95,7 +103,8 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
     const strings = (list) => (Array.isArray(list) ? list.filter((each) => typeof each === 'string').slice(0, 50) : []);
     if (raw && !Array.isArray(raw)) report = { contracts: strings(raw.contracts), cross_notes: strings(raw.cross_notes) };
   } catch {}
-  const note = isObject(state.dispatched?.[pass]) ? state.dispatched[pass] : null;
+  const note = dispatched;
+  const planned = note ? noted : isSettings(state.outcome?.settings) ? state.outcome.settings.digest : null;
   const released = releaseHolds(state, pass, head, itemized?.list ?? [], note?.listed);
   const before = state.passes[pass];
   // A release ends one finding, not the review of the head: what the pass judged there stays when the attest brings no
@@ -117,7 +126,7 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   // `of` keeps the commit the bot answered on once the attest names a later head.
   const answered = standing ? { bot: sameCommit(before.head, head) ? before.bot : { of: before.head, ...before.bot } } : {};
   const files = note?.files ?? null;
-  const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings, ...answered };
+  const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings, ...answered, ...(planned ? { settings: planned } : {}) };
   // Ids come from the one function that writes them (findings.mjs recordFindings). Attest mints one only into a record a
   // step has floored, for a pass that step dispatched: elsewhere a finding keeps the id of its match in the pass's prior
   // list, and the rest wait for the next step. A returned id counts only among the ids the dispatch note says the pass's
@@ -160,14 +169,14 @@ function reopenOutcome(state, support) {
   const holding = ids.filter((id) => passes[id]?.open > 0);
   if (holding.length) {
     const reason = `${holding.join(', ')} ${holding.length === 1 ? 'holds a finding' : 'hold findings'} that block${holding.length === 1 ? 's' : ''}, recorded after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
-    noteOutcome(state, { status: 'incomplete', head: outcome.head, reason, settings: outcome.settings });
+    noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
     return;
   }
   for (const id of ids) {
     for (const verdict of listOf(passes[id]?.verdicts)) {
       if (verdict?.verdict !== 'violated' || completedRulingAnswers(state, { head: outcome.head, flow: verdict.flow, invariant: verdict.invariant }, support)) continue;
       const reason = `${id} reports flow ${verdict.flow}, invariant ${verdict.invariant} violated after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
-      noteOutcome(state, { status: 'incomplete', head: outcome.head, reason, settings: outcome.settings });
+      noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
       return;
     }
   }

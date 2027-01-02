@@ -11,7 +11,7 @@ import test from 'node:test';
 
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { checkReview } from '../plugins/aidrian/lib/review/config.mjs';
-import { captureDir, captureKeys, captureVisual, capturesBody, ingestCaptures, readManifest, uploadCaptures, visualInput, visualMatrix } from '../plugins/aidrian/lib/review/visual.mjs';
+import { captureDir, captureKeys, capturedUnder, captureVisual, capturesBody, ingestCaptures, readManifest, uploadCaptures, visualInput, visualMatrix } from '../plugins/aidrian/lib/review/visual.mjs';
 import { runIngest } from '../plugins/aidrian/lib/review-gate.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/lib/cli.mjs');
@@ -335,4 +335,18 @@ test('aidrian pr with no action prints a usage that names ingest', (t) => {
   const { status, stderr } = spawnSync(process.execPath, [CLI, 'pr'], { cwd: p.dir, encoding: 'utf8' });
   assert.equal(status, 1);
   assert.match(stderr, /aidrian pr ingest PR --head SHA --source TEXT \[--repo OWNER\/NAME\] \[--check\] FILE\.\.\./u);
+});
+
+test('a captured manifest is reused only under the review settings it was captured under: a settings change captures the head again (#257)', async (t) => {
+  const p = project(t);
+  const [before, after] = ['a', 'b'].map((digit) => digit.repeat(64));
+  const captured = await captureVisual({ project: p.project, pr: 7, head: HEAD, visual, entries, baseUrl: 'http://localhost:3000', env: {}, withBase: base, spawn: fakeAdapter, settings: before });
+  assert.deepEqual([captured.status, captured.settings], ['captured', before]);
+  const same = await captureVisual({ project: p.project, pr: 7, head: HEAD, visual, entries, baseUrl: 'http://localhost:3000', env: {}, withBase: base, spawn: () => assert.fail('captured twice'), settings: before });
+  assert.deepEqual(same, captured, 'the same settings reuse the capture');
+  let ran = 0;
+  const again = await captureVisual({ project: p.project, pr: 7, head: HEAD, visual, entries, baseUrl: 'http://localhost:3000', env: {}, withBase: base, spawn: (...args) => (ran += 1, fakeAdapter(...args)), settings: after });
+  assert.deepEqual([ran, again.settings], [1, after], 'other settings, such as a viewport the base added, capture again');
+  assert.equal(capturedUnder(again, after), true);
+  assert.equal(capturedUnder(again, before), false, 'which the step reads before it reuses the manifest (stages.mjs)');
 });

@@ -386,7 +386,7 @@ async function proportionCap(s, extra) {
 // the plan requires an independent model, which no fallback gives.
 function quotaStop(s, pass, stage, reason, extra = {}) {
   const { opts, state, head, plan, passes, map, n } = s;
-  const stop = quota.recordStop(state, { head, stage, pass, reason });
+  const stop = quota.recordStop(state, { head, stage, pass, reason, settings: s.settings?.digest ?? null });
   const refused = quota.refusal(plan, stop, passes, map);
   return finish(s, 'blocked_quota', { reason, pass: pass.id, ...extra, ...(refused ? { fallback_refused: refused } : quota.question({ pr: n, stop, withBot: opts.withBot, repo: s.repo, repoArg: s.repoArg ?? '' })) });
 }

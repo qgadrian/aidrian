@@ -45,7 +45,7 @@ export const UNREAD_NOTE = "only a member's captures comment could be edited, be
 export async function captureAndAttach(s) {
   const { project, config, forge, image, captureSpawn, root, cleanEnv, repo, n, head, baseTip, onPr, comments, state, visual, visualEntries } = s;
   const manifest = await captureVisual({
-    project, pr: n, head, visual, entries: visualEntries, baseUrl: config.reviewVisual?.baseUrl ?? null, env: cleanEnv,
+    project, pr: n, head, visual, entries: visualEntries, baseUrl: config.reviewVisual?.baseUrl ?? null, env: cleanEnv, settings: s.settings?.digest ?? null,
     // A base checkout only when a hook runs: a public capture on a set base URL needs none.
     withBase: (use) => ((visual.preview && !config.reviewVisual?.baseUrl) || signedVariants(visual, visualEntries).length
       ? inBaseWorktree(root, baseTip, (tree) => use(async (command, input) => runHook(tree, command, input, cleanEnv)))
@@ -340,7 +340,9 @@ export const FILE_PREFIX = 100;
 // A project run's issue session (`issue`, sessionIssue) writes in `tmp/` only what is named for its issue
 // (unattended-write.mjs issueWork), so its folder leads with `@` and the issue key: `@<key>-review-<N>-<owner>--<name>`.
 // No issue key starts with `@`, so no session's scratch shares that name, and cleanup removes the folder whole (drafts.mjs).
-export function findingsFile(project, n, passId, repo = null, issue = null) {
+// `settings`, the digest of the review settings the pass is dispatched under, adds its first 12 hex digits, so a dispatch
+// from before the base changed them never writes the file the new one's attest reads.
+export function findingsFile(project, n, passId, repo = null, issue = null, settings = null) {
   const lead = typeof issue === 'string' && ISSUE_TAG.test(issue) ? `@${issue.toLowerCase()}-` : '';
   const dir = path.join(stateDir(project), 'tmp', `${lead}review-${n}${repoKey(repo)}`);
   try {
@@ -348,7 +350,8 @@ export function findingsFile(project, n, passId, repo = null, issue = null) {
   } catch {}
   const id = String(passId);
   const tag = createHash('sha256').update(id).digest('hex').slice(0, 8);
-  return path.join(dir, `${id.replace(/[^\w.-]/gu, '-').slice(0, FILE_PREFIX)}-${tag}.findings.json`);
+  const planned = typeof settings === 'string' ? `-${settings.slice(0, 12)}` : '';
+  return path.join(dir, `${id.replace(/[^\w.-]/gu, '-').slice(0, FILE_PREFIX)}-${tag}${planned}.findings.json`);
 }
 
 // The issue key of the project run's issue session this command runs in (unattended-mark.mjs issueHeld), else null.
@@ -370,7 +373,8 @@ export const pinnedBrief = (head) => `Read the code at commit ${head}, \`git sho
 export function dispatchFor(s, pass, stage) {
   const { root, n, head, map, isVisual } = s;
   const input = passInput(s, pass, stage);
-  const file = findingsFile(s.project, n, pass.id, s.repo, sessionIssue(s.env ?? process.env));
+  const settings = s.settings?.digest ?? null;
+  const file = findingsFile(s.project, n, pass.id, s.repo, sessionIssue(s.env ?? process.env), settings);
   const prefix = showPrefix(root);
   const briefs = [
     pinnedBrief(head),
@@ -399,7 +403,9 @@ export function dispatchFor(s, pass, stage) {
     // release dispatched.
     // The findings file is the one path the command carries, as one shell argument: a state folder may hold a space
     // or a quote. The pass id and the reviewer are names of the config's name format, and `<file.json>` a placeholder.
-    record: `aidrian pr attest ${n} --pass ${pass.id} --head ${head} --reviewer ${pass.reviewer} --findings-file ${shellQuote(file)}${input.flows.length ? ' --verdicts -' : ''}`,
+    // `--settings` is the digest of the review settings it is dispatched under: its attest answers this dispatch alone
+    // (record.mjs recordPass).
+    record: `aidrian pr attest ${n} --pass ${pass.id} --head ${head} --reviewer ${pass.reviewer} --findings-file ${shellQuote(file)}${settings ? ` --settings ${settings}` : ''}${input.flows.length ? ' --verdicts -' : ''}`,
   };
 }
 

@@ -39,10 +39,12 @@ export const signoffCommand = (pr, stop, repoArg = '') => `aidrian pr signoff ${
 // The stop of `pass`'s reviewer in `stage` on `head`, put on the record in place of an earlier one for the same head,
 // stage, and reviewer: another reviewer's stop in the stage, and the choice made for it, stay. Every pass of that
 // reviewer in the stage stops with it, the slices and the cross pass of a split included.
-export function recordStop(state, { head, stage, pass, reason }) {
+// `settings` is the digest of the review settings the step plans under (step.mjs prepareStep), which the choice and the
+// stage sign-off on the stop count under alone (state.mjs keepPlannedUnder).
+export function recordStop(state, { head, stage, pass, reason, settings = null }) {
   const stop = {
     head, stage: stage.name, reviewer: pass.reviewer, passes: stage.passes.filter((each) => each.reviewer === pass.reviewer).map((each) => each.id),
-    reason: String(reason ?? '').replace(/\s+/gu, ' ').slice(0, 300), at: new Date().toISOString(), choice: null,
+    reason: String(reason ?? '').replace(/\s+/gu, ' ').slice(0, 300), at: new Date().toISOString(), choice: null, ...(settings ? { settings } : {}),
   };
   const same = (each) => each.head === head && each.stage === stop.stage && each.reviewer === stop.reviewer;
   state.quotaStops = [...(state.quotaStops ?? []).filter((each) => !same(each)), stop].slice(-STOPS_KEPT);

@@ -1418,3 +1418,38 @@ test('an account that changed while the login was read is never sent for, and no
   assert.equal(existsSync(usageFile(f.key, f.home)), false);
   assert.equal(existsSync(usageFile(signIn(profile, OTHER_ACCOUNT), f.home)), false);
 });
+
+// The opt-out is written once, under its own heading in the OpenCode guide, and every other mention points there. Each
+// copy of it that was restated elsewhere drifted from the code one review round after another, so a restatement now
+// fails here rather than in review, and the one paragraph has to keep naming each thing that has to stop.
+const OPT_OUT_ANCHOR = '#turning-the-claude-reading-off';
+const OPT_OUT = [
+  /`claudeLimits: false`?[^.]*?\b(stops?|avoids?|turns?|takes|removes|keeps?)\b/,
+  /only with `claudeLimits`/,
+  /no `refresh` run by hand/,
+  /not running `refresh` by hand/,
+];
+const sentences = (text) => text.split(/\n\s*\n/).flatMap((block) => block.replace(/\s*\n\s*/g, ' ').split(/(?<=\.)\s+/));
+
+test('the Claude reading opt-out is stated once in the OpenCode guide, and every other mention links to it', () => {
+  const root = join(import.meta.dirname, '..');
+  const guide = readFileSync(join(root, 'docs/providers/opencode.md'), 'utf8');
+  const heading = '#### Turning the Claude reading off\n';
+  const start = guide.indexOf(heading);
+  assert.notEqual(start, -1, 'the guide has the opt-out heading');
+  const next = guide.slice(start + heading.length).search(/^#{1,4} /m);
+  assert.notEqual(next, -1, 'a heading follows the opt-out paragraph');
+  const canonical = guide.slice(start + heading.length, start + heading.length + next);
+  for (const needed of ['stops the cockpit starting new refreshes', 'does not cancel a refresh already running', 'run by hand', 'on a schedule such as a timer or cron', 'no refresh still running', 'saved login', 'nor spend a reply', 'aidrian\'s share']) {
+    assert.ok(canonical.replace(/\s+/g, ' ').includes(needed), `the opt-out paragraph names: ${needed}`);
+  }
+  const outside = {
+    'docs/providers/opencode.md': guide.slice(0, start) + guide.slice(start + heading.length + next),
+    'plugins/aidrian-claude-mod/README.md': readFileSync(join(root, 'plugins/aidrian-claude-mod/README.md'), 'utf8'),
+  };
+  const restated = Object.entries(outside).flatMap(([name, text]) => sentences(text)
+    .filter((sentence) => OPT_OUT.some((pattern) => pattern.test(sentence)) && !sentence.includes(OPT_OUT_ANCHOR))
+    .map((sentence) => `${name}: ${sentence}`));
+  assert.deepEqual(restated, [], 'an opt-out stated outside its paragraph links to it instead');
+  assert.ok(outside['plugins/aidrian-claude-mod/README.md'].includes(`../../docs/providers/opencode.md${OPT_OUT_ANCHOR}`), 'the mod README links to the paragraph');
+});

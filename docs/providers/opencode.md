@@ -2097,7 +2097,8 @@ In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cock
 `options` alongside `binary`. This example pins three providers, hides empty usage labels, and turns on
 `claudeLimits`, the one setting here that reads an account and can spend: with it the cockpit reads the Claude
 account's usage itself when the row has aged out, free, with Claude Code's own saved login, and spends one short
-reply only when that read cannot answer. Leave that line out to keep every reading mirrored from another client.
+reply only when that read cannot answer. Leave that line out to keep every reading mirrored from another client;
+[Turning the Claude reading off](#turning-the-claude-reading-off) says what else has to stop.
 
 ```json
 {
@@ -2151,9 +2152,9 @@ Subscription meters are independent of the Context meter:
   It is off by default because the direct read uses Claude Code's stored login: aidrian reads the keychain
   item `Claude Code-credentials` (or a profile's own hashed item, or `.credentials.json` where there is no
   keychain) and sends its access token to `api.anthropic.com`, naming itself `aidrian` and never presenting
-  as Claude Code. Turn it on knowing that; `claudeLimits: false` stops the cockpit's read and reply, and a
-  `refresh` run by hand or on a schedule still runs until it stops too. The
-  fallback needs the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md) installed with its own
+  as Claude Code. Turn it on knowing that; [Turning the Claude reading off](#turning-the-claude-reading-off)
+  says what stops it.
+  The fallback needs the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md) installed with its own
   `shareLimits` on, since that mod is what publishes a measurement; without it a reply is spent and writes
   nothing. The poll asks only when there is no reading or the one there has reached the same ten-minute line
   the row is dated by, the command itself refuses to read or spend on a reading that is already fresh, and the
@@ -2244,7 +2245,8 @@ differ from the selected model.
 ### The shared Claude reading
 
 OpenCode itself reads no Anthropic account, and no Claude Code session it starts takes a reading either;
-aidrian's refresh below reads one only with `claudeLimits` or when run by hand. OpenCode's
+aidrian's refresh below reads one only when `claudeLimits` has the cockpit start it, or when it is run by hand or
+on a schedule ([Turning the Claude reading off](#turning-the-claude-reading-off)). OpenCode's
 `claude-agent` provider starts Claude Code with `settingSources: []` and `settings: { disableAllHooks: true }`,
 passed on as `--setting-sources=`: the user settings that enable the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
 are never read, and every hook is off, so the `session.measure` hook that holds a measurement never runs.
@@ -2256,7 +2258,7 @@ Verified on OpenCode 2.6.7 and Claude Code 2.1.358: `claude -p --setting-sources
 and `claude -p --setting-sources user` writes one, on the same machine with the same installed mod.
 
 To keep the row current while the work happens in OpenCode, let the cockpit take the reading itself with
-`claudeLimits: true` above, or take one by hand from outside such a session:
+`claudeLimits: true` above, or take one by hand from outside such a session, as in this run by hand:
 
 ```sh
 aidrian limits show                      # the reading on disk, and its age
@@ -2282,8 +2284,9 @@ reply, a `NO_PROXY` there lifts one the shell set, and an empty value there canc
 is there and cannot be read may set one, so it sends nothing at all.
 On a machine where Claude Code runs under managed settings nothing runs: no login is read, nothing is sent,
 and no reply is spent, since managed settings can set a proxy or a login this does not read. The refresh
-answers `unavailable`, and `claudeLimits: false` stops the cockpit asking. Managed means any of these is there, or
-cannot be looked for:
+answers `unavailable` each time it is asked; [Turning the Claude reading off](#turning-the-claude-reading-off)
+stops the asking.
+Managed means any of these is there, or cannot be looked for:
 `managed-settings.json` or the `managed-settings.d/` folder in `/Library/Application Support/ClaudeCode/` on
 macOS, `/etc/claude-code/` on Linux and WSL, or `C:\Program Files\ClaudeCode\` on Windows, or on macOS the
 managed preferences of the `com.anthropic.claudecode` domain, `/Library/Managed Preferences/com.anthropic.claudecode.plist`
@@ -2293,11 +2296,15 @@ None of them is read, only looked for; the per-user folder is the OS user's, not
 not detected, a named gap: server-managed settings, fetched from claude.ai and cached in the profile's
 `remote-settings.json`; the Windows registry policies; and, under WSL, Windows managed settings that Claude
 Code inherits. A machine managed only through them still gets the direct read and the fallback reply, and a
-proxy or login they set is not seen; `claudeLimits: false`, with no `refresh` run by hand or on a schedule, avoids the gap.
+proxy or login they set is not seen.
+There the direct read sends the token straight to Anthropic, past a proxy set only by that policy, while the
+fallback reply runs Claude Code, which can use that policy's routing and login.
+[Turning the Claude reading off](#turning-the-claude-reading-off) avoids the gap.
 The token stays inside that one command process and goes into that one header; it is never printed, written
 to a file, or refreshed. The endpoint is not documented for other clients, and whether Anthropic's terms let
-another client present Claude Code's login there is not settled: `claudeLimits: false`, and no `refresh` run by
-hand or on a schedule, keep aidrian from sending it at all. The login is read only from the store of the profile
+another client present Claude Code's login there is not settled;
+[Turning the Claude reading off](#turning-the-claude-reading-off) keeps aidrian from sending it at all.
+The login is read only from the store of the profile
 whose `.claude.json` names the account, so `CLAUDE_SECURESTORAGE_CONFIG_DIR`, when set, must be that
 profile's folder, and a profile other than the default never borrows the default login. A relative
 `CLAUDE_CONFIG_DIR` or `CLAUDE_SECURESTORAGE_CONFIG_DIR` is refused, since it names another profile in the
@@ -2386,8 +2393,8 @@ Under the lock the refresh takes the first of these that applies, in this order:
 
 Every request counts toward the floor whatever its answer. The budget is shared with anything else on this
 machine that reads the same endpoint for the same account, such as cswap: aidrian's six an hour can add to a
-`429` that then holds that tool back too, and `claudeLimits: false`, with no `refresh` run by hand or on a
-schedule, takes aidrian's share away.
+`429` that then holds that tool back too; [Turning the Claude reading off](#turning-the-claude-reading-off)
+takes aidrian's share away.
 
 Each wait is a time in the account's state file: the `429` backoff (`until`), the no-plan day (`until` and
 `noPlanUntil`), another `4xx`'s 30 minutes (`until`), the keychain's day (`keychainUntil`), the direct read's
@@ -2451,6 +2458,21 @@ find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -maxdepth 1 -type d \
 
 Each of the six is a letter or a digit, as the temporary folder's were, so the entry of the fixed folder
 (`…-aidrian-limits-run-<uid>`), if Claude Code ever keeps one, never matches: its `-` is no letter or digit.
+
+#### Turning the Claude reading off
+
+`claudeLimits: false`, or no `claudeLimits` line at all, stops the cockpit starting new refreshes.
+It does not cancel a refresh already running, which finishes: while the cockpit is open it ends one it started
+after 150 seconds at most, and every refresh ends its fallback reply after 120, so wait until no
+`aidrian limits refresh` process, nor the `claude -p` run it started, is left.
+`aidrian limits refresh` run by hand, or on a schedule such as a timer or cron, runs whatever `claudeLimits` says,
+so stop those runs and remove those schedules too.
+Only with all three, the setting off, no run by hand or on a schedule, and no refresh still running, does aidrian
+neither read nor send Claude Code's saved login, nor spend a reply.
+That also removes aidrian's share of the usage budget it shares with any other tool that reads the same endpoint
+for the same account, such as cswap.
+
+### Cockpit commands and views
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian`: **Aidrian: Toggle sidebar
 section** hides and restores it, **Aidrian: Refresh cockpit** reads everything again, and

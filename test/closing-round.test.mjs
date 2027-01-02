@@ -14,6 +14,7 @@ import { DEFAULT_REVIEWER, runAwaitReview } from '../plugins/aidrian/lib/pr-awai
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { extensionSummary, formatExtensions } from '../plugins/aidrian/lib/report-reviews.mjs';
 import { runSettle } from '../plugins/aidrian/lib/review-gate.mjs';
+import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
 import * as extension from '../plugins/aidrian/lib/review/extension.mjs';
 import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -53,10 +54,12 @@ function pastTheCap(t) {
     },
   });
   const last = r.git('rev-parse', 'HEAD');
+  // The review settings the step that stopped at the cap planned under, as it records them on the outcome.
+  const planned = { branch: 'main', ...reviewSettings(checkReview(baseConfig.review, '.aidrian/config.json', [])) };
   const push = (k) => (r.write('src/booking/a.js', `export const a = ${k};\n`), r.commit(`fix ${k}`));
   const fix = push(1);
   const write = (extensions) => writeLocalState(r.project, {
-    ...(readLocalState(r.project, 7, 'o/r') ?? emptyState(7, 'o/r')), rounds: [{ head: last, at: AT, final: true, open: 1, findings: [] }], outcome: { status: 'round_limit', head: last, at: AT }, extensions,
+    ...(readLocalState(r.project, 7, 'o/r') ?? emptyState(7, 'o/r')), rounds: [{ head: last, at: AT, final: true, open: 1, findings: [] }], outcome: { status: 'round_limit', head: last, at: AT, settings: planned }, extensions,
   }, { repo: 'o/r' });
   const entry = (more) => ({ source: 'plan', round: 1, head: last, at: AT, mode: 'auto', max: 0, granted_before: 0, status: 'stopped', by: 'ceiling', reasons: ['0 extra rounds granted already'], ...more });
   const entries = () => readLocalState(projectAt(r.dir), 7, 'o/r').extensions ?? [];

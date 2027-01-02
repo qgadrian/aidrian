@@ -1820,15 +1820,11 @@ test('a finished review step records the base branch and the digest of its revie
   assert.equal(Object.hasOwn(readLocalState(code.project, 7).outcome, 'settings'), false);
 });
 
-test('the posted copy leaves out the review settings a finished review was planned under, private or not (#257)', () => {
+test('the posted copy keeps the review settings, so another machine continues the review from it rather than starting over (#257)', () => {
   const state = noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: 'a'.repeat(40), settings: planned() });
-  assert.ok(state.outcome.settings, 'this machine keeps them');
-  for (const [label, post] of [['private, from inside the team', OPEN], ['public', { reading: { visibility: 'PUBLIC', inside: true }, checker: { allows: () => true } }]]) {
-    const { copy } = postedCopy(state, post);
-    assert.equal(copy.outcome.status, 'received', label);
-    assert.equal(Object.hasOwn(copy.outcome, 'settings'), false, label);
-  }
-  assert.ok(state.outcome.settings, 'the record itself is unchanged');
+  const { copy } = postedCopy(state, OPEN);
+  assert.deepEqual(copy.outcome.settings, planned());
+  assert.equal(plannedElsewhere(copy.outcome, planned()), false, 'a machine planning under the same settings continues it');
 });
 
 // The review settings a step plans under, as a commit of main holding `review` gives them to the gate.

@@ -2269,7 +2269,8 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   `none_needed`, or `round_limit` when it has none, or when it differs from what the default branch or the base commit
   on GitHub now, and the review step starts the record over when it differs from what the base holds
   ([Merge trust](#merge-trust)).
-  It stays on this machine: the posted copy drops it. `carried_from` and `carried_base` are set only on a `received` that a
+  The posted copy keeps it, so another machine that continues the review from the copy does not start it over; a step
+  writes its own on every outcome. `carried_from` and `carried_base` are set only on a `received` that a
   [clean merge from the base branch](#rounds) carried, or a `round_limit` that a
   catch-up at the round cap carried, and name the head that was reviewed and the base commit merged
   in. The summary comment shows that outcome under **Carried review**, rewritten from the record on every write. The early returns, `none_needed`, `unsatisfied`,

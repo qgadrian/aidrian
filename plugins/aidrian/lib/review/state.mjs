@@ -97,7 +97,8 @@ export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 // reviewSettings); a carried review's is the group its carry was checked under. The gate and the merge guard's unattended
 // route refuse a `received`, `none_needed`, or `round_limit` whose settings are missing, or differ from the default
 // branch's or the base's now (pr-auto-merge.mjs plannedProblem); a step that finds others starts a new record
-// (plannedElsewhere, startOver); the posted copy drops them. `carried_from` is the head whose `received` review a clean
+// (plannedElsewhere, startOver); the posted copy keeps them, so a machine that continues from it does not start over.
+// `carried_from` is the head whose `received` review a clean
 // merge from the base branch carried to `head` (lib/review/run.mjs), and `carried_base` the base commit it merged in;
 // the summary comment shows both under **Carried review** (carriedLines). `remerge` is { head, from }: the merge head
 // whose review covers only what the merge itself changed, and the reviewed head it builds on. `pending` holds the

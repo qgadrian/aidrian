@@ -91,6 +91,7 @@ test('the gate refuses the stand-in for an open high or security finding, and in
 });
 
 test('the recorded stand-in lets no capped head through that was planned under other review settings than the branches hold now (#257)', (t) => {
+  // process-proof: the gate reads the committed team policy and this machine's full-autonomy switch from a real checkout before it compares the capped review's settings.
   const r = repo(t, team());
   const on = optIn(r, true);
   r.record(capped(OPEN, { entry: ENTRY }));

@@ -123,7 +123,13 @@ export function verify({ events, received, trace, results }) {
     assert.deepEqual(results.map(row => row.tool_call_id), ['call_root_0']);
     // The program returns one slot per call, in PROGRAM's order: each answer is read in its own call's slot, so a
     // refusal that reached the program for another call, or only as text elsewhere, is no answer to this one.
-    const slots = JSON.parse(results[0].content);
+    let slots;
+    try {
+      slots = JSON.parse(results[0].content);
+    } catch {
+      // A parse error quotes the text it failed on, which is the tools' own output: this one says only what failed.
+      throw new Error('the program returned no JSON');
+    }
     assert.ok(Array.isArray(slots) && slots.length === 6, 'the program returned one slot per call');
     const [first, read, retry, start, list, models] = slots;
     const only = (slot, key) => (slot !== null && typeof slot === 'object' && Object.keys(slot).length === 1 && typeof slot[key] === 'string' ? slot[key] : null);
@@ -189,6 +195,10 @@ export function codemodeProbe(flag) {
   };
 }
 
+// What a failed run prints: the stage it failed at, in the proof's own fixed words, and never the error's message, whose
+// parse error or assertion diff can quote what the tools returned (scripts/opencode-proof-stage.mjs).
+export const failureLine = (error) => `Code Mode proof failed at ${failedStage(error) ?? 'an unnamed stage'}.`;
+
 // The host's own launch with OPENCODE_FLAGS added to the environment the identity proof builds for it.
 const flagged = flag => (command, args, options) => promisify(execFile)(command, args, { ...options, env: { ...options.env, OPENCODE_FLAGS: flag } });
 
@@ -205,7 +215,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       writeFileSync(new URL('../test/fixtures/opencode-codemode-flagged.json', import.meta.url), `${JSON.stringify({ source, runs: flaggedRuns }, null, 2)}\n`);
     }
   } catch (error) {
-    console.error(`Code Mode proof failed at ${failedStage(error) ?? 'an unnamed stage'}. ${error.message}`);
+    console.error(failureLine(error));
     process.exitCode = 1;
   }
 }

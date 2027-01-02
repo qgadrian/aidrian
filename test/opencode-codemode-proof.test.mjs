@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { CODEMODE_FLAG_REFUSAL } from '../plugins/aidrian/opencode/output.mjs';
-import { verify, verifyFlagged } from '../scripts/opencode-codemode-proof.mjs';
+import { failureLine, verify, verifyFlagged } from '../scripts/opencode-codemode-proof.mjs';
 
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/opencode-codemode-proof.json', import.meta.url), 'utf8'));
 const run = () => structuredClone(recorded);
@@ -61,6 +61,23 @@ test('the verifier reads each refusal in its call`s own slot, not anywhere in th
     assert.ok(changed.results[0].content.includes(kept), `${name}: the refusal text is still in the result`);
     assert.throws(() => verify(changed), message, name);
   }
+});
+
+// A failed run prints its stage alone: neither a result that is no JSON nor one with a refusal out of its slot puts
+// what the tools returned into the line, though the parse error and the assertion diff both quote it.
+test('a failed verification prints its stage and none of the tools` output', () => {
+  const secret = 'tool-output-7f3a';
+  const unparsed = run();
+  unparsed.results[0].content = `[{"reserved":"${secret}`;
+  const misplaced = run();
+  misplaced.results[0].content = JSON.stringify(['x', secret, 'y', { reserved: secret }, {}, {}]);
+  for (const [name, changed] of Object.entries({ 'no JSON': unparsed, 'a refusal out of its slot': misplaced })) {
+    let error;
+    try { verify(changed); } catch (thrown) { error = thrown; }
+    assert.ok(error, `${name}: the verifier refused it`);
+    assert.equal(failureLine(error), 'Code Mode proof failed at the result the model saw.', name);
+  }
+  assert.doesNotMatch(String(failureLine(new Error(secret))), new RegExp(secret, 'u'), 'an error of no stage prints no message either');
 });
 
 // The flagged runs: the bridge's own refusal of the wrapper, as the model reads it, with nothing run inside.

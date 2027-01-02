@@ -360,7 +360,7 @@ host.
 
 `false` is still the default there, and it is the compliant choice rather than a gap left open. With the checks on,
 every tool the bridge cannot read by a standard name is refused (`plugins/aidrian/opencode/bridge.mjs`), OpenCode's own
-`automation_*` and `generate_image` tools among them, and every `opencode_*` tool but the two MCP resource tools,
+`automation_*` and `generate_image` tools among them, and every built-in `opencode_*` tool but the two MCP resource tools,
 which have standard names: its session and worktree tools by name, a session move as `move`, the rest as unidentified.
 So an install that gained the checks on an upgrade
 nobody asked for would lose tools that worked. Native and MCP tools keep working and are guarded, in Code Mode as much

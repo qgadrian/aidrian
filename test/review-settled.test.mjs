@@ -345,6 +345,9 @@ function repo(t, firstBody, github = {}, { rule = { depth: 'single' }, review = 
     postComment: (_repo, _n, text) => comments.push({ id: comments.length + 1, body: text, author_association: 'MEMBER' }),
     editComment: (_repo, id, text) => (comments.find((comment) => comment.id === id).body = text),
   };
+  const view = forge.change;
+  // process-proof: the forge's base commit follows main's tip at every read, as the forge's does once main moves on.
+  forge.change = (...args) => ({ ...view(...args), baseRefOid: git('rev-parse', 'main') });
   const project = projectAt(dir);
   const step = (exec, deps = {}) => reviewStep({ pr: '7' }, { project, config: loadConfig(project).config, forge, exec, codex: () => ({ ok: true }), ...deps });
   // A new head on feat: the file changes again.

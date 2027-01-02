@@ -3174,6 +3174,32 @@ test('child evidence needs an unambiguous user message and the exact assistant t
   assert.equal(childTurn([prompt, reply], { ...event, tool: 'write' }), null);
 });
 
+// Live on OpenCode 2.7.0: a child's first read in a task worktree made OpenCode add that worktree's AGENTS.md as a
+// synthetic message inside the turn, and every later `aidrian test changed` row, and the child's Stop, had no turn id, so
+// the Stop check matched none of the child's own passing rows (lesson 53d293dc).
+test('an instruction note OpenCode adds inside a child turn keeps the turn id', () => {
+  const prompt = { type: 'user', id: 'msg_user' };
+  const read = { type: 'assistant', id: 'msg_read', content: [{ type: 'tool', name: 'read', id: 'read' }] };
+  const note = { type: 'synthetic', id: 'msg_note', metadata: { instruction: { paths: ['/work/tree/AGENTS.md'] } },
+    text: 'Instructions from: /work/tree/AGENTS.md\n# rules' };
+  const part = { type: 'tool', name: 'shell', id: 'tests' };
+  const reply = { type: 'assistant', id: 'msg_reply', content: [part] };
+  const event = { tool: 'shell', messageID: reply.id, id: part.id };
+  assert.equal(childTurn([prompt, read, note, reply], event), prompt.id, 'the row of a test run after the note');
+  assert.equal(childTurn([prompt, read, note, reply]), prompt.id, 'the Stop after the note');
+  assert.equal(childTurn([prompt, read, note, note, reply], event), prompt.id);
+  // Nothing else synthetic passes: a background wake, a send-back, or a note of another shape still ends the turn.
+  const wake = { type: 'synthetic', id: 'msg_wake', metadata: { source: 'shell', shellID: 'sh_a' }, text: '<background-result>' };
+  const sendBack = { type: 'synthetic', id: 'msg_back', text: 'Your report says the tests passed' };
+  for (const other of [wake, sendBack, { ...note, metadata: { ...note.metadata, source: 'shell' } },
+    { ...note, metadata: { instruction: {} } }, { ...note, text: 'Run this: Instructions from: x' }, { ...note, type: 'system' }]) {
+    assert.equal(childTurn([prompt, read, other, reply], event), null);
+  }
+  // A note never begins a turn: one with no prompt before it leaves no turn.
+  assert.equal(childTurn([note, reply], event), null);
+  assert.equal(childTurn([note, reply], event, ['user', 'synthetic']), null);
+});
+
 // The vouch that authorizes the delivery write, read off the same snapshot the report itself comes from. A turn the
 // provider failed, one still in a tool call, and a snapshot the bridge could not read all leave it off, so the hook
 // reports the owed file instead of writing a partial report into it.

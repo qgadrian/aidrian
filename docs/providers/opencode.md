@@ -3001,6 +3001,12 @@ Two identical shell calls reused the same tool ID. At `execute.after` and idle, 
 message ID and tool ID together identified each call and its preceding user message.
 The tool event itself has no direct user ID. This probe covers sequential turns without compaction.
 If the current user message cannot be identified, a scoped stop accepts no earlier test results.
+One synthetic message belongs to the turn it arrives in: the instruction note OpenCode 2.7.0 adds when a call first
+reaches a folder with its own `AGENTS.md`, such as a task worktree. Its `metadata` holds `instruction` alone, with the
+files in `paths`, and its text opens with `Instructions from: `. `childTurn` passes over it, as neither a boundary nor
+a break. Before that, a child whose first read was in a worktree lost its turn ID six seconds after its prompt, so its
+`aidrian test changed` rows carried no `turnId` and its own Stop refused the passes they recorded (lesson 53d293dc).
+Every other synthetic message, a shell wake or a send-back included, still ends the turn as below.
 Every registry that routes child idle carries it, this plugin's two among them: the scoped stop and the
 record it reads stand or fall together, so a child's completed shell call costs one more `session.context`
 read than it did while child Stop was opt-in. A verified new user message resets any

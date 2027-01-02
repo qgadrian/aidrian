@@ -11,6 +11,8 @@ import { commandPath, readWords } from './review-request.mjs';
 
 // The id of the forge adapter this reader serves, the key of its entry in the hook's table.
 export const FORGE = 'github';
+// Whether a command line's word, as written, is the program whose calls this reader reads (lib/session-prs.mjs soleCommand).
+export const isProgram = (word) => word === 'gh';
 // The environment gh reads its repository and host from: a line that sets, unsets, or empties one of them before a call,
 // as `export GH_REPO=x; gh pr view 1` does, makes that call record nothing (lib/session-prs.mjs).
 export const variables = Object.freeze(['GH_REPO', 'GH_HOST']);
@@ -78,8 +80,55 @@ function targetOf(word) {
   return { branch: word.text };
 }
 
+// The options of `gh pr create` that may end it with exit 0 and no pull request, or that leave how it ends to a prompt,
+// an editor, or a browser: the browser preview, the editor, and a recovered run's answers.
+const UNSURE = new Set(['-w', '--web', '-e', '--editor', '--recover']);
+const FILLS = new Set(['-f', '--fill', '--fill-first', '--fill-verbose']);
+// Whether every option of a `gh pr create` reads here as gh reads it: each is a two-letter `-x`, or a `--name`, with
+// `=value` only for an option that takes one. An attached or grouped short option, such as `-f=T` or `-dw`, a value that
+// starts with `-`, and a switch given a value, such as `--fill=0`, may each read otherwise, so a create with any of
+// them records no branch row (headOf false); a printed link still records its number. A lone `-`, as `--body-file -`
+// reads standard input, is a value.
+function plainOptions(args) {
+  const valued = VERBS.get('create');
+  return args.map(({ text }) => text).filter((text) => text.startsWith('-') && text !== '-').every((text) => {
+    if (/^-[A-Za-z]$/u.test(text)) return true;
+    const long = /^(--[a-z][a-z-]*)(=.*)?$/su.exec(text);
+    return long !== null && (long[2] === undefined || valued.has(long[1]));
+  });
+}
+
+// Whether a `gh pr create` submits with no prompt: none of its options is UNSURE, and it fills its text (FILLS) or gives
+// both a title and a body, which is when gh submits without asking (the create source's TitleProvided and
+// BodyProvided). gh counts `-t`, `--title`, `-b`, and `--body` as given whatever their value, and `-F` or
+// `--body-file` only when its last value is not empty, so a body file counts only when that last value is plain text
+// that is not empty, never one the shell fills in.
+function submitsPlainly(flags) {
+  const named = new Set(flags.map(({ name }) => name));
+  if ([...UNSURE].some((name) => named.has(name))) return false;
+  const file = flags.filter(({ name }) => name === '-F' || name === '--body-file').at(-1)?.value;
+  const bodied = named.has('-b') || named.has('--body') || (file != null && !file.dynamic && file.text !== '');
+  return [...FILLS].some((name) => named.has(name)) || ((named.has('-t') || named.has('--title')) && bodied);
+}
+
+// Whether a word may give gh several arguments, or none, where the reader sees one: an array or the positional
+// parameters expanded whole, such as `"${opts[@]}"` or `"$@"`, which may carry a `--dry-run` the reader never sees.
+const spreads = ({ text, dynamic }) => dynamic && /\[[@*]\]|\$\{?[@*]/u.test(text);
+
+// The head a branch row of a `gh pr create` may name (lib/session-prs.mjs createdBranchRows): false for a create that
+// does not submit plainly (submitsPlainly), or whose last `-H` or `--head` has no value the reader can read; null for
+// none; else `{ branch }`, its text as written, a number included. The adapter's ref check then refuses an empty one
+// and an `<owner>:<branch>`, since no branch name holds `:`, so neither records a row.
+function headOf(flags) {
+  if (!submitsPlainly(flags)) return false;
+  const flag = flags.filter(({ name }) => name === '-H' || name === '--head').at(-1);
+  if (!flag) return null;
+  return flag.value === null || unreadable(flag.value) ? false : { branch: flag.value.text };
+}
+
 // The ledger call of one invocation (shell-lex readInvocation), or null when it is none or the reader cannot read it:
-// `{ kind: 'created', repo }` for `gh pr create`, none with `--dry-run`, which prints a preview and creates nothing, and
+// `{ kind: 'created', repo, head }` for `gh pr create`, `head` as headOf reads it, none with `--dry-run`, which prints a
+// preview and creates nothing, in any spelling, or with a word that spreads, and
 // `{ kind: 'touched', repo, target }` for `gh pr ready|edit|merge|checks|view|comment`, where `repo` is the repository `-R` or GH_REPO names as `{ host, path }`, or null when neither
 // does, and `target` the pull request named, as targetOf reads it, or null for the current branch's. `env` is the
 // hook's environment, which a session's commands inherit.
@@ -96,7 +145,8 @@ export function readCall({ program, args = [], environment = [] }, env = {}) {
   const flag = flags.filter(({ name }) => REPO.includes(name)).at(-1);
   const repo = flag ? repoValue(flag.value, environment, env) : ghRepo(environment, env);
   if (repo === UNREAD) return null;
-  if (verb === 'create') return flags.some(({ name }) => name === '--dry-run') ? null : { kind: 'created', repo };
+  // A dry run in any spelling, `--dry-run=false` included, and a word that may spread into several, record nothing.
+  if (verb === 'create') return args.some(({ text }) => text.startsWith('--dry-run')) || args.some(spreads) ? null : { kind: 'created', repo, head: plainOptions(args) ? headOf(flags) : false };
   const target = words[2] ? targetOf(words[2]) : null;
   if (target === UNREAD || target?.repo === UNREAD) return null;
   return { kind: 'touched', repo, target };

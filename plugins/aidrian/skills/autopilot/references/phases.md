@@ -82,6 +82,9 @@ Up to config.json `github.maxReviewRounds` rounds, or the number the Human set a
    Reply on its thread with the reason, in the `pr-review-loop` skill's reply shapes. Resolve a bot's thread;
    a person's thread stays open for its author.
    An `accepted_residual` also goes in the pull request body through the `pr-write` skill, with a code comment.
+   So does a `drop_unless_cited` finding with no security mark that `aidrian pr review` lists in `open`, with no code comment:
+   its body line `<title> (<file>): <why>` clears it on the next step.
+   A security-marked finding is fixed and never named in the body: the summary withholds its text and place.
    A comment that does not apply at all is not one of these: its thread stays open with the evidence, as the loop says.
 5. **Push.** The agent that made each fix commits and pushes it. Confirm the remote has the new head with
    `git ls-remote --heads origin <branch>`, then checkpoint as `SKILL.md` § Checkpoints allows.
@@ -125,8 +128,11 @@ Then:
    Then run `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, then
    `aidrian pr reviewed-head <n>`, by that file's § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`.
    Pending, failing, or any other exit: leave it a draft and say why. After a ready marked on a 4, judge the checks
-   again on the pull request that is no longer a draft, and report no head that verdict covers as checked. The report lists each owed item with its command
-   and what its `decisions` or `outcomes` list, and each open product choice as a Decision for the Human.
+   again on the pull request that is no longer a draft, and report no head that verdict covers as checked.
+   The report lists each fix owed a re-check with its command and what its `outcomes` list,
+   and each item owed the Human's decision as a Decision for the Human, with its question
+   and the command template of every option from its `ask` in `items <n> --json`, none filled in,
+   unless the Human already picked one in the dialog: that one keeps its one filled command.
    In a project run's issue session, run no re-check: on exit 2, the draft stays, and the result and the body line are
    that file's § Before `gh pr ready`.
    After `gh pr ready`, push nothing more: a later finding belongs in a new pull request.

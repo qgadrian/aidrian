@@ -129,11 +129,13 @@ function listed(run, claude, cwd, extra = []) {
 }
 
 // The one listed background session the start made: a `sessionId` the listing before it did not hold, in `cwd`, with
-// the short `id` the start printed, else with `name`. null when none, or more than one, fits.
+// `name`, and, when the start printed a short `id`, that `id` as its own or as the start of its `sessionId`. The name is
+// needed either way, since a short id is a prefix of the full one and another session can share it. null when none, or
+// more than one, fits.
 function newSession(list, { before, cwd, id, name }) {
   const fits = (list ?? []).filter((each) => each.kind === 'background' && typeof each.sessionId === 'string' && ID.test(each.sessionId)
     && !before.has(each.sessionId) && each.cwd === cwd
-    && (id ? each.id === id || each.sessionId.startsWith(id) : each.name === name));
+    && (id ? (each.id === id || each.sessionId.startsWith(id)) && each.name === name : each.name === name));
   return fits.length === 1 ? fits[0] : null;
 }
 
@@ -346,12 +348,15 @@ function withoutCounts(own, chain) {
 }
 
 // The new session's name: the handing-off session's, without the count a hop gave it, else the slug, then
-// ` · <chain>`, within 100 characters.
+// ` · <chain>`, within 100 characters. The cut falls before a character it would split, such as an emoji: half of one
+// reaches `claude` as U+FFFD, so the name the host lists would never equal the one newSession compares.
 function sessionName(own, slug, chain) {
   const suffix = ` · ${chain}`;
   const bare = typeof own === 'string' && NAME.test(own) ? withoutCounts(own, chain) : '';
   const base = NAME.test(bare) ? bare : slug;
-  return `${base.slice(0, 100 - suffix.length).trimEnd()}${suffix}`;
+  let cut = base.slice(0, 100 - suffix.length);
+  if (/[\ud800-\udbff]$/u.test(cut)) cut = cut.slice(0, -1);
+  return `${cut.trimEnd()}${suffix}`;
 }
 
 // How the Human looks at the session `id`: `claude attach <id>` first, and its name when it is plain text and `unique`.
@@ -708,11 +713,12 @@ function startProblem(result, list, before) {
 }
 
 // Whether the host lists the background session a start record names as ended: true only when `claude agents --json
-// --all`, which adds the completed background sessions to the active ones, names it, by its full id `session`, or by
-// `id`, the id the start printed, when the full one was never listed, and every row that names it is a background
-// session with `state: "done"`, as a completed session's row is on 2.1.326, where a running one has `state: "working"`;
-// false when a row that names it has any other state, or none names it; null when the listing gives no answer or
-// `claude` cannot be found. Only true lets a gate start another session for the same starting session.
+// --all`, which adds the completed background sessions to the active ones, names it by its full id `session`, and every
+// row that names it is a background session with `state: "done"`, as a completed session's row is on 2.1.326, where a
+// running one has `state: "working"`; false when a row that names it has any other state, or none names it, as none
+// names a record whose full id was never listed and that holds only the short id its start printed (namesSession);
+// null when the listing gives no answer or `claude` cannot be found. Only true lets a gate start another session for
+// the same starting session, so such a record holds until it lapses.
 export function sessionEnded({ id, session, env, run = runCommand, resolve = claudeOnPath }) {
   return listedIn({ id, session, env, run, resolve, states: DONE });
 }
@@ -741,14 +747,14 @@ function listedIn({ id, session, env, run, resolve, states }) {
   return rows.length > 0 && rows.every((each) => each.kind === 'background' && states.has(each.state));
 }
 
-// Whether a listing row names the session a start record gives as { id, session }: by the full id `session` when it has
-// the id shape, else by `id`, the id the start printed, as the row's `id`, its `sessionId`, or the start of its
-// `sessionId`. False for a record that names neither.
-function namesSession(row, { id, session }) {
-  if (typeof row.sessionId !== 'string') return false;
-  if (typeof session === 'string' && ID.test(session)) return row.sessionId === session;
-  return typeof id === 'string' && ID.test(id) && (row.id === id || row.sessionId === id || row.sessionId.startsWith(id));
-}
+// Whether a start record gives the full id `session` of its session, the one id a later read can name it by.
+const identified = ({ session }) => typeof session === 'string' && ID.test(session);
+
+// Whether a listing row names the session a start record gives as { id, session }: by the full id `session` alone. A
+// record that holds only `id`, the short id the start printed, names no row: a short id is a prefix another session can
+// share, and only the launch binds one to its session (newSession), from the listing before the start and the name it
+// passed, neither of which the record keeps. A row that shares the printed id is never read as that record's session.
+const namesSession = (row, record) => identified(record) && row.sessionId === record.session;
 
 // The background rows of a listing whose `sessionId` has the id shape: what the host holds that the harness can name.
 const backgroundRows = (list) => list.filter((each) => each.kind === 'background' && typeof each.sessionId === 'string' && ID.test(each.sessionId));
@@ -795,15 +801,14 @@ export function listBackground({ env, run = runCommand, resolve = claudeOnPath }
 }
 
 // Which of `sessions`, each { id, session } as a start record names it, the host still holds, from one read of the
-// plain listing: { held: [true | false | null, ...] } in their order, null for a member that names no session,
-// or that no background row names while a row of the listing cannot be read, as that row may be its own; or { problem }.
-// A member is held when a background row names it (namesSession).
+// plain listing: { held: [true | false | null, ...] } in their order, null for a member that gives no full id, as one
+// known only by the short id its start printed (namesSession), or that no background row names while a row of the
+// listing cannot be read, as that row may be its own; or { problem }. A member is held when a background row names it.
 export function heldSessions({ sessions, env, run = runCommand, resolve = claudeOnPath }) {
   const read = heldListing({ env, run, resolve });
   if (read.problem) return read;
   const rows = backgroundRows(read.list);
-  const known = ({ id, session }) => [id, session].some((each) => typeof each === 'string' && ID.test(each));
-  return { held: sessions.map((member) => (known(member) ? rows.some((row) => namesSession(row, member)) || (read.whole ? false : null) : null)) };
+  return { held: sessions.map((member) => (identified(member) ? rows.some((row) => namesSession(row, member)) || (read.whole ? false : null) : null)) };
 }
 
 // Stops the background session `session` this process runs in, listed under the id `id`, with `claude stop`: whether it

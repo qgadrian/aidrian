@@ -2416,7 +2416,7 @@ test('each flow runs product feedback after its draft opens, and status and its 
     assert.match(list.slice(coverage), /Exit 2: [^.]*run [^.]*review round on (?:it|this head), then this section again from step 1/u);
   }
   assert.match(skill('pr-product-feedback/SKILL.md'), /\[references\/in-a-flow\.md\]\(references\/in-a-flow\.md\)/u);
-  assert.match(skill('autopilot/SKILL.md'), /each open product choice of the pull request's product feedback, with its command, and that this machine opted out/u);
+  assert.match(skill('autopilot/SKILL.md'), /each open product-feedback choice, with its filled command once picked, else every option's from `items --json`, and that this machine opted out/u);
 });
 
 test('pr-review-loop runs the step once more for unanswered engine replies, and none for a thread another machine posted', () => {
@@ -2500,7 +2500,30 @@ test('pr-product-feedback walks before the product read, posts only through its 
   const spoken = `where \`<decision>\` is ${listed.slice(0, -1).join(', ')}, or ${listed.at(-1)}.`;
   assert.ok(skill.replace(/\s+/gu, ' ').includes(spoken), `the skill lists each final decision with what it needs: ${spoken}`);
   // A Human who runs the command by hand gets the value each decision needs, and the values a placeholder takes.
-  assert.match(skill, /list each question with its command and each decision with what it needs, for the Human to run in their own shell\./u);
+  assert.match(skill.replace(/\s+/gu, ' '), /list each question from its item's `ask` with the `command` of every one of its `options`, one line per option, and each decision with what it needs, for the Human to run in their own shell\./u);
+  // Issue #1455: on own-shell an attended session asks first, as the session case does, then hands one filled command
+  // per item; it never skips the questions, and never runs what it hands over, since the dialog answer records nothing.
+  assert.doesNotMatch(main, /Skip those questions and commands even in an attended session/u);
+  assert.match(main, /with the Human present, ask in the host's question dialog, then hand one filled command per item, as post-and-ask says/u);
+  // Review of #1511: asking is allowed on both routes; only recording the answer is `session`'s.
+  assert.doesNotMatch(skill, /Only on `human_answer` `session`, take each open product choice/u);
+  assert.match(skill.replace(/\s+/gu, ' '), /take each open product choice to the Human, one question at a time, in the host's question dialog \(such as `AskUserQuestion`\), on `human_answer` `session` and `own-shell` alike\. Asking is allowed on both; recording the answer is what differs, as the next paragraphs say\. With no such dialog here, hand over as with no Human\./u);
+  assert.match(skill, /Only on `session`, record the answer with the picked option's `command`/u);
+  const start = skill.indexOf('On `human_answer` `own-shell` with the Human present, ask first all the same');
+  const end = skill.indexOf('With no Human present, ask nothing:');
+  assert.ok(start >= 0 && start < end, 'the attended own-shell paragraph comes before the no-Human one');
+  const attended = skill.slice(start, end);
+  assert.match(attended, /one question at a time, with the item's `ask`, in the host's question dialog, as the first paragraph says/u);
+  assert.match(attended, /The dialog gives no authority to record the answer: that stays with the Human's own shell\./u);
+  assert.match(attended, /The answer in the dialog records nothing, so run none of the commands\./u);
+  // The placeholder arrives with its quotes after a space; the value is attached with `=`, so a leading dash stays the
+  // option's value, and single-quoted with each `'` written `'\''`.
+  assert.match(attended, /Print the picked option's `command` with its placeholder filled with the Human's value, as above, one line per item/u);
+  assert.ok(skill.replace(/\s+/gu, ' ').includes("To fill a placeholder, replace it, its quotes, and the space before it with `=` and the value in single quotes, each `'` in it written `'\\''`: so `--reason '<why>'` becomes `--reason='- revisit after launch'`"), 'the skill names the attached, single-quoted form');
+  // That quoting is POSIX: in fish a backslash inside single quotes escapes, so the value could split there.
+  assert.ok(skill.replace(/\s+/gu, ' ').includes('That quoting holds in a POSIX shell such as zsh or bash, not fish: say the filled lines are for one.'), 'the fill rule names the shell it quotes for');
+  assert.match(attended, /Tell the Human to run those lines from a shell in this same project checkout: the command checks the URL against that checkout's remotes and reads its state/u);
+  assert.match(attended, /for the Human's own shell \(another terminal, where no host session is detected\)/u);
   assert.ok(skill.replace(/\s+/gu, ' ').includes('with its `command` from `items --json` and each value its `decisions` or `outcomes` lists, with what it `needs`.'), 'the reply relays what each placeholder takes');
   // A later run re-checks the fixes alone; --full runs everything.
   assert.match(skill, /with `recorded` false, `stale_read` true, or `--full`, do the full run; else the re-check run/u);

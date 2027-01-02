@@ -1,4 +1,4 @@
-// Full autonomy's residual stand-in (docs/config.md#full-autonomy): a finding above low that the disposition table accepted
+// The residual stand-in (docs/config.md#the-residual-floor), backed by full autonomy or the team's auto-merge consent: a finding above low that the disposition table accepted
 // on its reviewer's own axes (findings.mjs stepAcceptedHeld) waits for the Human, at `aidrian pr auto-merge --check` and
 // at the merge guard. This stand-in lets the merge go on in the Human's place once each such residual is filed as a
 // follow-up issue and a fresh product-manager judge accepted it, decided by this code from records, the dispatch log,
@@ -25,7 +25,8 @@
 //     peak (the highest severity any copy, ruling, or alias of it on record holds), and no security finding: marked, a
 //     twin of one, of a security pass, or the security reviewer's (round-cap-filed.mjs ceilingProblem). A security finding
 //     is the security kind's, below;
-//   - full autonomy on, the review bot's pass of exactly the head, no sign-off the Human owes (round-cap-filed.mjs
+//   - full autonomy on, or with it off the team's github.autoMerge.allow on both branches (full-autonomy.mjs
+//     residualConsent; a security finding held only for being open at the round cap takes full autonomy), the review bot's pass of exactly the head, no sign-off the Human owes (round-cap-filed.mjs
 //     standInProblem), the host records judge dispatch and telemetry is on (waiver-stand.mjs judgeHostProblem), no other
 //     acceptance holds the merge (pr-auto-merge.mjs acceptanceProblem), one the other kind may stand for aside (claimsAt);
 //   - the pull request changes no decision record (decisionsFor): a Markdown file that decisions.mjs parseDecisions finds
@@ -47,7 +48,7 @@
 // At merge, `aidrian pr auto-merge --check` and the merge guard take the entry only through residualStands, which reads
 // every check above again: the brief rebuilt, the judge from the dispatch log with the verdict the entry holds, the base's
 // decision records again when the base moved, and the issue's label and the comment on the forge. While it stands, the
-// readers of stepAcceptedHeld leave its ids out (`covered`), and only then. A new head voids it; with full autonomy off it
+// readers of stepAcceptedHeld leave its ids out (`covered`), and only then. A new head voids it; with neither consent on it
 // stands for nothing. A merge no Human attends of a head the step holds a finding of passes the merge guard only while it
 // stands (guardResidual). A project run's merge writes a `substituted` row under the ledger's lock, at most
 // STAND_IN_MERGES pull requests a run for each kind (round-cap-filed.mjs substitutedRow).
@@ -79,7 +80,7 @@ import { appendEvent, readLog, stamp } from '../dispatch-log.mjs';
 import { briefLine, reportHash } from '../dispatch-rows.mjs';
 import { forgeFor } from '../forges/index.mjs';
 import { isObject } from '../fs.mjs';
-import { resolveFullAutonomy } from '../full-autonomy.mjs';
+import { residualConsent, resolveFullAutonomy } from '../full-autonomy.mjs';
 import { filesHolding, knownPrefix, runGit } from '../git.mjs';
 import { detectHost, sessionIdentity } from '../hosts/index.mjs';
 // A cycle (pr-auto-merge.mjs → merge-review.mjs → round-cap-filed.mjs → this file), benign while neither uses the
@@ -135,16 +136,37 @@ const STANDS_ON = new Set(['received', 'round_limit']);
 // open at the round cap. A security finding is the security kind's, any other the residuals'. A body acceptance above low
 // that is no security finding is the Human's alone, and bodyProblem holds it.
 export function heldAt(state, head) {
-  const idOf = (finding) => [finding.ruled_id, finding.id].find(isFindingId);
-  const secured = (finding) => finding.accepted_by === LATE_ACCEPTED || flagged(finding.security) || (idOf(finding) !== undefined && isSecurityFinding(state, idOf(finding)));
-  const listed = (value) => (Array.isArray(value) ? value.filter(isObject) : []);
-  const capped = cappedOn(state, head) && state.outcome.status === 'round_limit';
-  const open = capped ? [...listed(state.rounds?.at(-1)?.findings), ...listed(state.outcome.cap?.items)] : [];
+  const secured = securedIn(state);
   return [
     ...stepAcceptedHeld(state).map((finding) => ({ finding, kind: secured(finding) ? SECURITY : RESIDUALS })),
-    ...[...bodyAccepted(state).filter(heldForHuman), ...open].filter(secured).map((finding) => ({ finding, kind: SECURITY })),
+    ...[...bodyAccepted(state).filter(heldForHuman), ...openAt(state, head)].filter(secured).map((finding) => ({ finding, kind: SECURITY })),
   ];
 }
+const idOfFinding = (finding) => [finding.ruled_id, finding.id].find(isFindingId);
+const securedIn = (state) => (finding) => finding.accepted_by === LATE_ACCEPTED || flagged(finding.security) || (idOfFinding(finding) !== undefined && isSecurityFinding(state, idOfFinding(finding)));
+const listedIn = (value) => (Array.isArray(value) ? value.filter(isObject) : []);
+// The findings open at the round cap on `head`, or none when the review did not stop there.
+const openAt = (state, head) => (cappedOn(state, head) && state.outcome.status === 'round_limit'
+  ? [...listedIn(state.rounds?.at(-1)?.findings), ...listedIn(state.outcome.cap?.items)] : []);
+
+// Why the round cap on `head` would still hold the merge after the residual and security stand-ins filed what they may,
+// when only the team's auto-merge consent backs them: a sentence, or null when the last outcome on `head` is at no cap.
+// Only full autonomy's round cap stand-in or the unattended waiver clears a cap, and the waiver refuses any acceptance
+// that only the Human lets merge (waiver.mjs), which is what a residual or security stand-in files. So every capped state
+// holds: a finding left open, an acceptance a twin reopened, a finding with no id, a list empty or unknown, and one whose
+// every finding the record holds accepted, since its outcome still reads the cap. It reads the outcome alone, and names
+// what the cap lists. standProblem is its one caller, for either kind.
+export function capHolds(state, head) {
+  const outcome = isObject(state?.outcome) ? state.outcome : null;
+  if (!outcome || typeof outcome.head !== 'string' || typeof head !== 'string' || !sameCommit(outcome.head, head) || !AT_CAP.has(outcome.status)) return null;
+  const listed = [...listedIn(state.rounds?.at(-1)?.findings), ...listedIn(outcome.cap?.items)];
+  const ids = [...new Set(listed.map((finding) => idOfFinding(finding) ?? 'a finding with no id'))];
+  return ids.length
+    ? `the review stopped at the round cap with ${ids.join(', ')} listed open there`
+    : 'the review stopped at the round cap with no open finding on record';
+}
+// The outcomes at a round cap (step.mjs AT_CAP), a check at it waiting included.
+const AT_CAP = new Set(['round_limit', 'extension_check', 'extension_ask']);
 
 // The findings of `head` the stand-in of `kind` may stand for: { ok: true, residuals } or { ok: false, why }, each residual
 // { id, title, file, line, peak, body }, sorted by id. One the record holds no title, file, or body of, as when another
@@ -414,12 +436,12 @@ export function verdictOf(content, { head, record, residuals, kind = RESIDUALS }
   return { accepted: true, ...(kind === SECURITY ? { citations } : {}) };
 }
 
-// The words the gate's refusal ends with under full autonomy while no brief is recorded for a head whose residuals qualify
+// The words the gate's refusal ends with under either consent (residualConsent) while no brief is recorded for a head whose residuals qualify
 // (residualsAt) and whose stand-in nothing else blocks: `command` is the writer's first step, whose `next` says the rest.
 // A run reads the gate's `route`, never these words (pr-auto-merge.mjs).
-export const residualRoute = (command, kind = RESIDUALS) => `under full autonomy, a ${kind.judge} judge may stand in for the Human on these ${kind.noun}: run \`${command}\` as its own command, and follow its \`next\``;
+export const residualRoute = (command, kind = RESIDUALS) => `under full autonomy or the team's auto-merge consent (docs/config.md#the-residual-floor), a ${kind.judge} judge may stand in for the Human on these ${kind.noun}: run \`${command}\` as its own command, and follow its \`next\``;
 // Those words while the review bot's pass of `head` is pending: the writer would refuse until it comes.
-export const residualWait = ({ head, why, kind = RESIDUALS }) => ` Under full autonomy (docs/config.md#full-autonomy), a ${kind.judge} judge may stand in for the Human on these ${kind.noun} only once the review bot passed this head, and ${why}: ${BOT_WAIT} ${short(head)}, then ask again.`;
+export const residualWait = ({ head, why, kind = RESIDUALS }) => ` Under full autonomy or the team's auto-merge consent (docs/config.md#the-residual-floor), a ${kind.judge} judge may stand in for the Human on these ${kind.noun} only once the review bot passed this head, and ${why}: ${BOT_WAIT} ${short(head)}, then ask again.`;
 
 // The entry recorded for a merge of `head`: the last `substitutes` entry of this kind for that head, at or after the
 // outcome; else null. An outcome or entry whose time cannot be read lets none stand.
@@ -443,23 +465,30 @@ export function claimedFor(state, head) {
 
 // The comment the writer posts: the marker, then what stood in for the Human, for which head, the issue, and the ids. It
 // shows nothing else of a security finding, as the summary shows of an open one at most where `publicSecurity` is "counts".
-export function residualComment({ head, issue, url, ids, kind = RESIDUALS }) {
+// It names no consent, full autonomy's or the team's auto-merge, since either backs it (full-autonomy.mjs residualConsent)
+// and the merge reads that consent again. `legacy` gives the text releases before that posted, which an entry recorded
+// then still stands on (residualComments).
+export function residualComment({ head, issue, url, ids, kind = RESIDUALS, legacy = false }) {
   const one = ids.length === 1;
+  const tag = legacy ? ', full autonomy' : '';
+  const lead = legacy ? 'Under full autonomy, a' : 'A';
   if (kind === SECURITY) {
     return [
       `<!-- aidrian-substitute:${kind.kind} ${String(head).toLowerCase()} -->`,
-      `**Security findings: filed and judged, in place of the Human's answer** (\`${kind.kind}\`, full autonomy)`,
+      `**Security findings: filed and judged, in place of the Human's answer** (\`${kind.kind}\`${tag})`,
       '',
-      `The review left ${ids.join(', ')} unfixed, ${one ? 'a security finding' : 'security findings'}. Under full autonomy, a fresh security-engineer judge found ${one ? 'it' : 'each'} acceptable, with a citation the command found in this head's code, and ${one ? 'it is' : 'they are'} filed as ${issue}${url ? ` (${url})` : ''}, so head \`${short(head)}\` may merge with no answer of the Human on ${one ? 'it' : 'them'}. A new head voids this.`,
+      `The review left ${ids.join(', ')} unfixed, ${one ? 'a security finding' : 'security findings'}. ${lead} fresh security-engineer judge found ${one ? 'it' : 'each'} acceptable, with a citation the command found in this head's code, and ${one ? 'it is' : 'they are'} filed as ${issue}${url ? ` (${url})` : ''}, so head \`${short(head)}\` may merge with no answer of the Human on ${one ? 'it' : 'them'}. A new head voids this.`,
     ].join('\n');
   }
   return [
     `<!-- aidrian-substitute:${RESIDUAL_FILED} ${String(head).toLowerCase()} -->`,
-    `**Residuals: filed and judged, in place of the Human's answer** (\`${RESIDUAL_FILED}\`, full autonomy)`,
+    `**Residuals: filed and judged, in place of the Human's answer** (\`${RESIDUAL_FILED}\`${tag})`,
     '',
-    `The review step accepted ${ids.join(', ')} on ${ids.length === 1 ? 'its reviewer\'s' : 'their reviewers\''} axes, above low severity. Under full autonomy, a fresh product-manager judge accepted ${ids.length === 1 ? 'it' : 'them'} against the base branch's decisions, and ${ids.length === 1 ? 'it is' : 'they are'} filed as ${issue}${url ? ` (${url})` : ''}, so head \`${short(head)}\` may merge with no answer of the Human on ${ids.length === 1 ? 'it' : 'them'}. A new head voids this.`,
+    `The review step accepted ${ids.join(', ')} on ${ids.length === 1 ? 'its reviewer\'s' : 'their reviewers\''} axes, above low severity. ${lead} fresh product-manager judge accepted ${ids.length === 1 ? 'it' : 'them'} against the base branch's decisions, and ${ids.length === 1 ? 'it is' : 'they are'} filed as ${issue}${url ? ` (${url})` : ''}, so head \`${short(head)}\` may merge with no answer of the Human on ${ids.length === 1 ? 'it' : 'them'}. A new head voids this.`,
   ].join('\n');
 }
+// Every text a standing entry's comment may hold: the current one, then the one releases before it posted.
+const residualComments = (args) => [residualComment(args), residualComment({ ...args, legacy: true })];
 
 // Why no residual stand-in may be recorded or stand for `head`, whatever the judge said: standInProblem's, the host
 // `runHost` and telemetry (waiver-stand.mjs judgeHostProblem), or another acceptance that holds the merge, read against
@@ -468,9 +497,17 @@ export function residualComment({ head, issue, url, ids, kind = RESIDUALS }) {
 // securityFlowProblem, over the files `trail` gives); null when none. A `runHost` of null skips the host: the merge guard reads the log the writer's host was confirmed for. A read
 // that fails throws.
 export function standProblem({ config, state, head, base, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs = null, runHost, kind = RESIDUALS }) {
-  const blocked = standInProblem({ state, head, base, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs });
+  const consent = residualConsent({ autonomy, policies, base });
+  const blocked = standInProblem({ state, head, base, autonomy, consent, policies, trail, forge, repo, host, pr, prefix, signoffs });
   const pending = blocked?.bot?.kind === 'pending';
   if (blocked && !pending) return blocked;
+  // Under any consent but full autonomy's, a head at the round cap spends no judge: filing these would leave the cap
+  // waiting for the Human (capHolds), whatever the cap lists.
+  const capped = consent.by === 'autonomy' ? null : capHolds(state, head);
+  if (capped) {
+    const off = autonomy?.why ? `full autonomy is off (${autonomy.why})` : 'full autonomy is off';
+    return { problem: `${capped}, and only full autonomy's round cap stand-in clears a cap that holds an acceptance, so filing these ${kind.noun} would not let the merge through, and ${off}` };
+  }
   const unconfirmed = runHost === null ? null : judgeHostProblem({ host: runHost, config });
   let held = unconfirmed ?? acceptanceProblem(state, head, trailAccepts(trail, policies), claimsAt(state, head));
   if (!held && kind === SECURITY) {
@@ -524,7 +561,7 @@ export function residualStands({ kind = RESIDUALS, project, config = null, state
     const issue = followUp(forge, { pr, issue: issueRef(entry.follow_up?.issue) }, { repo, url, since: state.outcome.at, ids, shown: (found) => issueProblem(found, fixed) });
     const unlabelled = labelsOf(kind).find((label) => !issue.labels.includes(label));
     if (unlabelled) return { problem: `issue ${issue.ref} does not carry the ${unlabelled} label` };
-    const posted = residualComment({ head, issue: entry.follow_up.issue, url: typeof entry.follow_up.url === 'string' ? entry.follow_up.url : null, ids, kind });
+    const posted = residualComments({ head, issue: entry.follow_up.issue, url: typeof entry.follow_up.url === 'string' ? entry.follow_up.url : null, ids, kind });
     const comment = commentProblem({ trail, entry, posted, forge, repo, host: host ?? (typeof url === 'string' ? hostOf(url) : null), pr });
     if (comment) return { problem: comment.problem };
     return { substitute: { kind: kind.kind, head: entry.head, issue: issue.ref, findings: ids }, covered: new Set(ids.map((id) => keyOf(kind, id))) };

@@ -21,7 +21,7 @@ import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { baseReader } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { inboxPath, lessons, pluginInboxPath } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { holdLines } from '../plugins/aidrian/lib/project-forge-holds.mjs';
-import { mergeNotes } from '../plugins/aidrian/lib/project-preflight.mjs';
+import { connectionAsk, mergeNotes } from '../plugins/aidrian/lib/project-preflight.mjs';
 import { SETUP_DOC, SETUP_SECTIONS, setupDocUrl } from '../plugins/aidrian/lib/project-setup-doc.mjs';
 import { pluginRepository } from '../plugins/aidrian/lib/config-version.mjs';
 import { owedReports, reportBody, reportCalls, reportPolicy, runWriter, startedUnneeded, startedWrites } from '../plugins/aidrian/lib/project-report.mjs';
@@ -677,7 +677,17 @@ test('preflight names every blocker at once, and starts nothing', (t) => {
   assert.equal(asked?.counts?.('The card opens with `<!-- codex-pull-request-review-summary -->`, so match it at the start.'), true, 'a review that quotes the card marker counts');
   assert.deepEqual(ok.out.filter((line) => !/^(ask|note) /u.test(line)), ['ok repository', 'ok state', 'ok run', 'ok instructions', 'ok commit', 'ok policy', 'ok machine', 'ok host', 'ok trust', 'ok access', 'ok token-reads', 'ok usage-limit', 'ok tracker', 'ok auto-merge', 'ok handoff', 'ok reviewer', 'ok reviewer-seen', 'ok ci', 'ok runners', 'ok branch-protection', 'ok release-tags', 'ok workflow-secrets'], ok.out.join('\n'));
   assert.equal(ok.exitCode, 0);
-  assert.deepEqual(ok.out.filter((line) => line.startsWith('ask ')).map((line) => line.split(':')[0]), ['ask labels']);
+  assert.deepEqual(ok.out.filter((line) => line.startsWith('ask ')).map((line) => line.split(':')[0]), ['ask tracker', 'ask labels']);
+  // With a Linear tracker, the driver confirms its connection offers the run's issue and comment tools, either missing a
+  // blocker; one with only the PascalCase tools, which the guard refuses a run, is a blocker too, said before
+  // `ask labels` names a label read that connection lacks.
+  const connection = ok.out.find((line) => line.startsWith('ask tracker:'));
+  // Both write tools: a connection with the issue tool and not the comment tool could start a run it cannot report.
+  assert.ok(connection.includes(`offers ${linear.run.issue.tool} and ${linear.run.comment.tool}, `), connection);
+  assert.match(connection, /; one missing is a blocker, /u);
+  assert.ok(connection.includes(`offers only ${linear.run.otherNames.map((each) => each.name).join(', ')} `), connection);
+  for (const name of ['save_issue', 'save_comment', 'CreateIssue', 'UpdateIssue', 'PostComment', 'ListIssues', 'ListIssueLabels']) assert.ok(connection.includes(name), `${name}: ${connection}`);
+  assert.match(connection, /so such a connection is a blocker \(setup: \S+#the-tracker-connection\)$/u);
   assert.equal(ready.claude.starts().length, 0);
   const mergeNote = (out) => out.filter((line) => line.startsWith('note merge-permission:'));
   assert.deepEqual(mergeNote(ok.out).length, 1, 'one note, and it blocks nothing');
@@ -704,7 +714,7 @@ test('preflight names every blocker at once, and starts nothing', (t) => {
   delete ready.forge.refProtection;
   delete ready.forge.workflowSecrets;
   const unread = ready.cmd(['preflight']).out;
-  assert.deepEqual(unread.filter((line) => line.startsWith('ask ')).map((line) => line.split(':')[0]), ['ask reviewer-seen', 'ask ci', 'ask protection', 'ask workflow-secrets', 'ask labels'], 'a forge with no such read');
+  assert.deepEqual(unread.filter((line) => line.startsWith('ask ')).map((line) => line.split(':')[0]), ['ask reviewer-seen', 'ask ci', 'ask protection', 'ask workflow-secrets', 'ask tracker', 'ask labels'], 'a forge with no such read');
   assert.match(unread.find((line) => line.startsWith('ask workflow-secrets:')), /; else projectRun\.workflowSecretsAccepted on the default branch skips the workflow secrets read whole: it accepts all current and future workflow secret exposure for project runs, the repository's, its organization's, and every environment's secrets, so a team sets it only when that is acceptable$/u);
   const off = runFixture(t, { projectRun: { allow: false }, local: null, config: { github: { reviewer: 'none' } } });
   execFileSync('git', ['-C', off.dir, 'remote', 'set-url', 'origin', 'git@github.com:acme/widgets.git']);
@@ -768,14 +778,25 @@ test('the setup doc gives the Human\'s choices for a merge the host blocks, leav
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
-test('every preflight blocker line, and the labels ask, ends with the setup doc section that clears it', (t) => {
+test('the tracker ask comes from the adapter: one with no other names, or no issue tool, asks nothing', () => {
+  const run = { issue: { tool: 'write_ticket' }, otherNames: [{ name: 'WriteTicket', instead: 'write_ticket' }] };
+  assert.match(connectionAsk({ run }), /^ask tracker: confirm the tracker connection of this session offers write_ticket, .* offers only WriteTicket names its tools another way/u);
+  assert.match(connectionAsk({ run: { ...run, comment: { tool: 'write_note' } } }), /^ask tracker: confirm the tracker connection of this session offers write_ticket and write_note, /u);
+  assert.equal(connectionAsk({ run: { ...run, otherNames: [] } }), null);
+  assert.equal(connectionAsk({ run: { issue: run.issue } }), null);
+  assert.equal(connectionAsk({ run: { otherNames: run.otherNames } }), null);
+  assert.equal(connectionAsk({}), null);
+  assert.equal(connectionAsk(null), null);
+});
+
+test('every preflight blocker line, and the tracker and labels asks, end with the setup doc section that clears it', (t) => {
   const doc = readFileSync(path.resolve(import.meta.dirname, '..', SETUP_DOC), 'utf8');
   const anchors = new Set(doc.split('\n').map((line) => /^#{2,3} (.+)$/u.exec(line)?.[1]).filter(Boolean).map(slugOf));
   for (const [name, anchor] of Object.entries(SETUP_SECTIONS)) assert.ok(anchors.has(anchor), `${name}: ${SETUP_DOC} has no heading #${anchor}`);
   // A project's checkout has no copy of the doc: the pointer is its address in the repository the manifest names.
   assert.equal(setupDocUrl(), `${pluginRepository()}/blob/main/${SETUP_DOC}`);
   assert.match(setupDocUrl(), /^https:\/\/[^/]+\/[^/]+\/[^/]+\/blob\/main\/docs\/project-run-setup\.md$/u);
-  const pointed = (out) => out.filter((line) => line.startsWith('blocker ') || line.startsWith('ask labels:')).map((line) => {
+  const pointed = (out) => out.filter((line) => line.startsWith('blocker ') || line.startsWith('ask labels:') || line.startsWith('ask tracker:')).map((line) => {
     const found = / \(setup: (\S+)#([a-z0-9-]+)\)$/u.exec(line);
     assert.ok(found && found[1] === setupDocUrl() && anchors.has(found[2]), `no setup section: ${line}`);
     return [line.slice(0, line.indexOf(':')), found[2]];
@@ -796,7 +817,7 @@ test('every preflight blocker line, and the labels ask, ends with the setup doc 
   writeFileSync(path.join(ready.env.CLAUDE_CONFIG_DIR, '.claude.json'), JSON.stringify({ projects: {} }));
   assert.deepEqual(Object.fromEntries(pointed(ready.cmd(['preflight']).out).filter(([name]) => name !== 'blocker usage-limit')), {
     'blocker instructions': 'state-folder', 'blocker trust': 'trust-the-runs-folder', 'blocker reviewer-seen': 'review-bot', 'blocker ci': 'auto-merge-and-ci',
-    'blocker branch-protection': 'forge-rules', 'blocker release-tags': 'forge-rules', 'blocker workflow-secrets': 'forge-rules', 'ask labels': 'the-decision-label',
+    'blocker branch-protection': 'forge-rules', 'blocker release-tags': 'forge-rules', 'blocker workflow-secrets': 'forge-rules', 'ask tracker': 'the-tracker-connection', 'ask labels': 'the-decision-label',
   });
   // An access halt of the token's own points at the keychain step, not the host's settings.
   const none = ready.cmd(['preflight'], { forge: { ...ready.forge, authToken: () => { throw new Error('not logged in'); } } }).out;

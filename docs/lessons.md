@@ -235,12 +235,17 @@ and an occurrence after its fix reopens it like any other.
 
 A signal with target `plugin` lands in the [plugin's inbox](#the-plugins-inbox).
 
-- **The [delivery check](hooks.md#delivery-check) sends a subagent back.** Key `delivery-check:<agent type>`; P2, `bug`;
-  target `plugin` for an `aidrian:` agent, `project` for any other.
+- **The [delivery check](hooks.md#delivery-check) sends a subagent back.** Key `sent-back:missing_file:<agent type>` when a
+  file the agent said it wrote does not exist, with or without an unwritten handoff, else `sent-back:handoff:<agent type>`;
+  P2, `bug`; target `plugin` for an `aidrian:` agent, `project` for any other, a Codex or OpenCode `aidrian-<name>`
+  included, since a project may define an agent under that ID ([send-back causes](hooks.md#send-back-causes)).
   It stays quiet: it fires only when a file the agent said it wrote does not exist, or a handoff file its brief named
   is still unwritten, with no report to write there or a write that failed, once per stop. Its note names which of the two it was.
+  Each [send-back cause](hooks.md#send-back-causes) has its own key, so a fix for one is never judged by another.
+  An inbox that holds a lesson under the old key `delivery-check:<agent type>`, and none under the cause's own key,
+  keeps receiving the occurrence there, open or resolved, so that lesson is seen again or reopened as before.
 - **A subagent ends its turn with a background task it started still running**, after the [background check](hooks.md#background-check)
-  already sent it back 5 times in a row to wait. Key `idle-with-children:<agent type>`; P2, `gap`; target `plugin`.
+  already sent it back 5 times in a row to wait. Key `idle-with-children:<agent type>`, the `background` cause's key; P2, `gap`; target `plugin`.
   It stays quiet: a send-back is the check working; only the stop the cap lets end, with the task still running, counts.
 - **One of the plugin's [blocking rules](hooks.md#recorded-blocks) blocks one agent run 3 times for the same cause.** Key `hook-deny:<rule>`; P2, `gap`;
   target `project` for `agent-gates` and `tracker-guard`, whose gates and `tracker` key the project writes, `plugin` for any other.
@@ -254,8 +259,15 @@ A signal with target `plugin` lands in the [plugin's inbox](#the-plugins-inbox).
   The tracker write guard's [refusal of a write with no read yet](config.md#how-a-write-is-judged) counts once at most, at the session's end,
   and only when no read was recorded, so a batch of first writes never fires this, and a session stuck on that refusal files no lesson by itself.
   With `telemetry.enabled` or `telemetry.hookDenies` off, such a session leaves no row either, though the agent still sees each refusal.
-- **`aidrian pr await-review --request` stops at the round limit**, config.json `github.maxReviewRounds`.
-  Key `review-rounds`; P2, `project`.
+- **`aidrian pr await-review --request` or `aidrian pr review` stops at the round limit while the last round still had open work**,
+  config.json `github.maxReviewRounds`. Key `review-rounds`; P2, `project`.
+  Open work is an open or uncounted finding, a failing check, a removed test, a flow whose invariants are not all held,
+  or a review bot answer that was not clean; an approving bot review with no inline comment is clean.
+  A last round that came back clean records nothing, though the command still stops with `round_limit` and exit 4.
+  After a push, `aidrian pr review` reads the current head's cap evidence, such as a deleted flow test or an attest on
+  that head, not only the last reviewed round's. A carried bot cap there has lost the bot's clean answer, so a plan that
+  hits its own cap before asking the bot files the lesson even for a round the bot answered clean; a cause rebuilt for
+  a round an older plugin kept none for holds no flow evidence, so a violated invariant there is not counted.
   It stays quiet: it fires once per pull request and round count, and a re-run at the same count adds nothing.
 - **A tool runs on a server the [tracker](config.md#tracker) lists name, and neither list names the tool.**
   Key `tracker-unlisted:<tool>`; P2, `gap`; target `project`.
@@ -274,7 +286,9 @@ That folder also holds a marker per tool noted, so a session notes each tool onc
 Not recorded: the session-length reminder fires in most long sessions by design, and its numbers are already in the dispatch log.
 Another producer, such as a script that reads `aidrian report`, can add its own signal with `aidrian lesson add --key <key>`.
 The `harness-health` skill does that for the problems of [`aidrian report health`](dispatch-log.md#health) that the Human accepts:
-a sent-back agent, a blocking rule, and review rounds take the keys above, so each is the same lesson seen again,
+a sent-back agent, a blocking rule, and review rounds take the keys above, so each is the same lesson seen again;
+a sent-back problem takes the key of its [send-back cause](hooks.md#send-back-causes), or the old `delivery-check:<agent type>`
+when a lesson holds that and none holds the cause's own, so it joins that lesson,
 and the other problems take `health:<kind>`, followed by `:<agent or doc>` when the problem has one.
 A problem whose key belongs to a resolved lesson is captured only when the rows dated after that resolution show it again,
 so the failures that led to a fix never reopen it.

@@ -198,12 +198,16 @@ const listsSource = (each, source) => (typeof each === 'string' && each.startsWi
 // its hash (projectHash), or a `state.dir` on the default branch, which moves B's records out of the folder the route reads.
 export const fromProjectsProblem = (policies, base, from) => fromProjectsProblems(policies, base, from).next().value ?? null;
 
-// Each of those refusals, in that order.
-export function* fromProjectsProblems({ main, policy, basePolicy }, base, from) {
+// Each of those refusals, in that order. A config.json that does not parse (branchPolicies' `unread`) reads as the
+// defaults, whose list is empty: the failed read comes before the list's refusal, and a branch whose config did not
+// parse (`unreadOn`) is left out of that refusal, since its team refused nothing. The failed read refuses it alone.
+export function* fromProjectsProblems({ main, policy, basePolicy, unread = null, unreadOn = [] }, base, from) {
   const { source, repo, host } = from;
   if (host !== source.host) yield `it is a pull request of ${host}, and this project run's repository ${source.repo} is on ${source.host}: a merge from another project stays on its run's host`;
+  if (unread) yield `${repo}'s github.autoMerge.fromProjects could not be read (${unread}), so this project run of ${source.repo} may not merge in it`;
   const lists = (config) => (Array.isArray(config?.github?.autoMerge?.fromProjects) ? config.github.autoMerge.fromProjects : []);
-  const missing = [...new Set([[main, policy], [base ?? main, basePolicy]].filter(([, config]) => !lists(config).some((each) => listsSource(each, source))).map(([name]) => name))];
+  const read = [[main, policy], [base ?? main, basePolicy]].filter(([name]) => !unreadOn.includes(name));
+  const missing = [...new Set(read.filter(([, config]) => !lists(config).some((each) => listsSource(each, source))).map(([name]) => name))];
   if (missing.length) {
     yield `${repo} does not list ${source.repo} in github.autoMerge.fromProjects on ${missing.join(' and ')}, by name or as ${projectHash(source.host, source.repo)}, so this project run of ${source.repo} may not merge in it; only that list, on ${repo}'s own branches, grants it`;
   }

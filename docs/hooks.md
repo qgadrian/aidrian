@@ -284,7 +284,7 @@ It receives no custom instructions and runs no blocking `PreCompact` script.
 | Extra round approval | `aidrian pr extend <PR> --human approve` without the Human's answer in the session ([review.md](review.md#extra-rounds)) | none: the Human answers, or runs it in their own shell |
 | Round limit delegation | `aidrian pr delegate <PR>` without the Human's own answer to the merge guard's round-limit question in the session that leaves the ship decision to the session, and from a subagent ([Merge guard](#merge-guard)). Verified on Claude Code 2.1.295 to 2.1.328 in the terminal; in the desktop app, and on Codex, whose transcript the rule cannot read, the Human runs it | none: the Human answers, or runs it in their own shell |
 | Round cap stand-in | `aidrian pr file-findings <PR>` from a subagent, which records [full autonomy's](config.md#the-round-cap-floor) stand-in for the Human's answer at the round cap | none: the session that owns the pull request runs it |
-| Residual stand-in | `aidrian pr file-residuals <PR>` from a subagent, with `--security` or not, which prints the judge's brief or records [full autonomy's](config.md#the-residual-floor) stand-in for the Human on a table acceptance above low or [on a security finding](config.md#the-security-floor) | none: the session that owns the pull request runs it |
+| Residual stand-in | `aidrian pr file-residuals <PR>` from a subagent, with `--security` or not, which prints the judge's brief or records [the residual floor's](config.md#the-residual-floor) stand-in for the Human on a table acceptance above low or [on a security finding](config.md#the-security-floor) | none: the session that owns the pull request runs it |
 | Quota fallback choice | `aidrian pr review <PR> --quota-fallback` without the Human's pick in the session ([review.md](review.md#out-of-quota)) | none: the Human answers, or runs it in their own shell |
 | Product feedback answer | `--by human` on a [product feedback](config.md#product-feedback) item without the Human's answer in the session | none: the Human answers, or runs it in their own shell |
 | Product feedback post | `aidrian pr product-feedback post` on a pull request from outside the team without the Human's answer in the session, and from a subagent | none: the Human answers, or runs `post` in their own shell |
@@ -1489,6 +1489,11 @@ variable, or `$(…)`, is blocked while the shell may be in the main checkout, u
 is an absolute folder outside it, as `/tmp/$x` is: it may name a tracked file. A variable the line assigns is not read,
 `S=/tmp/x; echo x > "$S/a"` included, since whether an assignment runs, and in which shell, the text does not say:
 name the path literally.
+A quoted or escaped `~`, as in `"~/x"`, `'~/x'`, or `\~/x`, names a folder called `~` in the shell's folder,
+as bash, zsh, and sh read it: `rm -rf "~"` removes no home folder, `echo x > "~/t.txt"` is a
+write to `~/t.txt` in the main checkout, and `"~/$x"` is a relative path built from a variable. Accepted residual: a
+partly quoted `~"/x"`, `~\/x`, or `""~/x`, which zsh expands and bash and sh do not, is read as the home folder, and so
+is a quoted `~` in a path the rule joins to a folder, such as a file under `ruby -C`, a backup, or a name `cp` makes.
 A file edit whose payload names no file the host's adapter can read, such as a Write with no path or a patch it cannot
 parse, is blocked from the main checkout too, since the rule cannot tell it writes no tracked file.
 
@@ -1700,10 +1705,16 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   finds, such as `find -delete`.
   An interpreter's code that names the file anywhere, in a quoted text or a comment, counts as naming it, as the
   interpreter rule above says: code can derive the path from any text, as `'see .aidrian.local.json'.split()[1]` does.
-  So a docs or test file edit written from Python or Node whose new text mentions the file and a switch is refused, and
-  the refusal says to make it with the Edit or Write tool, which this rule judges by the file it writes. A shell heredoc
-  to that file, as `cat > docs/x.md <<'EOF'`, writes that file alone and runs too, and so does a read-only search, such
-  as a `grep` of a transcript for the key and the file.
+  So a docs or test file edit, or a handoff brief, written from Python or Node whose new text mentions the file and a
+  switch is refused, and the refusal says to make it with the Edit or Write tool, which this rule judges by the file it
+  writes, or, for a session with neither, such as an OpenCode orchestrator, with a shell heredoc to that file,
+  `cat > '<file>' <<'<END>'`, which writes that file alone and runs too. The path goes in single quotes, each `'` in it
+  written as `'\''`, so a state folder with a space or an apostrophe in it stays one target and no part of it is read as
+  shell syntax, and `<END>` is a word no line of the text is alone, since a line such as
+  `EOF` in a code example would otherwise end the text there and run the rest as commands. That is how a brief whose
+  prior locked a decision about `handoff.maxTokens` in that file carries the line
+  [`aidrian handoff check`](handoff.md) asks for. A read-only search, such as a `grep` of a transcript for the key and
+  the file, runs as well.
 - With or without gates, the same holds for `review.productFeedback` in that file: a Write, Edit, or apply_patch that changes it,
   through a JSON-escaped key, a removed key, or a file left unparsable included, or a Bash command that names `productFeedback`:
   the machine's [product feedback](config.md#product-feedback) choice is the main session's. So does
@@ -2779,16 +2790,28 @@ The subagent stop hook sends a subagent back for five causes, and its `stop` row
 `sent_back_for` ([dispatch-log.md](dispatch-log.md#stop-when-a-subagent-ends)). `aidrian report` counts the runs each
 cause sent back in its words, and `aidrian report health` names the leading one with its check.
 
-| Cause | The report's words | When | Check |
-| --- | --- | --- | --- |
-| `background` | background task | A background shell or agent it started still runs. | the [background check](#background-check) |
-| `missing_file` | missing file | Its last message presents a file as written that does not exist. | the [delivery check](#delivery-check) |
-| `handoff` | handoff file | A handoff file its brief named is not written, and it gave no report to write there. | the [delivery check](#delivery-check) |
-| `marker` | handoff marker | Its brief's `Handoff file:` marker names a path the hook cannot fill. | the marker check, part of the [delivery check](#delivery-check) section |
-| `evidence` | test claim with no run | Its report says a test command passed, with no finished run of its own that shows it. | the [evidence check](#check-runs) |
+| Cause | The report's words | When | Check | Lesson key |
+| --- | --- | --- | --- | --- |
+| `background` | background task | A background shell or agent it started still runs. | the [background check](#background-check) | `idle-with-children:<agent type>` |
+| `missing_file` | missing file | Its last message presents a file as written that does not exist. | the [delivery check](#delivery-check) | `sent-back:missing_file:<agent type>` |
+| `handoff` | handoff file | A handoff file its brief named is not written, and it gave no report to write there. | the [delivery check](#delivery-check) | `sent-back:handoff:<agent type>` |
+| `marker` | handoff marker | Its brief's `Handoff file:` marker names a path the hook cannot fill. | the marker check, part of the [delivery check](#delivery-check) section | `sent-back:marker:<agent type>` |
+| `evidence` | test claim with no run | Its report says a test command passed, with no finished run of its own that shows it. | the [evidence check](#check-runs) | `sent-back:evidence:<agent type>` |
 
 A send-back can have several causes, such as a missing file and a test claim at once. A row written before
-`sent_back_for` existed shows its send-back under `cause not recorded`.
+`sent_back_for` existed shows its send-back under `cause not recorded`, whose key is `delivery-check:<agent type>`.
+
+Each cause's lesson has that one key, built by `sendBackLesson` in `lib/lesson-signals.mjs`, and one inbox: the plugin's
+for an `aidrian:` agent, the project's for any other, and the plugin's for `background` whatever the agent.
+An agent's lesson goes to the inbox every project on the machine reads only when its ID proves it is the plugin's:
+Claude Code names a plugin's agents `<plugin>:<agent>` itself, and no project agent can take such a name. A Codex or
+OpenCode `aidrian-<name>` is a plain ID a project may define itself, which its host then loads in place of the
+plugin's, so its lesson, whose note names the project's paths, stays in the project's inbox.
+`delivery-check:<agent type>` is also the old key of `missing_file`, `handoff`, `marker`, and `evidence`, which shared it
+before each had its own: an inbox that holds a lesson under it, and none under the cause's own key, keeps that lesson.
+The stop hook itself files only two [automatic lessons](lessons.md#automatic-lessons): the delivery lesson, at a
+`missing_file` or `handoff` send-back, and the background lesson, at the stop the background cap lets end.
+`marker` and `evidence` have keys for the health view's problems, and no lesson the hook files.
 
 ## Background check
 
@@ -3663,7 +3686,7 @@ snapshot's `displayText` removes). One call writes at most 32 rows and has git r
 
 | Kind | From | Its repository and pull request |
 | --- | --- | --- |
-| `created` | `gh pr create`, never with `--dry-run`, which creates nothing | A line of the output, from its last 64 KB, that is exactly a pull request link. Its repository must be the one `-R` or `GH_REPO` names, else one of the repositories the remotes of the call's folder name, so a fork's pull request on its parent records the parent and an echoed link of another repository records nothing. The output is read only when `gh pr create` is the line's one command, after a leading `cd` or bare variable assignments, with no other command that could print, so `git -C <folder> status; gh pr create` records nothing: a `cat` with no redirection inside a substitution, such as a heredoc body, is the one other command allowed, so `gh pr create && echo <link>` records nothing |
+| `created` | `gh pr create`, never with `--dry-run` in any spelling, `--dry-run=false` included, which may create nothing, nor with a word that may spread into several, such as `"${opts[@]}"` or `"$@"`, which may hide one | A line of the output, from its last 64 KB, that is exactly a pull request link. Its repository must be the one `-R` or `GH_REPO` names, else one of the repositories the remotes of the call's folder name, so a fork's pull request on its parent records the parent and an echoed link of another repository records nothing. The output is read only when `gh pr create` is the line's one command, after a leading `cd` or bare variable assignments, with no other command that could print, so `git -C <folder> status; gh pr create` records no number: a `cat` with no redirection inside a substitution, such as a heredoc body, is the one other command allowed, so `gh pr create && echo <link>` records no number either. A create with no such link, as when its output went elsewhere, records its head instead, which the snapshot resolves as it does a pushed branch, and only where nothing leaves room for doubt, so any other create records none. The host saw the line finish with exit 0: Claude Code's `PostToolUse` for a call it did not start or move to the background, OpenCode's `exitCode` for a completed call whose output it read, and never Codex, which sends no exit status. The line is one segment whose first word is `gh` as written, so the exit is its own and nothing after it moved the branch: a pipe, `\|\|`, `&&`, `&`, `!`, braces, a subshell, a `cd`, a leading assignment, and any wrapper or keyword such as `env`, `sh -c`, `xargs`, `command`, `coproc`, or `repeat` record none. It submits with no prompt, as gh does when it fills its text (`-f`, `--fill`, `--fill-first`, `--fill-verbose`) or has both a title and a body: `-t`, `--title`, `-b`, and `--body` count whatever their value, as gh counts them, and `-F` or `--body-file` only when its last value is plain text that is not empty, never one the shell fills in. It has none of `-w`, `--web`, `-e`, `--editor`, or `--recover`, in any value, since those may end with no pull request. Every option is a two-letter `-x` or a `--name`, with `=value` only for an option that takes one, since a grouped or attached short option such as `-f=T`, a value that starts with `-`, or a switch given a value such as `--fill=0` reads otherwise than gh reads it; such a create records no branch row, though a printed link still records its number. Its base is the repository `-R` or `GH_REPO` names, else the one repository on a declared host in the folder's remotes, with no key set that may give gh another head or base: `remote.<name>.push`, `branch.<name>.pushRemote`, `remote.pushDefault`, a `remote.<name>.fetch` other than the remote's default, a `push.default` other than `simple` or `current`, the `remote.<name>.gh-resolved` that `gh repo set-default` writes, or a `url.<base>.insteadOf` or `pushInsteadOf` rewrite, which gh applies and this reader does not. A head its last `-H` or `--head` names is that branch of the base, a number included; an empty or `owner:branch` head records none. With no head, gh takes the branch the current one pushes to or tracks, so the current branch is recorded only with no `-R` or `GH_REPO`, the base from the remotes, and a branch that tracks nothing or the branch of its own name. pr-write's `gh pr create --draft --base <base> --title <title> --body-file <file>` records its branch; `cd <folder> && gh pr create --fill`, `git push && gh pr create --fill`, and `gh pr create --draft` record none. Two creates of one head into different bases share that branch's ref, as its pushed rows do, and show as one |
 | `pushed` | `git push` | What git itself recorded, not the command's words: each remote-tracking ref whose reflog, `<git common dir>/logs/refs/remotes/<remote>/<branch>`, ends in an `update by push` entry written within the last 60 s (`PUSH_WINDOW_MS` in `lib/git-push.mjs`) whose new commit is the HEAD commit of the call's folder, so git's own remote selection, `push.default`, `remote.<name>.push`, and refspec mapping decide the branch, and `git push origin HEAD && git switch main` records the branch pushed. The branch is the ref's path after `<remote>/`, the remote the configured one whose name, the longest, starts that path, and the repository that remote's first `remote.<name>.pushurl` when one is set, so a push to a fork records the fork and a push URL that names no repository records nothing, else its first `remote.<name>.url`. Logs older than the window by their mtime are skipped, a symlink is never followed, and only each log's last line is read, from its last 4 KB, 4,096 entries at most. A push to a URL that no remote names, a tag, a delete, and a dry run update no remote-tracking ref, and a reftable repository keeps no such log, so they record nothing, an accepted limit. Every worktree of a repository shares those logs, so the HEAD commit keeps another worktree's push out; a push of a branch other than the one checked out, such as `git push origin other`, records nothing for the same reason, also accepted, and so is a sibling worktree's push of that same commit within the window. A push an earlier call made within the window is read again, also accepted, and its repeat is left out as below |
 | `touched` | `gh pr ready`, `edit`, `merge`, `checks`, `view`, `comment` | A link names its own repository. A number, a branch, or no target takes the repository `-R` or `GH_REPO` names, else the one repository on a declared host the folder's remotes name, and nothing when they name several, as in a fork checkout. No target is the folder's current branch, or the pull request gh checked out on it, as its `branch.<name>.merge` of `refs/pull/<n>/head` names, and nothing when a later command on the line runs `git checkout`, `git switch`, or `git worktree add`, since the branch is read after the line. An `owner:branch` target is that branch of the owner's repository of the same name, gh's fork |
 
@@ -3684,7 +3707,13 @@ one included, runs `cd`, `pushd`, or `popd`, plain or through `builtin`, the pay
 per-command override such as `env -C ../worktree`; and
 otherwise none, so the call records nothing. `cd sub && gh pr create`, `cd /gone; gh pr create`, `cd <folder> & gh pr view`,
 and `git push && cd /other` record nothing.
-The current branch is read with `git symbolic-ref`, the remotes' `url` and `pushurl` and branches' `merge` with one `git config --get-regexp`, and, on a line that runs `git push`, the git common dir with one `git rev-parse --git-common-dir` and the HEAD commit with one `git rev-parse HEAD`, in that folder: no word of the line or value of the ledger reaches git's arguments.
+The current branch is read with `git symbolic-ref -q HEAD`, its `refs/heads/` taken off as gh takes it.
+`--short` would give `heads/<name>` when a tag shares the name.
+The remotes' `url` and `pushurl`, the branches' `merge`, and the keys a create's branch row checks are read with one
+`git config --get-regexp`.
+On a line that runs `git push`, the git common dir is read with one `git rev-parse --git-common-dir` and the HEAD commit
+with one `git rev-parse HEAD`, in that folder.
+No word of the line or value of the ledger reaches git's arguments.
 
 What may point a call at another repository records nothing: a folder, repository, or target the shell
 fills in, a word it fills in unquoted anywhere in a `gh` call, since it may split into a second `-R`, a line that sets,
@@ -3693,7 +3722,7 @@ switches such as `--no-pager` (so `-c`, `--config-env`, `--git-dir`, and `--work
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_NAMESPACE`, or a `GIT_CONFIG` variable, or reads a shell file into the
 shell with `source` or `.`, which may set any of them.
 A `url.<base>.insteadOf` rewrite in the folder's config is not applied, an accepted limit: such a remote records its
-URL as written.
+URL as written, and a create's branch row with no `-R` or `GH_REPO` records nothing under one.
 
 The forge seam: `scripts/hook-bash-post.mjs` and `lib/session-prs.mjs` name no forge. The reading of `gh pr` calls,
 `GH_REPO`, and the pull request link is GitHub's, in `lib/rules/github/session-calls.mjs`, which runs nothing; the hook
@@ -3702,7 +3731,11 @@ hands it to `session-prs.mjs` in a table keyed by the adapter's `id`. A later fo
 
 The output comes from the host's adapter, its `shellOutput`, never from a payload field read in shared code: Claude
 Code's `stdout`, Codex's one string of output, and OpenCode's `output.output`, the text of its shell tool's result.
-A response the adapter cannot read gives no `created` row, while `pushed` and `touched` rows still record. A call the host reports as interrupted, a session id that fails `SESSION_ID`,
+A response the adapter cannot read gives no `created` row of a number.
+It gives the head branch row above only where the adapter's `shellRun` still reports the call finished with exit 0,
+which on Claude Code needs its stdout or stderr and on OpenCode its output, so most often it gives none.
+`pushed` and `touched` rows still record.
+A call the host reports as interrupted, a session id that fails `SESSION_ID`,
 a payload folder with no project, and input the hook cannot read write nothing. The hook never refuses, always exits 0,
 and prints nothing on stdout or stderr.
 

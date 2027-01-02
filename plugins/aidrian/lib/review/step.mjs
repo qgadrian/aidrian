@@ -15,22 +15,21 @@ import { touchedCitations } from './cited.mjs';
 import { buildPlan, classify, DEPTHS, detectFlows, HARNESS_FLOW, mergePlans, mergeStages, pathPattern } from './plan.mjs';
 import { flowsFloor, policyFilesLifted } from './merge-trust.mjs';
 import { botCommentsOf, BUILT_IN, confinedReason, resolveEngine, reviewerMap, satisfies } from './reviewers.mjs';
-import { buildHistory, closingSwitch, extensionLogger, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
+import { buildHistory, closingSwitch, extensionLogger, stopConsent, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
 import { heldMessage, noteLocalOutcome, publishState, readLocalState, readRecord, recordFile, sameCommit, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { repoFlag } from '../remotes.mjs';
-import { isFindingId, MAX_COUNTER, notedPlan, recordFindings } from './findings.mjs';
+import { isFindingId, MAX_COUNTER, notedPlan, recordFindings, scopeFindings } from './findings.mjs';
 import { deleteOwn, handledKeys } from './delete.mjs';
 import { mappedPosts } from './markers.mjs';
 import { fillThreads, raiseFloor, readMarked } from './inline.mjs';
-import { answerThreads } from './replies.mjs';
 import { gitPaths, trackedSet, untextedBlocking } from './publish.mjs';
 import { closingRange, fromInside, postContext, readReading } from './dispatch.mjs';
 import { acceptByBody } from './settled.mjs';
 import { countedFor, humanMerge } from './settled-bot.mjs';
 import * as quota from './quota.mjs';
 import { readManifest, visualMatrix, visualRoutes } from './visual.mjs';
-import { headToReview } from './pushed.mjs';
+import { headRepoOf, headToReview } from './pushed.mjs';
 import { runPlanCommand, stderrTail } from './base-worktree.mjs';
 import { baseReviewAt, baseReviewMoved, commandFiles, holdToBase, reviewInForce } from './in-force.mjs';
 import { carriedRulingsOf, evidenceOf, keptSignoffsOf, selectionSince } from './evidence.mjs';
@@ -61,7 +60,7 @@ const HARNESS_INVARIANT = Object.freeze({
 });
 
 // The fields the review step reads of its pull request.
-const CHANGE_FIELDS = 'number,headRefOid,headRefName,baseRefName,url,title,body,state';
+const CHANGE_FIELDS = 'number,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName,url,title,body,state';
 
 // The files tracked at `commit`, none when git cannot list them.
 const trackedAt = (root, commit) => [...(trackedSet(root, commit) ?? [])];
@@ -122,6 +121,17 @@ export function confinedSession(env, { home } = {}) {
   return mark && mark.pending !== true && typeof mark.project === 'string' && typeof mark.issue === 'string' ? `the confined session of project run ${mark.project}, issue ${mark.issue}` : null;
 }
 
+// The pull request's own change from `base` to `head` (diff.mjs changedFiles), as { changes, error }: the change's files,
+// or null with `error`, one line that names the read that failed and git's reason. A failed read is no change: the
+// classifier then keeps every finding inside it (findings.mjs outsideChange).
+export function ownChange(root, base, head) {
+  try {
+    return { changes: changedFiles(root, base, head), error: null };
+  } catch (error) {
+    return { changes: null, error: `the pull request's own change (git diff ${String(base).slice(0, 7)} ${String(head).slice(0, 7)}) could not be read (${stderrTail(error.message, { chars: 200 })}): no finding is outside it` };
+  }
+}
+
 // Plans the step into `s`. Returns the step's result when it ends here, or null when the stages run next.
 export async function prepareStep(s) {
   const { opts, project, config, env, forge, codex, run, settle } = s;
@@ -134,8 +144,9 @@ export async function prepareStep(s) {
   const repoArg = repoFlag(project, repo);
   const n = info.number;
   // Right after a push the forge may still report the commit it built on: this checkout's pushed head wins, and a local
-  // commit past it is named rather than an older round re-served (lib/review/pushed.mjs).
-  const at = headToReview(root, info.headRefOid, info.headRefName);
+  // commit past it is named rather than an older round re-served (lib/review/pushed.mjs). The head repository is the pull
+  // request's own, never `opts.repo`, which names its base.
+  const at = headToReview(root, info.headRefOid, info.headRefName, headRepoOf(info));
   const head = at.head;
   // A merged or closed pull request never adopts another head, so a round for this one would be a verdict about nothing:
   // it stops before anything is read or written (change-ended.mjs).
@@ -153,6 +164,9 @@ export async function prepareStep(s) {
   if (capped) throw new Error(capped);
   // Full autonomy's switch for the closing round past the cap, read only once a step asks it.
   const closing = closingSwitch({ project, committed, forge, repo, url: info.url, base: info.baseRefName });
+  // The proportion stop's consent (run.mjs proportionStop): full autonomy, or the team's github.autoMerge.allow, read
+  // only once a step asks it.
+  const consent = stopConsent({ project, forge, repo, url: info.url, base: info.baseRefName, pr: n });
 
   // The config in force, and what in the change touches how the project is reviewed.
   // The head's review config is read from the head commit, not this checkout, which may be on another branch; only
@@ -251,7 +265,21 @@ export async function prepareStep(s) {
   try {
     botComments = botCommentsOf(onPr ? comments : conversation(), committed.github.reviewer ?? null);
   } catch {}
-  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments });
+  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, consent, review, onPr, comments, summary, state, paths, post, botComments });
+
+  // The pull request's own change, the files it adds, changes, or deletes against the merge base with the base's current
+  // tip, read from commits once a step, never a merge's own scope, which after a merge from the base holds only what the
+  // merge changed. Every pass result on record is classified against it before anything reads a count: a finding outside
+  // it is `pre_existing` and blocks nothing, and one whose file the change now touches opens again, which also classifies
+  // an attest's findings and a result reused from an earlier head (docs/review.md#findings-outside-the-change). A read
+  // that fails classifies nothing as outside: every flag comes off, and the step result's `pre_existing_error` says which
+  // read failed (ownChange).
+  const { changes: own, error: ownError } = ownChange(root, base, head);
+  if (ownError) s.ownPathsError = ownError;
+  s.ownPaths = own ? new Set(own.map((change) => change.file)) : null;
+  for (const [id, result] of Object.entries(isObject(state.passes) ? state.passes : {})) {
+    if (scopeFindings(result, s.ownPaths)) recordFindings(state, id, result, { mint: state.floored === true, kept: true, range: closingRange(root, base) });
+  }
 
   // A merge from the base branch onto the head whose review last came back `received` (diff.mjs baseMergeOf). That
   // head is the outcome's while it is on another head; on a later step for the same merge head, the one a carried
@@ -312,19 +340,20 @@ export async function prepareStep(s) {
     }
   }
   if (baseMerge?.clean) {
-    // A carried review answers the closed findings' threads as a finished step does (replies.mjs answerThreads), before
-    // the record is written, so their marks are kept and posted.
-    const replies = onPr ? answerThreads(s) : null;
+    // A carried review saves a finished outcome, so it ends as a finished step does (run.mjs closeOut): it takes in what
+    // another machine's write of the posted record marked meanwhile, sweeps for that mark, and answers the closed
+    // findings' threads on the normalized record, before the record is written, so their marks are kept and posted.
+    // settle then judges the passes on the marked record.
     const merge = humanMerge(countedFor(state, head, { status: 'received', head, carried_from: reviewedHead }));
-    const carried = settle({
-      ...(replies ? { replies } : {}), ...(merge ? { human_merge: merge } : {}),
+    const carried = settle(s.closeOut({
+      ...(merge ? { human_merge: merge } : {}),
       status: 'received', pr: n, repo, head, base, carried_from: reviewedHead, carried_base: mergedBase, round: state.rounds.length, depth: 'none',
       max_rounds: roundCap({ baseline: opts.maxRounds ?? cap, granted: grantedRounds(state, 'plan', policy, null, closing) }).maxRounds,
       plan: { depth: 'none', reasons: [`a clean merge from ${info.baseRefName}: the review of ${reviewedHead.slice(0, 7)} carries to this head`], flows: [], stages: [] },
-    });
-    // Published as the review step publishes, so another machine's merge guard reads the same record.
-    const summaryError = onPr ? publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, n, body), edit: (id, body) => forge.editComment(repo, id, body), viewer }, 'received', post()) : null;
-    return summaryError ? { ...carried, summary_error: summaryError } : carried;
+    }));
+    // Published as the review step publishes, so another machine's merge guard reads the same record, with the status
+    // settle saved: the retry, when the write's normalization made a pass block again (run.mjs blockingPasses).
+    return onPr ? s.publishSummary(carried, () => publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, n, body), edit: (id, body) => forge.editComment(repo, id, body), viewer }, carried.status, post())) : carried;
   }
   // A head at the round cap that only caught up with the base branch since the last round's head (diff.mjs
   // baseCatchUp): the cap carries to it (run.mjs capReached), with no round and no extra-round question, unless the
@@ -340,7 +369,7 @@ export async function prepareStep(s) {
   }
   const scope = baseMerge ? baseMerge.scope : null;
   if (scope) state.remerge = { head, from: reviewedHead };
-  const changes = scope?.changes ?? changedFiles(root, base, head);
+  const changes = scope?.changes ?? own ?? changedFiles(root, base, head);
   const changedPaths = new Set(changes.map((change) => change.file));
   const harnessChanged = [];
   if (changed.length && changedPaths.has(project.paths.config)) harnessChanged.push(project.paths.config);
@@ -535,6 +564,13 @@ export async function prepareStep(s) {
   // The plan note for this head (G1, H6): each pass of the plan with its stage, its reviewer, and whether the plan
   // requires the security reviewer for it, and the flows' invariant pairs. The posted copy names only what it holds.
   state.planNote = planNote(plan, map, state.planNote, base);
+  // A pass this head's plan holds for the security reviewer counts every finding it reports, outside the change too
+  // (docs/review.md#findings-outside-the-change): a result classified before a push made the plan require that reviewer
+  // drops its outside flags, opens again, and takes the security mark, so the pass runs again and blocks until fixed.
+  for (const [id, result] of Object.entries(state.passes)) {
+    const securityPass = state.planNote.passes[id]?.security === true || state.dispatched?.[id]?.security === true;
+    if (securityPass && scopeFindings(result, null)) recordFindings(state, id, result, { mint: state.floored === true, securityPass, kept: true, range: closingRange(root, base) });
+  }
   // A finding attest stored without an id, as on a record no step had floored, takes one now, from the same function.
   for (const [id, result] of Object.entries(state.passes)) {
     if (!holdsIdless(result)) continue;

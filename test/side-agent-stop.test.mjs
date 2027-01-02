@@ -75,7 +75,7 @@ test('Claude Code: a dispatched agent keeps the delivery check, whichever of its
   rmSync(path.join(base, 'sessions/s1.jsonl'));
   assert.equal((await stop(input, recorded.env)).status, 2, 'no transcript of the session either');
   assert.deepEqual(rows().map((row) => [row.event, row.sent_back]), Array(4).fill(['stop', true]));
-  assert.deepEqual(filed().map((lesson) => [lesson.key, lesson.seen]), [['delivery-check:aidrian:orchestrator', 4]]);
+  assert.deepEqual(filed().map((lesson) => [lesson.key, lesson.seen]), [['sent-back:missing_file:aidrian:orchestrator', 4]]);
 });
 
 // A dispatched agent's files can be lost while the session's own transcript stands. Its type still tells it apart.

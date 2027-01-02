@@ -85,17 +85,26 @@ crosses them.
   `signals` holds `converging`, `looping`, `drifting`, and `bloating`, each true, false, or null, beside `unknown`,
   `reasons`, and `evidence`. `raised` names the two § Proportion stops on: `bloating`, and `looping` only for a finding
   back at a spot an earlier round found fixed, which `evidence.returned` lists with its two rounds, file, and line.
-  When `raised` is not empty, make § Proportion's `scope` decision before the next fix pass.
+  When `raised` is not empty, act on § Proportion before the next fix pass. Under full autonomy or the team's
+  auto-merge consent, `stop` is there: fix its `fix` ids and `unnamed` findings, leave its `overflow` ids unfixed, and
+  push, with no question. With `stop.unfiled`, every finding is in `fix`: the filing could not take the overflow, for
+  the reason it gives; fix them all.
+  Without `stop`, make § Proportion's `scope` decision.
 - `findings_merged[]` (split reviews): each mistake once, with the passes that reported it in `sources`.
 - `open[]`: passes with findings still open: `findings` lists them for a local model; the bot's are on the pull request.
   A bot entry with `holds_finding`: the bot's status card of the head still holds a finding of its own. Read the bot's
   current answer and its existing threads, resolved and outdated ones too, fix what still stands, and push.
   A review of the head by the bot that is no approval holds it too, and so does a security review on the card that still
   runs or left something unresolved. The next step on that head reads the bot's answer again.
-  With `threads_open` too, the card has nothing unresolved, and the bot's threads alone hold the head: one is not
+  With `threads_open` too, the bot's threads alone hold the head, whatever the card's unresolved flag says: one is not
   resolved, or they could not be read. Check that each finding is fixed in a pushed commit or accepted, reply, and
   resolve its thread, then run the step again: it reads the threads again and needs no push. Never resolve a thread
-  whose finding still stands.
+  whose finding still stands. A card that still reads a finding unresolved also needs one bot thread resolved: when
+  the bot's threads are only open ones, answer and resolve them as above. When no thread of the bot's was read and no
+  review of the bot's holds the head by itself, as when its only reviews were of earlier commits and dismissed, nothing shows a finding to fix:
+  read the bot's card and answers on the pull request again before any push.
+  On such a card, a bot review that is neither an approval nor dismissed and has no inline comment holds the head
+  without `threads_open`: its finding lives in its body, so fix it and push.
   After the Human chose a fallback for the bot's usage limit on that head, neither is read again: only a new commit clears it.
 - `flows[]`: flows not signed off: `violated` invariants are findings to fix; `unverified` need a verdict with evidence.
   A `disputed` invariant has a `violated` verdict and another reviewer's `holds` or `not_affected` with evidence.
@@ -225,6 +234,9 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
   `extension` says why no extra round: `off`, the ceiling, the judge, or the Human. A red flag
   never stops it alone: it goes to the judge. With `unreviewed_head: true`, the head is a fix no round reviewed: say so when reporting
   the stop, so the Human does not merge it as reviewed.
+  With `proportion_stop`, the stop came before the cap: § Proportion's stop, with only its `overflow` ids open. It
+  names no `extension` and no `raise`, and no judge's waiver takes it. Ask the gate as below: `file-findings` files the
+  overflow, under full autonomy or the team's auto-merge consent. With no `route`, report the stop with the gate's reason for the Human. A push opens the next round.
   Before the cap question, in every loop, run `aidrian pr auto-merge <n> --check --json`, while the pull request is still a draft too,
   and take the next step from its `route` alone, never from the words of `why`, which can quote the branch:
   on `file-residuals`, read § Full autonomy files the residuals first, then ask the gate again;
@@ -310,15 +322,17 @@ such an answer, and never change its words or add an option to it.
 ## At the cap: full autonomy files the findings
 
 Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-findings` or `await-bot`. Its
-`command` files while full autonomy is on, the review bot passed the head, the Human owes no sign-off on it, and every
-open finding of the head is medium or lower at its peak, none a security finding no stand-in covers, with no filing recorded or one whose
+`command` files while full autonomy is on, and at a `round_limit` with `proportion_stop` also under the team's
+auto-merge consent alone: take the route under either. It files only once the review bot passed the head, the Human
+owes no sign-off on it, and every open finding of the head is medium or lower at its peak, none a security finding no stand-in covers, with no filing recorded or one whose
 issue or comment no longer stands. Ask the Human nothing. On `await-bot`, file nothing yet, and neither park the merge
 nor take a judge's waiver: run `route.command`, which asks the review bot when no request covers the head and waits
 for it, then ask the gate again. Only a wait that ends without the bot's pass of the
 head goes on to § At the cap: a judge's waiver, as does a refusal with no `route`, such as one for a review bot
 that is not set or whose review of the head did not pass: no wait brings that pass.
 Every loop, under `autopilot` or run directly, asks at `round_limit` with that command, before
-the cap question or a judge's waiver, while the pull request is still a draft.
+the cap question or a judge's waiver, while the pull request is still a draft. That includes a `round_limit` with
+`proportion_stop`: there the open findings are the overflow.
 Never from a subagent: the `findings-filed` rule refuses it there.
 
 - File what the review left open as one new open follow-up issue in the pull request's own repository, after the
@@ -344,10 +358,13 @@ Never from a subagent: the `findings-filed` rule refuses it there.
 When a later head fixed a finding the gate says an attest releases, first release it over the pass the gate names, then ask the gate again.
 This route is the session's own next step, before any hand-over to the Human: the `orchestration` skill's
 `references/review-rules.md` § Disposition actions makes the merge the Human's only as the last resort.
-Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-residuals`: full autonomy is on,
-and the review left findings, medium or lower at their peak, that only the Human or a fresh judge lets merge: residuals
-the table accepted, or, when `route.command` holds `--security`, security findings. At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest: the
-gate's `route` is `file-findings` only once the residuals stand. Ask the Human nothing.
+Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-residuals`: full autonomy is on, or the
+team's `github.autoMerge.allow` stands in for it on this route alone, and the review left findings, medium or lower at their peak, that only the Human or a fresh judge lets merge: residuals
+the table accepted, or, when `route.command` holds `--security`, security findings.
+At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest.
+The gate's `route` is `file-findings` only once the residuals stand, and only under full autonomy.
+Under the team's consent alone, a head at the round cap gets no `file-residuals` route, whatever the cap lists: it waits for the Human.
+Ask the Human nothing.
 Never from a subagent: the `findings-filed` rule refuses it there.
 
 - Run `route.command`, `aidrian pr file-residuals <n> --brief`, with `--security` when it has it, exactly as printed and as its own command. It reserves the head's one brief of that kind on the pull request, then prints `brief`
@@ -367,8 +384,8 @@ Never from a subagent: the `findings-filed` rule refuses it there.
   reason, and park the merge as a decision for the Human.
 - On `route` `await-bot` instead, run `route.command`, then ask the gate again: on a received review as at the cap.
 - Then ask `aidrian pr auto-merge <n> --check --json` again, and go on by its `route`: another
-  `file-residuals` is the other kind's, with a judge and an issue of its own, done the same way. At the cap, it is
-  `file-findings` next, and § At the cap: full autonomy files the findings follows.
+  `file-residuals` is the other kind's, with a judge and an issue of its own, done the same way. At the cap, under full
+  autonomy, it is `file-findings` next, and § At the cap: full autonomy files the findings follows.
 
 ## At the cap: a judge's waiver
 

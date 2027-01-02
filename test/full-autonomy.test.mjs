@@ -16,8 +16,10 @@ import test from 'node:test';
 import { commands } from '../plugins/aidrian/lib/check.mjs';
 import { configFromText, DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { machineSwitchWriteDenial } from '../plugins/aidrian/lib/config-guard.mjs';
-import { fullAutonomyLines, resolveFullAutonomy } from '../plugins/aidrian/lib/full-autonomy.mjs';
+import { fullAutonomyLines, residualConsent, resolveFullAutonomy } from '../plugins/aidrian/lib/full-autonomy.mjs';
 import { branchPolicies } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
+import { policyProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 
 const REPO = 'acme/notes';
@@ -137,6 +139,33 @@ test('a pull request\'s base must allow it too, besides the default branch', (t)
   const refused = resolve(project, fakeForge({ ...both, release: { version: 1 } }), { base: 'release' });
   assert.deepEqual([refused.on, refused.reason, refused.why], [false, 'team', 'the team does not allow it (autonomy.full.allow on release)']);
   assert.equal(resolve(project, fakeForge({ ...both, main: { version: 1 } }), { base: 'release' }).reason, 'team', 'the default branch must allow it');
+  // Review round 4 (R1-3): a config.json that does not parse reads as the defaults, whose autonomy.full.allow is unset.
+  // That is a failed read, never the team's refusal, and it still keeps full autonomy off.
+  for (const branch of ['main', 'release']) {
+    const got = resolve(project, fakeForge(both, { files: { [branch]: { '.aidrian/config.json': '{ not json' } } }), { base: 'release' });
+    assert.deepEqual([got.on, got.reason], [false, 'unread'], `${branch}: ${got.why}`);
+    assert.match(got.why, new RegExp(`^the team's autonomy\\.full could not be read \\(".aidrian/config\\.json" on acme/notes ${branch} does not parse`, 'u'), branch);
+    assert.doesNotMatch(got.why, /does not allow/u, branch);
+  }
+});
+
+// Review round 4 (R1-3): a config.json that does not parse says nothing the team allows or refuses.
+test('aidrian check names a config.json that does not parse, and never says the team does not allow the switch on', (t) => {
+  // process-proof: aidrian check reads the checkout's git state and its config.json from disk, so the broken file needs a real checkout.
+  const r = repo(t, { local: ON });
+  writeFileSync(path.join(r.dir, '.gitignore'), `${LOCAL}\n.worktrees/\n`);
+  writeFileSync(path.join(r.dir, '.aidrian/config.json'), '{ not json');
+  const printed = [];
+  t.mock.method(console, 'error', (text) => printed.push(String(text)));
+  t.mock.method(console, 'log', () => {});
+  let code;
+  try {
+    code = commands.check.run(['--project', r.dir]);
+  } finally {
+    t.mock.restoreAll();
+  }
+  assert.equal(code, 1, printed.join('\n'));
+  assert.doesNotMatch(printed.join('\n'), /the team does not allow it/u);
 });
 
 test('a tracked or broken local file reads the switch off, whatever it says, and solo does not turn it on', (t) => {
@@ -267,4 +296,66 @@ test('aidrian check warns, and still passes, when the machine switch is on and t
   assert.match(off.printed, warning);
   const allowed = check(repo(t, { committed: { version: 1, ...ALLOW }, local: ON }));
   assert.doesNotMatch(allowed.printed, warning);
+});
+
+// The consent the residual and security stand-ins rest on (residualConsent, docs/config.md#the-consent-of-the-residual-and-security-floors):
+// with full autonomy off, the team's github.autoMerge.allow committed true on the default branch and the base. Each way
+// it closes has its own row, so an edit that drops one check fails here (security review of PR 1522).
+test('the residual consent holds only on auto-merge allowed on both branches, read strictly, and closes on every other read', () => {
+  const MERGE = { version: 1, github: { autoMerge: { allow: true } } };
+  const off = { on: false, reason: 'local', why: 'this machine has not opted in' };
+  const read = (branches, files = {}) => branchPolicies(fakeForge(branches, { files }), { repo: REPO, host: 'github.com', base: 'release' }, '');
+  const consent = (policies, autonomy = off) => residualConsent({ autonomy, policies, base: 'release' });
+  const both = { main: MERGE, release: MERGE };
+  assert.deepEqual(consent(read(both)), { on: true, by: 'auto-merge', why: 'the team allows auto-merge (github.autoMerge.allow on main and release), which stands in for full autonomy on this route' });
+  assert.deepEqual(consent(read(both), { on: true, why: 'on' }), { on: true, by: 'autonomy', why: 'on' });
+  const closed = (got, pattern, name) => {
+    assert.deepEqual([got.on, got.by], [false, null], `${name}: ${got.why}`);
+    assert.match(got.why, /^full autonomy is off \(this machine has not opted in\), and /u, name);
+    assert.match(got.why, pattern, name);
+  };
+  // The base refusing while the default branch allows, and the other way round: each names the branch.
+  closed(consent(read({ ...both, release: { version: 1 } })), /the team does not allow auto-merge \(github\.autoMerge\.allow on release\)$/u, 'the base refuses');
+  closed(consent(read({ ...both, main: { version: 1 } })), /the team does not allow auto-merge \(github\.autoMerge\.allow on main\)$/u, 'the default branch refuses');
+  // A pointer file that does not parse strictly, on either branch: a failed read, never the team's answer.
+  for (const branch of ['main', 'release']) {
+    closed(consent(read(both, { [branch]: { '.aidrian.json': '{ "dir": ' } })), new RegExp(`could not be read \\(\\.aidrian\\.json: invalid JSON .*, on ${branch}\\)$`, 'u'), `a broken pointer on ${branch}`);
+    closed(consent(read(both, { [branch]: { '.aidrian.json': JSON.stringify({ dir: '.aidrian', dri: 'team' }) } })), /could not be read \(\.aidrian\.json: unknown key "dri"/u, `an unknown pointer key on ${branch}`);
+    // A config.json that does not parse reads as the defaults: it names that read, never a team opt-out (review round 1).
+    const broken = consent(read(both, { [branch]: { '.aidrian/config.json': '{ "version": 1, ' } }));
+    closed(broken, new RegExp(`could not be read \\("\\.aidrian/config\\.json" on acme/notes ${branch} does not parse`, 'u'), `a malformed config.json on ${branch}`);
+    assert.doesNotMatch(broken.why, /does not allow auto-merge/u, `a malformed config.json on ${branch}`);
+  }
+  // Policies never read, whole or in half, and reads whose texts were not kept.
+  for (const [name, policies] of [['no policies', null], ['no base policy', { ...read(both), basePolicy: undefined }], ['no default policy', { ...read(both), policy: undefined }]]) {
+    closed(consent(policies), /the team's github\.autoMerge\.allow was not read$/u, name);
+  }
+  closed(consent({ ...read(both), texts: undefined }), /could not be read \(the reads of the team's config were not kept\)$/u, 'no kept texts');
+  // `allow` set to a truthy value other than true: the parser refuses it, and the consent refuses it even when a caller passes it on.
+  closed(consent(read({ ...both, release: { version: 1, github: { autoMerge: { allow: 'yes' } } } })), /does not allow auto-merge \(github\.autoMerge\.allow on release\)$/u, 'allow "yes" on the base');
+  for (const truthy of [1, 'true', {}, [true]]) {
+    const policies = read(both);
+    const given = { ...policies, basePolicy: { ...policies.basePolicy, github: { ...policies.basePolicy.github, autoMerge: { ...policies.basePolicy.github.autoMerge, allow: truthy } } } };
+    closed(consent(given), /does not allow auto-merge \(github\.autoMerge\.allow on release\)$/u, `allow ${JSON.stringify(truthy)}`);
+  }
+});
+
+// Review round 3 (R1-3), every copy of the failed-read line: a config.json that does not parse reads as the defaults, so
+// the merge guard's policy check and the unattended waiver's gate name that read, never the team's refusal, and both refuse.
+test('a config.json that does not parse is a failed read in the merge guard`s policy check and the waiver`s gate, and still refuses', () => {
+  const MERGE = { version: 1, github: { autoMerge: { allow: true }, unattendedWaiver: { allow: true } } };
+  const read = (files) => branchPolicies(fakeForge({ main: MERGE, release: MERGE }, { files }), { repo: REPO, host: 'github.com', base: 'release' }, '');
+  const broken = read({ release: { '.aidrian/config.json': '{ "version": 1, ' } });
+  const parse = /could not be read \("\.aidrian\/config\.json" on acme\/notes release does not parse/u;
+  const guarded = policyProblem({ policies: broken, base: 'release' });
+  assert.match(guarded, parse);
+  assert.doesNotMatch(guarded, /does not allow/u);
+  const project = { localUnattendedWaiver: 'on', switchFile: 'local.json', paths: { local: 'local.json' } };
+  const gate = waiverGate({ project, repo: REPO, host: 'github.com', base: 'release', prefix: '', policies: broken });
+  assert.deepEqual([gate.on, gate.reason], [false, 'unread']);
+  assert.match(gate.why, /^the team's github\.unattendedWaiver could not be read \("\.aidrian\/config\.json" on acme\/notes release does not parse/u);
+  // Parsed, the same keys still refuse as the team's answer.
+  const refused = read({ release: { '.aidrian/config.json': JSON.stringify({ version: 1 }) } });
+  assert.match(policyProblem({ policies: refused, base: 'release' }), /^the team does not allow auto-merge \(github\.autoMerge\.allow on release\)/u);
+  assert.equal(waiverGate({ project, repo: REPO, host: 'github.com', base: 'release', prefix: '', policies: refused }).reason, 'team');
 });

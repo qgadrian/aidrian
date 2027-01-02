@@ -763,7 +763,11 @@ facts measured in the page: horizontal overflow, text cut off by its box, and co
   ingested list survives it. The source is self-reported, an audit entry, not proof.
 - **Attach**: with `auto`, `aidrian pr review` uploads the images through the
   [gh-image](https://github.com/drogers0/gh-image) extension, with no confirmation, into one captures comment edited
-  in place. It uploads only images this capture wrote and listed, checked by hash and PNG signature, and each hash
+  in place: the first comment opening with the captures marker that a member (`OWNER`, `MEMBER`, or `COLLABORATOR`)
+  or the session's own account posted, the login compared in any letter case. Anyone can post a comment opening with
+  the marker, so any other is left alone, whatever its heading says, and a new captures comment is posted. A login
+  the forge cannot read counts only a member's, and when no member's is found the new captures comment and the visual
+  error of the review record say which read failed. It uploads only images this capture wrote and listed, checked by hash and PNG signature, and each hash
   once. The visibility is read at upload time, so a repository made public later stops uploading by itself, and the
   review summary shows the mode and the visibility. Without gh-image the images stay local and the review goes on.
 - `review.visual`, `login`, and `preview` are the base branch's, like the plan command: a pull request cannot switch
@@ -813,8 +817,9 @@ review. Four settings together give that, with no rule pasted into a session:
 - **Every UI file owes feedback**: `productFeedback.files` lists the whole UI surface, not only the captured routes:
   every screen component, the hooks and helpers beside them, the locales, and the styles. Unset, it falls back to the
   visual targets' files, and a pull request whose every changed file, such as a translation or a UI hook, is outside
-  the lists of both the default branch and the base can read as `not_user_facing` and get no feedback. A rename, a
-  file with no change type, or a file list shorter than the change still counts as user-facing
+  the lists of both the default branch and the base can read as `not_user_facing` and get no feedback. When the view
+  holds a rename or is short, it is matched against GitHub's whole comparison, where a rename counts by both its paths;
+  a file with no change type in a view kept as it is, or a list no read can make whole, still counts as user-facing
   ([`status`](config.md#the-commands)).
 - **A person looks too**: add `"signoff": "human"` to the flow when a person, not only agents, must try the screens
   before the review passes ([Sign-off by the Human](#sign-off-by-the-human)). Keep it to the few flows that need it,
@@ -845,13 +850,25 @@ A finding may add `"cites"`, the written project rule it breaks, which turns a `
 checks it ([Finding ids](#finding-ids)), and a mint mark in the file is never read.
 
 A `fix_now` finding recorded `accepted` stops blocking only while the pull request body accepts it too.
+So does a `low` finding the table gives `drop_unless_cited` that cites no rule, recorded `open` or `accepted`, an exec
+reviewer's included, whose disposition is the table's reading on its own axes: it blocks until round N
+([Small gaps](#small-gaps)) unless a line of the body accepts it.
+A low finding that cites a written rule, from any reviewer, an exec reviewer's `cites` included, is never cleared as a dropped low:
+its citation makes it `fix_now`, so a body line clears it only as any `fix_now` finding, once its reviewer recorded it `accepted`.
+An exec reviewer's finding carries no such record, so a body line never clears its cited low.
 Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
 while an item of the Accepted residuals section (`github.pullRequest.residuals.section`) names it, every item read.
-An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`.
+An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`,
+with the engine's exact title.
 The step takes the mark off once no item names it, and the finding blocks again.
+An exec finding is marked on the step after the one that first records it, which reuses the result on the same head,
+so the step that finds it returns `fix_required`, and the next one, once the body names it, `received`.
+An exec result recorded before the step tagged it `exec` takes no mark until the pass runs again, which a step on the same
+head never makes it do, as it reuses the result: the body line clears it only after the pass reruns on a new head.
 Only a finding of `medium` or `low` severity with no security mark, on a pull request from inside the team, takes the mark.
 A `high` or `critical` finding, one flagged `security`, and a twin of a security finding never do, nor does a `needs_axis`
-one, which is classified first. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
+one, or an exec finding with no `likelihood` or `affects`, which is classified first. A security finding of any severity, low
+included, or a `fix_now` finding not recorded `accepted`, still needs a fix. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
 cannot give it, and the blocking test checks severity and security again whatever the record says.
 The summary's findings table shows such a finding as `accepted by a residual line of the body`.
 While the record holds a `medium` one accepted that way, `aidrian pr auto-merge` refuses, and the merge waits for the Human,
@@ -859,7 +876,8 @@ as for a [waiver above low](#reviewers), and no judge's waiver at the round cap 
 A `low` one lets auto-merge through, waived at the cap or not, only while the body at the head, which the gate reads once,
 still names it: a line dropped after the step keeps the merge off until the next step.
 A security mark a twin brings later makes the finding block on the write that brings it: the pass's `open` count follows,
-and its index entry opens.
+and its index entry opens. So does a marked finding that lost `likelihood` or `affects`, as in a posted copy whose text
+check withheld the word, and both hold the merge for the Human, whatever their severity.
 The mark stays until the next step takes it off, so on a write outside a step, such as `aidrian pr attest`,
 auto-merge and a judge's waiver at the round cap keep holding the finding.
 An attest that raises the count notes a finished outcome as `incomplete` (**An attest after a finished review** below).
@@ -874,10 +892,11 @@ settles a repeat as an anchor, only while the body lists it. `aidrian pr attest`
 prints still holds the finding, until the next step.
 
 Each finding then has an outcome in the finding index: `open`; `fixed`, when a pass lists it as fixed; `accepted`, when
-it is accepted and no longer blocks, or repeated as already ruled; or `not_reported`, when the pass it is listed to
-returns a result for the head without it. Only `aidrian pr attest` closes a finding as fixed: a finding left out is
-never read as fixed. Flow results gate the review step; they are not a merge gate by themselves, so protect the branch
-with the checks the review posts.
+it is accepted and no longer blocks, repeated as already ruled, or [outside the change](#findings-outside-the-change);
+or `not_reported`, when the pass it is listed to returns a result for the head without it.
+Only `aidrian pr attest` closes a finding as fixed: a finding left out is never read as fixed.
+Flow results gate the review step; they are not a merge gate by themselves, so protect the branch with the checks the
+review posts.
 
 **An attest after a finished review.** A `received` or `none_needed` outcome holds no pass of its plan with a finding
 open, and `aidrian pr auto-merge` and the [merge guard](hooks.md#merge-guard) trust it without reading a count.
@@ -915,6 +934,61 @@ The attest compares the merged passes with that detached opening support again u
 saving. If a concurrent write changes the completed decision or plan instead, it refuses the write and asks for a
 retry; it cannot safely reconcile new authority. It does not recompute the review, reread judge switches, or delete
 the ruling.
+
+### Findings outside the change
+
+A finding whose file the pull request's own change does not touch is `pre_existing`, unless it is one of those that
+stay blocking below: the step reports it, and it never blocks its pass.
+It never counts in a pass's `open`, in a round's `open` or `findings`, or in the signals the check at the round cap
+reads, so it never causes `fix_required` or `round_limit` alone.
+
+- **The change** is every file the pull request adds, changes, or deletes against the merge base with the base branch's
+  current tip, read from commits (`git diff --no-renames`, so a rename is both paths).
+  After a merge from the base whose resolution the step reviews alone, it is still the whole change, never the merge
+  commit's own edits: a file the pull request changed before the merge stays in it, and a file only the base added is
+  outside it.
+- **Whole files, not lines.** A finding in a changed file stays open whatever its line. A line-range rule would need
+  each hunk read at each head, and a reviewer may rightly flag an untouched line that a changed line now breaks.
+- **Nothing launders a finding.** Every doubt keeps it open. The engine alone sets the flag: it drops any
+  `pre_existing` a reviewer prints, a findings file holds, or a posted copy brings, and classifies again at the start
+  of every step. So a finding attested in a file the change does not touch is classified by the next step, and a
+  result reused from an earlier head opens its finding again once the change touches its file; its pass then runs again.
+  A finding with no file, or a file the engine did not record, such as `./x`, `a/../x`, or an absolute path, stays
+  open. So does one in a file the change deleted, which git does not track at the head, and one in a file deleted and
+  added again with other content. When the change cannot be read, no finding is outside it, and the step result's
+  `pre_existing_error` names the read that failed and git's reason.
+- **A count never hides a finding inside the change.** Once a pass's list holds a finding outside the change, its
+  `open` is never below the listed findings that block. So an attest that gives counts alone over the kept list, and
+  already leaves the outside finding out, is not lowered a second time when the next step flags that finding again.
+  One exception: when such an attest also counts a finding its list does not name as open, the next step can subtract
+  that unlisted blocker, since the floor counts only listed findings. Only a separate gate-level attest, `aidrian pr
+  attest` without `--pass`, still holds the merge then: `attest --pass` records the pass alone and writes no gate-level
+  record, so without one the next step's `received` is what the merge checks read.
+- **Security and medium fixes stay blocking.** A finding marked `security`, one of `high` or `critical` severity, one
+  from a pass the plan holds to the security reviewer, which marks every finding it reports, and one of `medium`
+  severity the table says to fix (`fix_now`) or has not rated (`needs_axis`, or no disposition at all, as an exec
+  reviewer's finding the table did not accept) block wherever their file is.
+  Only a `low` finding, or a `medium` one the table rated and does not say to fix, can be outside the change.
+  A blocking one is fixed or waived by the Human, as everywhere else ([The reviewer's axes](#the-reviewers-axes)).
+  A mark or a `fix_now` that arrives after the step classified a finding, as a security twin's mark or a later round's
+  reading does, makes it block from that write on: its pass counts it open, its index entry opens, and the next step
+  takes the flag off.
+- **Reported.** Every step result that runs the stages carries `pre_existing`, a list of `{ pass, id, title, file,
+  line, severity }`, empty when there is none. The summary comment lists them per pass under **Outside this change
+  (not counted)**. In the finding index the entry is `accepted` with `pre_existing: true`: its row reads
+  `outside this change`. On a public repository the posted copy drops `pre_existing` from pass findings and index
+  entries, so the public summary has no such section and shows the entry as plainly `accepted`; the local record and a
+  private copy keep it, and a handover on another machine that misreads it refuses.
+  It gets no inline thread, since only a blocking finding does; a thread an earlier head gave it is answered
+  `Outside this pull request's change.` and resolved.
+  Accepted is no closed state, so a later head that changes the file opens the entry, and any such thread, again.
+
+A finding accepted above low by the table keeps its hold on the merge for the Human wherever its file is
+([The reviewer's axes](#the-reviewers-axes)). Rulings, carried rulings, the review bot's count, and a flow's violated
+invariant are never classified.
+
+This is the automatic step's rule, by location. The `pr-review` skill's manual `pre_existing` is a reviewer's call by
+behaviour, a failure that also happens at the base, whatever file it is in ([Small gaps](#small-gaps)).
 
 ## Paths
 
@@ -986,8 +1060,9 @@ A project adds its own in `review.reviewers`:
   it with `git --literal-pathspecs diff <from> <earlierBase> -- <file>`, the reverse of its own change at `from`;
   `--literal-pathspecs` reads a file name such as `*` or `:(exclude)x` as a name, never a pathspec, and each name is
   passed as one argument, quoted for the shell, as `-- 'name'`, never pasted unquoted)
-  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security }], "verdicts": [...] }`;
-  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, and `cost` may be left out.
+  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security, cites }], "verdicts": [...] }`;
+  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, `cost`, and `cites` may be left out.
+  `cites` is empty or the written project rule the finding breaks, which keeps a body line from clearing it.
   `likelihood`, `affects`, and `cost` are the reviewer's own rating of the worst realistic case, in the
   [disposition table](../plugins/aidrian/lib/finding-disposition.json)'s words, which `aidrian pr disposition --vocab`
   lists, and the step hands them to the table ([The reviewer's axes](#the-reviewers-axes)). A value that is not one of
@@ -1121,7 +1196,9 @@ first one closed are security findings too; the twin match reads the finding ind
 a repository that is not private, unless [`review.publish.publicSecurity`](#publishing) is `"full"`, the posted record
 holds no file or line for a security finding, in its own entries, the index, or an extra round's looping and drifting evidence, and its residual
 row names it by id ([The record](#the-record)). The match errs toward withholding: a nearby finding under the same file
-can be read as a twin.
+can be read as a twin. A record posted to a repository that is not private holds no looping evidence entry at all,
+only the `looping` signal, each entry counted as withheld: an entry's rounds and match tie two findings together, and
+a body twin of a security finding is not itself marked, so it posts its own place in its round and pass.
 
 **Names on the pull request.** A reviewer, an agent, a stage, a pass id, and a flow and invariant pair are posted only
 where the plan or the config defines them: the plan note the step keeps, which holds every pass an engine plan of the
@@ -1153,10 +1230,20 @@ naming the pass and the session. A result an unconfined session recorded for it 
 ## Rounds
 
 A round is one run of the plan on one head. Right after a push, GitHub can still report the commit the push built
-on. When the checkout's branch tracks the pull request's branch, its pushed commit, which that report is an ancestor
-of, is the head the step reviews, so the first step after a push opens a new round instead of re-serving the last one.
-A local commit past that head returns `incomplete`, with `local_head` and `retry_recommended: true`: push, then run
-the step again. A checkout on any other branch reviews the head GitHub reports. The cap is `github.maxReviewRounds` as the base branch commits it, so an
+on. When the checkout's branch tracks the pull request's branch on a remote of its head repository, its pushed commit,
+which that report is an ancestor of, is the head the step reviews, so the first step after a push opens a new round
+instead of re-serving the last one. A local commit past that head returns `incomplete`, with `local_head` and
+`retry_recommended: true`: push, then run the step again. A checkout on any other branch reviews the head GitHub
+reports. So does a fork's pull request with the same branch name when the tracking remote names another repository
+than the pull request's head, one whose head repository GitHub no longer names, as
+a deleted fork's, and one whose remote still names its repository's old name after a rename. The URL git fetches
+from (`git remote get-url <remote>`, after any `insteadOf` rewrite) must name the head repository on the pull request's
+own host: the same owner and name on another host, in a folder on disk, or behind an SSH host alias reviews the head
+GitHub reports too. So must every URL git pushes to (`git remote get-url --push --all <remote>`), since a push moves
+the tracking ref after pushing there: a `pushurl` or `pushInsteadOf` that sends pushes to another repository reviews
+the head GitHub reports. `aidrian pr await-review` trusts the tracking ref by the same shared check, for the head
+repository on github.com, so a folder on disk or another host whose URL only contains `github.com` is not trusted.
+The cap is `github.maxReviewRounds` as the base branch commits it, so an
 edit to the working copy's config cannot raise it. At the cap, [extra rounds](#extra-rounds) may grant one more, and under
 [full autonomy](config.md#the-closing-round) a fix pushed past the cap gets one closing round;
 raising the cap itself needs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, on the Human's answer, typed grant, or own run of the raise
@@ -1227,11 +1314,22 @@ stand. Such an answer is that head's answer: the wait ends `already_present` or 
 nothing, `--request` included, asks the bot about that head again. The loop fixes the finding and pushes, and the new
 head gets its request as usual.
 
-**A settled bot answer.** One such answer is settled, since a card can keep `has_any_findings` true on every later head after its findings were
-answered. All of these must hold on the head: the card reads `has_any_findings` true and `has_unresolved_findings`
-exactly false; the card's `security_review` is absent, null, or only nulls, or is completed with
+**A settled bot answer.** One such answer is settled, since a card can keep `has_any_findings` true on every later
+head after its findings were answered, and keep `has_unresolved_findings` true on the head it was written for: the bot rewrites the card only when
+it runs, and the wait asks it to run only on a new head, so threads resolved after its last run never reach the card.
+All of these must hold on the head: the card reads `has_any_findings` true and `has_unresolved_findings` exactly true
+or false, and where it reads true the resolved threads below are read over it; the card's `security_review` is absent, null, or only nulls, or is completed with
 `has_unresolved_findings` exactly false; the comment is the clean receipt; every review of that commit by the bot is an
-approval with no inline comment; and every review thread the bot opened on the pull request is resolved. The bot's pass
+approval with no inline comment; and every review thread the bot opened on the pull request is resolved, with at least
+one such thread where the card reads `has_unresolved_findings` true, since no bot thread at all, or only other people's,
+shows nothing of the bot's was answered: a finding that lived only in a review body opens no thread. For the same
+reason, with that flag true, no review by the bot of any commit of the pull request may have its finding in its body
+alone: one that is neither an approval nor dismissed and has no inline comment, since no resolved thread answers it.
+So two conditions apply: a review of the head must be an approval with no inline comment, while a review of an earlier
+commit holds nothing once each of its inline comments' threads is resolved. Dismissal of a review of an earlier commit
+takes it out of the body-only check alone: such a review with no inline comment holds nothing, while the thread of each
+of its inline comments must still be resolved, like every other bot thread, and an open one holds the head with
+`threads_open`. A dismissed review of the head still holds it, with `holds_finding`, even with no inline comment. The bot's pass
 then has no open finding, the signal carries `clean` and `settled_finding`, and every step result that counts the
 answer, a clean base merge that carries it included, carries `human_merge`: one line that says the card still records an
 earlier finding, that the bot has nothing left to fix, and that the Human merges, because [merge trust](#merge-trust)
@@ -1245,13 +1343,18 @@ While an answer carries `holds_finding`, the next step on that head reads the bo
 the bot may update its card later, and resolving the last answered thread needs no push. Once the Human chose a
 fallback for the bot's usage limit on that head, the step acts on the choice instead, and what the bot holds stays open
 there, whatever an attest says: a new commit, on which the bot is asked again, clears it. When only the threads keep the
-answer from being settled, the signal and the `open[]` entry carry `threads_open` too. An approving review with no inline comment needs none of this: it is clean, and it
-passes merge trust too.
+answer from being settled, the signal and the `open[]` entry carry `threads_open` too: a bot thread is open, the read
+failed or left one out, or, with `has_unresolved_findings` true, no bot thread is resolved, the bot having opened none
+or only open ones. With that flag true, a review of the bot's with a finding in its body alone holds the head without
+`threads_open`.
+An approving review with no inline comment needs none of this: it is clean, and it passes merge trust too.
 
 What clears either flag is unknown. On earlier cards the bot cleared both once the findings were fixed. On the one
 card whose edit history was read, `has_unresolved_findings` turned false on the first review after one finding was
 fixed, another was accepted, and both threads were answered, while `has_any_findings` stayed true on that head and the
-four after it. Resolving a thread by hand may be what clears `has_unresolved_findings`; no live check has tried it.
+four after it. Resolving a thread by hand does not clear `has_unresolved_findings` by itself: on one pull request the
+card was last written with both flags true three seconds after the bot's clean receipt of the head, every bot thread
+was answered and resolved six minutes later, and the card still read both flags true on that unchanged head.
 
 A receipt while the card still runs a code review, one named for that commit or last updated at or after the request,
 is no answer yet: the signal carries `card_pending: true`, and the wait goes on until the card completes or the wait
@@ -1372,7 +1475,8 @@ not become its head, gets no check run, and reaches no base. So a round, a check
 answer for a commit it does not adopt.
 `aidrian pr review`, `aidrian pr checks`, and `aidrian pr ready-wait` read the pull request's state with the head they
 already read, and on `MERGED` or `CLOSED` they exit with an error that names the frozen head, and for the review the
-branch's head too when the checkout is on a branch tracking the pull request's branch and that branch's known upstream
+branch's head too when the checkout is on a branch tracking the pull request's branch on a remote of its head
+repository, its push URLs included ([Rounds](#rounds)), and that branch's known upstream
 tip descends from the frozen head (run from another branch, or after a rebase and force-push, the review names only the
 frozen head), and says what to do next: for a merged one, carry the later commits in a new pull request from the
 current base; for one closed unmerged, reopen it, or carry every commit its branch has that the base lacks, its own
@@ -1399,17 +1503,89 @@ conditions the round meets:
   A round whose fix history has a head it cannot read measures only the fixes it can: the total is a lower bound.
 - **`looping`**, but only for a finding back at a spot already fixed, which is § Proportion's own wording: one an
   itemized round between its two sightings reported as gone. A finding every round since still reports never left; it
-  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. A round in
-  between whose findings are not itemized, such as one that passed, cannot say either way, so it raises nothing.
+  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. The rounds in
+  between are read without bodies, so a round whose only twin of the finding pairs [by body](#extra-rounds), under a
+  new id and title and more than 3 lines away, reads as having reported it gone, and the finding counts as back. A
+  round in between whose findings are not itemized, such as one that passed, cannot say either way, so it raises
+  nothing.
   `proportion.evidence.returned` lists the loops that count, each with its two rounds, file, and line.
 
 `converging` and `drifting` are reported and never raised.
 
-**What it does not do.** The signals stop nothing: the status stays `fix_required` and its exit 0, the record keeps no
-note of them, and the [merge guard](hooks.md#merge-guard) reads the head as it always did. Acting on them is the
-session's: § Proportion's `scope` decision, made with `aidrian decisions resolve` as the review rules say, before the
-next fix pass. A session that ignores a raised signal can keep fixing until the round cap, which, with its extra rounds,
-is unchanged.
+**What it does not do.** The signals stop nothing by themselves: the status stays `fix_required` and its exit 0, the
+record keeps no note of them, and the [merge guard](hooks.md#merge-guard) reads the head as it always did. With full
+autonomy off, acting on them is the session's: § Proportion's `scope` decision, made with `aidrian decisions resolve` as
+the review rules say, before the next fix pass. A session that ignores a raised signal can keep fixing until the round
+cap, which, with its extra rounds, is unchanged. Under full autonomy or the team's auto-merge consent,
+[the proportion stop](#the-proportion-stop) acts on them instead.
+
+### The proportion stop
+
+Three pull requests stopped at § Proportion and asked the Human for a scope call that nobody was there to answer. A
+decide quorum ruled that the stop files its overflow instead, and the pull request finishes. Its consent is the
+residual floor's ([config.md](config.md#the-consent-of-the-residual-and-security-floors)): full autonomy, or the team's
+`github.autoMerge.allow` committed true on the default branch and the base, read from GitHub. A team that declined it
+gets no stop. Under it, a `fix_required` round from round 2 on that raised `bloating` or `looping` carries
+`proportion.stop`. It splits the round's open work (`lib/review/proportion.mjs` `overflowSplit`):
+
+- **`overflow`**: the ids of findings the stop may file. Each is listed with its id and sits in a file outside the
+  files the pull request first changed. Each is `medium` or lower, with every copy on record at `medium` or lower too,
+  as [the round cap floor](config.md#the-round-cap-floor) reads it. None is a security finding, and none is the review
+  bot's.
+- **`fix`**, and **`unnamed`** for open findings with no id: what the session still fixes. That is a finding in the
+  files the pull request first changed, and every `high`, `critical`, security, or unknown-severity finding, wherever
+  it sits. It is also every finding of the review bot's, of a bot answer that holds a finding of its own or leaves
+  threads open, and of a pass counted and not listed. This line is fixed: no setting moves it.
+
+The first files are every file the pull request changed at its first reviewed head, the files `review.ignore` lists
+included, and the new path of a first file a fix renamed whole, with no line lost (`git diff -M`), so a first file a
+fix moved stays a first file (`overflowBase`). Once a fix since that head removed a line from a first file, nothing is
+overflow: its code may have moved anywhere, into a file that exists already too, and no reading of git's can say
+where. The same holds for a first file deleted, an empty one included, by git's own deletion status, one git counts no lines of, such as a binary file, one renamed with a
+line lost, and a file renamed onto a first file's path. A copy names no first file: git's copy detection is off for
+this read, whatever the repository sets, so a copy of a first file counts as a file the fixes brought in. When round 1
+reviewed only part of the change, the rest pushed after it is no overflow: if the files the pull request changes now
+outside the first files outnumber the first files, nothing is overflow. The stop reads git's machine output
+(`--raw --numstat -z`) under the C locale, so a warning reads the same on every machine: a diff too large for git to pair
+every rename splits nothing, and so does a git read that fails, or a path that is not UTF-8, since two such paths may
+read back as one.
+
+The session fixes `fix` and `unnamed`, leaves `overflow`, and pushes. A stage whose every open finding is overflow is
+passed on to the next, so every pass reviews the head, the review bot's included. A stage the Human chose to review in
+place of an [out-of-quota](#out-of-quota) reviewer is never passed on before their sign-off.
+
+Where the stop cannot show that the filing would take the overflow, the round keeps the fix route: `fix_required`,
+every finding in `fix`, and `proportion.stop.unfiled` saying why. That covers a consent read that failed, such as a
+timeout or a committed `config.json` that does not parse, whose reason says a later step may read it; a review bot
+that is not set (`github.reviewer` `null` or `"none"`) on either branch, since no filing stands without its pass; and
+an open finding in a stage the Human took over and has not signed off, since no step prints that sign-off while a
+finding is open there. It also covers a review bot verdict on the head that refuses the filing and that no wait would clear,
+read from GitHub's review trail as `aidrian pr file-findings` reads it, under the policies that trail gives and on its
+base, so the stop and the filing judge one verdict by one bot. An example is a status card of the head that
+still records an earlier finding of the bot's. The consent is judged again from that same read, as the filing judges
+it: a team that turned full autonomy and `github.autoMerge.allow` off while a later stage ran keeps the fix route. So
+does a trail that cannot be read. A verdict still pending keeps the stop, and the
+merge gate waits for it.
+
+Each later stage that stops rebuilds the split over every finding open so far. When every stage passed but the
+overflow, the step first closes the bot reviews the Human asked for that this step's bot answer covers, then reads the
+record it would leave as `aidrian pr file-findings` reads it. Where that command could not file it, as when
+a slice and the cross-cutting pass name one mistake by two ids, or the cause cannot list every finding, the round stays
+`fix_required` with every finding in `fix` and `proportion.stop.unfiled` saying why. Otherwise the step ends with
+`round_limit` on that head before `github.maxReviewRounds`. Its result carries
+`proportion_stop` (`raised`, `reasons`, `overflow`), and the outcome's cap cause carries `proportion: true`. The
+round's kept cause stays unmarked, so no later cap inherits it. No extra-round check runs, no `raise` is asked, and no
+round-limit lesson is recorded, since no round limit was reached. No judge's [waiver](config.md#unattended-waiver)
+takes it, since `capProblem` refuses a proportion cap. From there [the round cap floor](config.md#the-round-cap-floor)
+files the overflow with `aidrian pr file-findings`, with every check it makes at the cap, the stop's consent in place
+of full autonomy: the review bot's pass of the exact head, no sign-off the Human owes, no stage the Human took over
+left unsigned, and the follow-up issue. What it refuses waits for the Human, as at the cap. A push after the stop opens the next round.
+The last round is never stopped this way: its cap files what it left, as before.
+
+The stop bounds the cost by filing, not by the claim that fixes inside the first files stay small. `bloating` counts
+every fix line in any file, and `looping` can fire inside the first files. So the fixes after the stop stay under the
+round cap like any other. With neither consent, nothing here runs: the result carries no `stop`, and
+§ Proportion's `scope` decision stands.
 
 ### Earlier heads of the branch
 
@@ -1442,7 +1618,10 @@ which the session writes into the body's Accepted residuals. It stays listed, on
 when a later head's reviewer returns it as already ruled or the pass only carries the ruling.
 A late low marked security, by its reviewer, by a pass the plan holds to the security reviewer, or by a twin since, is
 accepted all the same, so the review passes on it, but it holds auto-merge for the Human while a pass record holds it or
-a ruling on it, and no judge's waiver at the round cap stands for it ([config.md](config.md#when-it-is-on)).
+a ruling on it, and no judge's waiver at the round cap stands for it ([config.md](config.md#when-it-is-on)), unless
+[the security floor](config.md#the-security-floor) stands for it on the head: a fresh `security-engineer` judge's
+ruling and a follow-up issue, under full autonomy or, with it off, the team's `github.autoMerge.allow`
+([its consent](config.md#the-consent-of-the-residual-and-security-floors)).
 A row goes when the body's line lands before any ruling on it; once a pass holds a ruling on it the row stays,
 so a session skips it. A printed `accepted_by` adds nothing.
 A row is one per title and file, and `pass` is the first pass holding it. A carried row stays on later heads, because a
@@ -1469,7 +1648,12 @@ in any round, with `cost` `bounded` when it is left out:
   the hold into a waiver of the residual.
 - `acceptable_as_is`: recorded the same way, with no row in `residuals`, since it needs no body line. Today's table
   gives it to no finding that carries both axes.
-- Any other, `fix_now` or `drop_unless_cited`: the finding blocks, as one with no axes does.
+- `fix_now`: the finding blocks, as one with no axes does, and needs a fix.
+- `drop_unless_cited`: the finding blocks until round N, unless a residual line of the body,
+  `<title> (<file>): <why>` with the engine's title, names it ([Findings one by one](#findings-one-by-one)).
+  A security finding of any severity, low included, still needs a fix, and no body line names it. So does a `fix_now`
+  finding from an exec reviewer or with no reviewer's `accepted`; an itemized one its reviewer recorded `accepted`
+  clears by a body line.
 
 The table rules this way only on a finding of `medium` severity or lower that is no security finding: not `critical` or
 `high`, no `security` flag, and on no pass the head's plan holds to the security reviewer, the rule a residual line of
@@ -1497,7 +1681,11 @@ session's, give it.
 Auto-merge stays as strict as at the round cap, and every hold on a residual above `low` stays as it was. While a pass
 record holds a finding above `low` the table accepted, as its listing or as a repeat ruled on it or carried, not ended,
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
-judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
+judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)), unless [the residual
+floor](config.md#the-residual-floor) stands for it on the head: a `medium` at its peak, a fresh `product-manager`
+judge's acceptance and a follow-up issue, under full autonomy or, with it off, the team's `github.autoMerge.allow`
+([its consent](config.md#the-consent-of-the-residual-and-security-floors)). A `high` or `critical` one always waits.
+A `low` one lets it through.
 A review step that runs the pass again and returns nothing of it ends the hold of a listing. A ruling on it is weighed
 again on each later head by a pass whose files include the finding's, or a full pass with no file list (a delta pass
 covers only the files of its list, or any, that its range changed, and none when git cannot read that range), rather than carried:
@@ -1537,7 +1725,11 @@ readers or revenue, needs a contrived setup, or costs a structural change. It is
 project rule or documented anti-pattern, which `aidrian pr disposition --cites <doc>#<section>` and a manifest finding's
 `cites` record: the table then gives `fix_now`. The late-round rule above is the bound: from round N a low bot
 finding is a residual, cited or not. An exec reviewer's low finding the table gives `drop_unless_cited` on its own axes
-still blocks until round N ([The reviewer's axes](#the-reviewers-axes)).
+blocks until round N, or until a residual line of the body names it ([The reviewer's axes](#the-reviewers-axes),
+[Findings one by one](#findings-one-by-one)); one that cites a written rule is `fix_now`, and never clears that way.
+A security finding of any severity, low included, still needs a fix, and no body line names it. So does a `fix_now`
+finding, a cited low included, from an exec reviewer or with no reviewer's `accepted`; an itemized one its reviewer
+recorded `accepted` clears by a body line ([Findings one by one](#findings-one-by-one)).
 
 Two routes still keep a small gap out of the pull request: the `pr-review` skill's `pre_existing`, for a failure that also
 happens at the base, and the `issue-implement` skill's new issue, for work found outside the issue's scope.
@@ -1665,7 +1857,9 @@ It applies to `aidrian pr review` and to `aidrian pr await-review --request`, wh
 Before the cap, the cost stop of the [review rules](../plugins/aidrian/skills/orchestration/references/review-rules.md#proportion) asks it earlier.
 The session stops before the next pass when the fixes since round 1 pass half of what the pull request first added,
 or a finding comes back at a spot already fixed.
-Whether the rest is worth its cost is a `scope` decision.
+Under full autonomy or the team's auto-merge consent, [the proportion stop](#the-proportion-stop) files the overflow
+and asks no one. Otherwise,
+whether the rest is worth its cost is a `scope` decision.
 Its options: fix the open findings within the round cap,
 record the open findings whose disposition is `accepted_residual` as accepted residuals; any other follows its own disposition action;
 or split the pull request.
@@ -1686,8 +1880,17 @@ The stop changes neither the cap nor the rules below: an extra round over a red 
      A review-bot answer with no inline comment counts one open finding, a floor, since it may hold more.
      A floor decides only what it proves: a floor at least the previous exact count is a red flag,
      an exact count under the previous floor converges, and anything else leaves the signal unknown.
-   - **looping**: a finding comes back after a fix, in the same file within 3 lines, or under the same title (its words of
-     four letters or more, without markup, in any order).
+   - **looping**: a finding comes back after a fix, in the same file within 3 lines, under the same title (its words of
+     four letters or more, without markup, in any order), or in the same file with the same body, so a finding reworded
+     at a moved line still loops. Two bodies are the same when each holds at least 6 distinct words of five letters or
+     more, and the words they share are at least 60% of the smaller body's. Each round keeps a finding's first 600
+     characters of body for this match, as its `excerpt`, never as its `body`, so a reader of the whole finding, such as
+     the security stand-in at the cap, takes the pass's report. The judge's copy of the round history leaves the excerpt
+     out, and no posted copy of the record holds it, since a text check over the cut alone can pass where the whole body
+     failed. A machine that builds on a copy fills the excerpt back from the same round of its own record, by the
+     finding's id and mint mark, so on another machine a round holds no excerpt, and the body match there pairs nothing. The body match reads the review step's own rounds
+     alone: the bot's rounds that `aidrian pr await-review --request` counts keep each inline comment's title and
+     place, never its body.
    - **drifting**: a finding after round 1 sits in a file the pull request did not change at its first round.
    - **bloating**: the fixes since round 1 added more than 50% of the lines of code (outside `review.nonBehaviour` files) the pull request first added, and more
      than 40 lines. A fix is how the pull request's own diff (each head against its merge base with the base branch)
@@ -1867,6 +2070,8 @@ Among them, on exactly that head:
   `security-engineer`;
 - a review round stopped on the head: a cause judged past the cap by attested results alone (`past_cap`) is never waived;
 - the cause was not rebuilt from an older plugin's record (`reconstructed`), which keeps no flow check or bot result;
+- the review did not stop at [the proportion stop](#the-proportion-stop) (`proportion`), which only its filed follow-up
+  issue or the Human decides;
 - the forge's review trail lists every changed file, at most 100, with each rename's old path read;
 - no sign-off of the Human's is owed on the head;
 - the review bot passed exactly the head on the forge: a verdict never stands in for it;
@@ -2112,6 +2317,8 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   The record holds none of that round's flow checks, bot limit, or sign-offs, so every flow of the plan reads unsigned.
   It is `reconstructed`, and no waiver passes it until a review round, the Human's extra round, runs.
   A round whose `cap` is another head's, as a `past_cap` cause leaves, is never rebuilt.
+  A cause the [proportion stop](#the-proportion-stop) ended on is marked `proportion: true` on the outcome alone: the
+  round's copy stays unmarked.
   The posted copy keeps no `cap`,
   on the outcome or a round, and no waiver's `judge_id` and `session`. Each binds to one head and
   one kind. The summary comment shows them under **Merge guard waivers**, each marked an audit entry, not proof; the
@@ -2133,7 +2340,8 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   audit entry, not proof; except on a private repository read from inside the team, the posted copy leaves out `by`
   and `session` ([The posted copy](#the-posted-copy)). A record without the list has none. The
   [merge guard](hooks.md#merge-guard) takes one for a merge that names its head while every open finding stays low.
-- **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy),
+- **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy), or
+  for the residual and security kinds under [their consent](config.md#the-consent-of-the-residual-and-security-floors),
   each `{ kind, head, flows }` with the fields its kind adds, and bound to one head: `kind` is lowercase letters,
   digits, and dashes, and `flows` names flows by ids the review config accepts. Three floors write one in this release:
   `aidrian pr file-findings` appends the round cap's, `{ kind: "round-cap-filed", head, issue, url, findings, comment,
@@ -2422,10 +2630,14 @@ cannot tell refuses. The guard and `aidrian pr auto-merge` both hold it.
    that full commit completed and found nothing (`has_any_findings` and `has_unresolved_findings` both false), with
    every edit of the card the bot's, its last editor and anyone who deleted an edit from its history included. A card of
    the head with either flag not false is refused with that reason, and no receipt or resolved thread changes that. The
-   review loop is looser on one card: with only `has_any_findings` true it can settle the head
-   (a settled bot answer, under [Rounds](#rounds)), and its result says the Human merges. The refusal here says the
-   same, since a later review may never clear that flag. Merge trust does not follow the loop because what clears `has_unresolved_findings` is
-   unknown: it may be a thread a session resolved by hand. A pull request the bot commented on merges
+   review loop is looser on one card: with `has_any_findings` true it can settle the head once every bot thread is
+   resolved, and, with `has_unresolved_findings` true too, at least one bot thread exists and is resolved and no review
+   of the bot's holds a finding in its body alone (a settled bot answer, under [Rounds](#rounds)); its result says the
+   Human merges. The refusal here
+   says the same only with `has_unresolved_findings` false, since a later review may never clear that flag; with both
+   flags true it says to fix the finding and let the bot review the new head, and that refusal comes before the loop's
+   Human merge line. Merge trust does not follow the loop because the threads
+   it would read over the card are ones a session can resolve by hand. A pull request the bot commented on merges
    unattended once the bot's card of the head reads both flags false. A review of that commit by the bot in any other
    state, a dismissed one included, keeps it off. A clean receipt or a 👍 never counts. The receipt names a 10-hex short commit, which a commit ground to
    share it matches (about 2^40 hashes), and the forge gives no push time of a fast-forward push that would bind it to
@@ -2596,7 +2808,8 @@ that holds no text loosens no hold. A finding's `file` is kept only as a path of
 at the reviewed head, and its `line` only as a positive line number within that file; otherwise neither is recorded,
 the finding keeps its id, and the pass's `dropped` notes name the id, never the value. A check that cannot run, as on a
 checkout without the reviewed head, records neither. The looping signal at the [round cap](#extra-rounds) matches by
-id, by place, or by title where both titles are held, and its reason names the id, never the title.
+id, by place, by title where both titles are held, or by body in the same file in the review step's own rounds, and its
+reason names the id, never the title.
 
 A step marks the record as floored before it mints an id, and notes on `dispatched`, for each agent pass, its stage,
 whether the plan requires the security reviewer for it, the delta base its input named, and the ids it listed.
@@ -2638,14 +2851,18 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   holds no text for is never closed by omission, and a step that stops on an open, blocking finding with no text closes
   nothing.
 - *No reopening.* An id closed as `fixed` or `not_reported` is final: a finding reported after it, by id or by title and
-  file, is a new finding with a new id. The looping signal still ties the two, by place or by title.
+  file, is a new finding with a new id. The looping signal still ties the two, by place, by title, or, in the
+  review step's own rounds, by body.
 - *Closing range.* A closed entry gets `closed_in: { from, to }`, two full SHAs: `to` is the head of the result that
   closed it, and `from` the head that last recorded it open or accepted when that is an ancestor of `to`, else the
   merge base. A fix in a quiet push gets that push alone, and a rebased head gets a range git can show. An entry closed
   as `fixed` or `not_reported` posts no title on any repository.
 - *Two writers.* A step writes the record whole under local cooperative locks, and each write keeps what a write it did not read made in
-  the index, as it merges `pending`: before every write, from this machine's record on disk, and, with
-  `review.publish.inline` on, from the pull request's posted record, read again just before the step posts. For an id
+  the index, as it merges `pending`: before every write, from this machine's record on disk, and, whatever
+  `review.publish.inline` says, from the pull request's posted record, read again just before a finished step or a clean
+  merge's carry posts anything or saves its outcome. When that read fails, the step publishes no summary, so the posted
+  record stays as it was, a `received` is saved as the retry (`incomplete` with `retry_recommended`, the reason naming
+  the failed read), and `summary_error` says so. For an id
   both hold as one finding (no two different mint marks), the security mark, which only widens, is kept, a `fixed` or
   `not_reported` state, with its `closed_in`, wins over one that is not, and a post another write mapped (`reviewId`,
   `commentId`, or `fallbackId`) is kept where this write maps none, and so is each reply another write set aside in
@@ -2691,6 +2908,14 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   returns `incomplete` with `retry_recommended` and `recorded_meanwhile` (the passes, and `extensions`), so no merge
   counts it as finished and no owed review is answered by it, and the next step decides from the record with them,
   reading the checks again from it.
+  A `received` outcome is checked once more against the passes' counts after the write normalizes the record: a
+  security mark merged in from the posted copy or from this machine's record, on a reviewed head or a clean merge
+  that carries a review, can make a finding the step accepted block again and raise its pass's `open` count. A clean
+  merge's carry ends as every finished step does: it reads the posted copy again, sweeps, and normalizes the record
+  before it answers any thread, so a finding a mark opened again is never answered as accepted.
+  When a pass of the plan then holds a blocking finding in the record, judged by the record's own count, including a
+  result reused from an earlier head, which the step no longer reuses once its count is above 0, the step saves the
+  same retry, with those passes as `recorded_meanwhile`, never `received` beside an open finding.
   Limits stay, each failing closed. The round evidence the step derived before its save (a round's open findings
   and the cap's cause) is saved beside that retry until the next step on that head derives it again. A finding the
   step closed as not reported while a concurrent `aidrian pr attest` reported it again keeps its closed index entry
@@ -2735,6 +2960,15 @@ which the review step alone writes, are kept from the comment.
   pull request altogether.
   A dispute's `support` receipt posts whole and unchanged or not at all: any nested key, member or value removed by
   filtering omits the entire receipt, even if the remaining object would look valid.
+  A finding's `cites` whose text a check withholds posts as `"withheld"`, and the copy that is not private always posts
+  that word: each copy says a finding cites a rule, never which, so a machine that builds on it never reads a cited low
+  as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)). Only a finding's own `cites` key,
+  and a pass result's `exec` tag, skip the text checks that read a key as a name; the same word elsewhere, such as a
+  flow named `cites` or `exec` under `signoffs`, is checked as any other name.
+  The same goes for values: a finding's own `accepted_by`, `state`, and `from` skip the text checks when they hold
+  one of the words the engine writes there (such as `residual`), so a text rule never strips the mark that made a
+  pass's open count 0. The same word in a title, a body, a path, or any other field is still checked, and so are the
+  words a project's disposition table names.
 - **Not private.** The copy holds only the engine's own keys, each value only when it has the shape of its key (a SHA,
   a date, a count, a word the engine defines, a defined name, a tracked path): no title, body, evidence, reason, note,
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra
@@ -2764,7 +2998,9 @@ which the review step alone writes, are kept from the comment.
   - *Private.* The machine builds on the copy, and keeps what its own record holds: a finding's text, place, and
     security mark by its id and mint mark together, an index entry's fields, its recording reviewer included, from its
     own index entry, and a string outside a finding by its entry's head and time. A closed entry takes no finding's body
-    or evidence. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
+    or evidence. A round's finding fills from the same round of this machine's record (its head and date) alone, so it
+    gets back its own excerpt, and a pass's finding never fills from a round. A looping evidence entry that a copy which
+    is not private left out never comes back. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
     A private copy still passes the text checks, and a slice's contracts and cross-slice notes post whole or not at
     all: a pass whose holds or not_affected verdict lost its evidence, or a slice that lost its report, and that this
     machine's own same-head result does not fill, is not counted as finished, so it runs again here. Missing verdict
@@ -2947,7 +3183,8 @@ Neither holds the finding's title or body, but a notification email the forge al
   step stops for a held record, from this machine's record alone and with no write, before a stop for a finding with
   no text, and before a stop for a local commit past the pull request's head. A step that sets the mark itself, through what its own reviewers report, its plan, or the ids it gives
   late, and goes on to its result, deletes in that same step: the delete runs again when the step finishes, before it
-  posts anything or writes the record. It skips a comment it already deleted, failed to delete, or left to another
+  posts anything or writes the record. So does a clean merge's carry, and that second sweep also reaches a mark another
+  machine's posted record brought in the read just before it. It skips a comment it already deleted, failed to delete, or left to another
   member's machine; one it kept, such as one spared under `"full"` for holding none of a finding's text, is checked
   again against every finding that is a security finding by then. A step that stops early after
   its plan note or late ids set a mark (`too_large`, `unsatisfied`, `none_needed`) posts nothing and publishes no

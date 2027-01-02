@@ -41,19 +41,20 @@
 // when `retry_recommended` is true), 3 blocked_quota, 4 round_limit, 5 review_required, 10 extension_check,
 // 11 extension_ask, 1 error. Read-only except the
 // --request comment and,
-// at round_limit, a lesson in the local lesson inbox (lib/lesson-signals.mjs). With no review bot (config.json
+// at round_limit when the bot's last answer was not clean, a lesson in the local lesson inbox (lib/lesson-signals.mjs). With no review bot (config.json
 // `github.reviewer` null or "none", or `--reviewer none`) it ends at once as `no_reviewer`: it runs no gh, posts nothing,
 // and waits for nothing.
 // The default timeout is 840 s: a foreground Claude Code Bash call stops at 900 s, gh calls included.
 
 import { DEFAULTS as CONFIG_DEFAULTS, NO_REVIEWER } from './config.mjs';
-import { forgeFor } from './forges/index.mjs';
+import { forgeFor, isTrustedCommenter, ownComment } from './forges/index.mjs';
 import { isObject } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { repoFlag } from './remotes.mjs';
 import { cardState, isReviewSummaryCard, recordsEarlierOnly, REVIEW_SUMMARY_CARD_MARKER, sameBot } from './review/bot-card.mjs';
 import { holdToBase } from './review/in-force.mjs';
+import { remoteNamesOnly } from './review/pushed.mjs';
 import { RECEIPT_MARKER, REQUEST_COMMENT, REQUEST_INSTRUCTIONS, REQUEST_TEXT } from './review/request-text.mjs';
 
 export { RECEIPT_MARKER };
@@ -70,13 +71,16 @@ export { REQUEST_COMMENT, REQUEST_INSTRUCTIONS };
 export const MAX_ROUNDS_PATTERN = /<!--\s*pr-await-review:\s*max-rounds=(\d+)\s*-->/i;
 
 // The highest limit an earlier request on the pull request recorded, or null. Only a request counts, so quoting the
-// marker in prose raises nothing.
-export const recordedMaxRounds = (issueComments) =>
+// marker in prose raises nothing, and only one `own(comment)` accepts: anyone can post a request with a marker, so the
+// wait passes forges/index.mjs ownComment, a member's or the session's own account's. Without `own`, only a member's
+// counts. `own` runs only on a request that holds a marker, so a wait whose marked requests are all members' reads no
+// login.
+export const recordedMaxRounds = (issueComments, own = isTrustedCommenter) =>
   (issueComments ?? []).reduce((best, c) => {
     const body = typeof c?.body === 'string' ? c.body : '';
     if (!body.trimStart().toLowerCase().startsWith(REQUEST_COMMENT)) return best;
     const n = Number(body.match(MAX_ROUNDS_PATTERN)?.[1]);
-    return Number.isInteger(n) && n > (best ?? 0) ? n : best;
+    return Number.isInteger(n) && n > (best ?? 0) && own(c) ? n : best;
   }, null);
 
 // The bot's reviews on the pull request: one per round that reported findings.
@@ -161,9 +165,16 @@ const cardRunning = (issueComments, reviewer, commit, since) => {
 
 // Whether a card's code review still holds a finding of the bot's own: either flag not false. A clean receipt speaks of
 // that run's new findings alone, so beside such a card it is no pass by itself. Merge trust stops here
-// (review/merge-trust.mjs botProblem); the review loop also settles a card that only records an earlier finding, once
-// every thread of the bot's is resolved (latestBotSignal).
+// (review/merge-trust.mjs botProblem); the review loop also settles a card that records a finding, once every thread
+// of the bot's is resolved (latestBotSignal).
 const holdsFinding = (review) => review.has_any_findings !== false || review.has_unresolved_findings !== false;
+
+// Whether the threads may settle a card's finding: `has_any_findings` true beside a `has_unresolved_findings` that is
+// true or false. The card is written when the bot's run ends, so a thread resolved after it leaves the unresolved flag
+// true on an unchanged head until the next run, which only a new head asks for; the live threads are read over that
+// flag, and only when at least one of them is the bot's and resolved (threadsResolved `proven`). Any other value, a
+// missing one included, settles nothing.
+const recordsFinding = (review) => recordsEarlierOnly(review) || (review?.has_any_findings === true && review.has_unresolved_findings === true);
 
 // Whether a card's security review leaves the bot nothing to answer: the card has none, holds only nulls for it, or says it
 // completed with nothing unresolved. One that still runs, or in any other shape, may hold a finding. Merge trust reads the
@@ -177,8 +188,10 @@ const inlineOf = (reviewComments, review) => reviewComments.filter((c) => c.pull
 
 // Whether every review thread the reviewer opened is resolved, by `threads()`, the forge's findingThreads of the whole
 // pull request. A read that fails, a list without the thread of one of the reviewer's own comments, and an open thread
-// whose opener is unknown all answer no.
-const threadsResolved = (threads, reviewComments, reviewer) => {
+// whose opener is unknown all answer no. With `proven`, at least one thread the reviewer opened must also be resolved: an
+// empty list, or one of other people's threads alone, shows nothing of the bot's was answered, so it cannot read over a
+// card that still says its finding is unresolved (one that lived only in a review body opened no thread).
+const threadsResolved = (threads, reviewComments, reviewer, proven = false) => {
   let list = null;
   try {
     list = threads?.();
@@ -190,7 +203,9 @@ const threadsResolved = (threads, reviewComments, reviewer) => {
     const opener = thread?.comments?.[0]?.user?.login;
     return typeof opener === 'string' && !sameBot(opener, reviewer);
   };
-  return whole && list.every((thread) => thread?.resolved === true || byAnother(thread));
+  const byReviewer = (thread) => sameBot(thread?.comments?.[0]?.user?.login, reviewer);
+  return whole && list.every((thread) => thread?.resolved === true || byAnother(thread))
+    && (!proven || list.some((thread) => thread?.resolved === true && byReviewer(thread)));
 };
 
 // Process exit code for a terminal status.
@@ -352,17 +367,24 @@ export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], r
   // `clean`: the status card that vouches for the comment's commit says its review completed with both flags false, or,
   // with no such card, the comment is the clean receipt. `holds_finding`: that card still holds a finding of the bot's
   // own, so a receipt beside it is open review work (the bot's earlier threads still stand).
-  // `settled_finding`, with `clean`: the card only records an earlier finding and holds no open security review, the
+  // `settled_finding`, with `clean`: the card records a finding (recordsFinding) and holds no open security review, the
   // comment is the clean receipt, no review of that commit by the bot says otherwise (one that is not an approval, or has
-  // an inline comment), and every thread of its is resolved, so the bot has nothing left to fix. Merge trust still
-  // refuses the card. `threads_open`, with `holds_finding`: the threads alone keep it from that.
+  // an inline comment), and every thread of its is resolved. Where the card's unresolved flag is true, at least one of
+  // them must be, and no review of the bot's may hold a finding no thread answers (`unthreaded`), so the bot has nothing
+  // left to fix. Merge trust still refuses the card. `threads_open`, with `holds_finding`: the threads alone keep it from
+  // that: one of the bot's is open, they could not be read, or, with the unresolved flag true, none of the bot's is resolved.
   // `card_pending`: a clean receipt with no vouching card while the card still runs a review is not yet an answer, so
   // the wait goes on (`answers`) until the card completes or the wait times out.
   const card = kind === 'comment' ? vouchingReview(issueComments, reviewer, commit, comment, since) : null;
   const objected = (sha) => reviews.some((r) => r.user?.login === reviewer && typeof r.commit_id === 'string' && sameCommit(r.commit_id, sha) && (r.state !== 'APPROVED' || inlineOf(reviewComments, r).length > 0));
-  const answered = card !== null && recordsEarlierOnly(card) && securityDone(cardState(newestCard(issueComments, reviewer).body).security_review)
-    && isCleanReceipt(comment.body) && !objected(card.commit_sha);
-  const settled = answered && threadsResolved(threads, reviewComments, reviewer);
+  // A review of the bot's, of any commit, that is no approval and has no inline comment: a finding it holds lives in its
+  // body, which no thread answers, so resolved threads cannot read over a card that still says a finding is unresolved.
+  // A dismissed one of an earlier commit is out of this check alone, since a push never clears it from the history: its
+  // open inline threads still hold (`threadsResolved`), and a dismissed one of the head is still an objection (`objected`).
+  const unthreaded = reviews.some((r) => r.user?.login === reviewer && !['APPROVED', 'DISMISSED'].includes(r.state) && inlineOf(reviewComments, r).length === 0);
+  const answered = card !== null && recordsFinding(card) && securityDone(cardState(newestCard(issueComments, reviewer).body).security_review)
+    && isCleanReceipt(comment.body) && !objected(card.commit_sha) && !(card.has_unresolved_findings === true && unthreaded);
+  const settled = answered && threadsResolved(threads, reviewComments, reviewer, card.has_unresolved_findings === true);
   const holds = card !== null && holdsFinding(card) && !settled;
   const receipt = kind === 'comment' && card === null && isCleanReceipt(comment.body);
   const pending = receipt && cardRunning(issueComments, reviewer, commit, since);
@@ -448,7 +470,8 @@ const snapshot = (forge, repo, n) => {
 };
 
 // The local view of the push, through git in the current folder. `pushedHead(repo, branch)` is the upstream commit of
-// the checked-out branch when that upstream is `branch` on a remote of GitHub repository `repo`, else null.
+// the checked-out branch when that upstream is `branch` on a remote that fetches from and pushes only to github.com's
+// repository `repo` (remoteNamesOnly), else null.
 // `behind(a, b)` is whether commit a is a known, strict ancestor of commit b; a commit git does not have is never behind.
 export const localGit = (cwd = process.cwd()) => {
   const line = (args) => {
@@ -459,9 +482,7 @@ export const localGit = (cwd = process.cwd()) => {
     pushedHead: (repo, branch) => {
       const local = line(['symbolic-ref', '--quiet', '--short', 'HEAD']);
       const remote = local && line(['config', `branch.${local}.remote`]);
-      const url = remote && line(['remote', 'get-url', remote]);
-      const named = url?.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/iu)?.[1];
-      if (!repo || !branch || !named || named.toLowerCase() !== repo.toLowerCase()) return null;
+      if (!repo || !branch || !remoteNamesOnly(line, remote, `github.com/${repo}`)) return null;
       if (line(['config', `branch.${local}.merge`]) !== `refs/heads/${branch}`) return null;
       return line(['rev-parse', '--verify', '--quiet', '@{u}']);
     },
@@ -493,6 +514,8 @@ export const awaitReview = async (opts, { forge = awaitForge(), git = localGit()
   let requestedForHead = null;
   let stale = false;
   let maxRounds = opts.maxRounds ?? DEFAULTS.maxRounds;
+  // Whose request comment may carry a recorded cap, read once a wait (recordedMaxRounds).
+  const ownRequest = ownComment(forge);
   // One step for the first look and every poll: read the current head, find the newest bot signal, and request once
   // per head when the signal is missing or covers an older head. Returns covered, blocked_quota, round_limit, or null.
   const evaluate = () => {
@@ -506,7 +529,7 @@ export const awaitReview = async (opts, { forge = awaitForge(), git = localGit()
     if (opts.request && (!signal || stale) && requestedForHead !== head) {
       // Accepted residual: a push while a request is in flight at limit - 1 posts one more, so a pull request can end
       // at limit + 1 reviews; the bot exposes no per-trigger completion to reserve against.
-      if (opts.keepRecordedCap) maxRounds = Math.max(maxRounds, recordedMaxRounds(s.issueComments) ?? 0);
+      if (opts.keepRecordedCap) maxRounds = Math.max(maxRounds, recordedMaxRounds(s.issueComments, ownRequest) ?? 0);
       if (codexRounds(s.reviews, opts.reviewer) >= maxRounds) return 'round_limit';
       // A request past `grantFloor` uses an extra round, granted on the signals of `validHead`: for any other head, post
       // nothing and hand back `head_moved`, so the caller reads the signals on this head first (lib/review/extension.mjs).
@@ -536,6 +559,8 @@ export const awaitReview = async (opts, { forge = awaitForge(), git = localGit()
       pushed_head: pushed,
       // GitHub still reported a head older than the push when the wait ended: re-run once it catches up.
       ...(status === 'timed_out' && lagging() ? { head_lag: true } : {}),
+      // A recorded cap counted only from members' requests, because the session's login could not be read.
+      ...(opts.keepRecordedCap && ownRequest.viewerFailure() ? { recorded_cap_unread: ownRequest.viewerFailure() } : {}),
       head_committed_at: s.headCommittedAt,
       trigger_at: since,
       requested,
@@ -690,8 +715,16 @@ async function botRevalidate({ project, config, forge, base, record, reviewer, e
   return true;
 }
 
+// Whether a bot answer (latestBotSignal) leaves nothing open: a 👍, a clean comment, or an approving review with no
+// inline comment, as the bot history reads it (extension.mjs botRounds). The review stage records a pass by it (stages.mjs recordBot).
+export const cleanBotAnswer = (signal) => signal?.kind === 'thumbs_up' || (signal?.kind === 'comment' && signal.clean === true)
+  || (signal?.kind === 'review' && signal.state === 'APPROVED' && !(signal.line_comments >= 1));
+
+// Whether the bot's last answer may still hold work: anything but a clean one, no answer at all included.
+export const lastBotRoundOpen = (signal) => !cleanBotAnswer(signal);
+
 // The CLI body: prints the result JSON and returns its exit code; a usage or gh error prints one line and returns 1.
-// At round_limit, `project` gets a lesson; `deps` replaces awaitReview's forge, clock, and sleep, and `env`, in tests.
+// At round_limit after a last bot round that was not clean, `project` gets a lesson; `deps` replaces awaitReview's forge, clock, and sleep, and `env`, in tests.
 export async function runAwaitReview(args, config, project = null, deps = {}) {
   try {
     const gate = project && config.github.reviewGate.enabled ? await reviewGate(project, config) : null;
@@ -791,7 +824,7 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
       if (result.requested) markRequestsSent(project, result.pr, result.head_sha ?? null, result.repo);
       if (ANSWERED.has(result.status) && result.head_sha) answerOwed(project, result.pr, 'request', { head: result.head_sha, by: result.reviewer ?? 'bot', repo: result.repo });
     }
-    if (result.status === 'round_limit' && project) {
+    if (result.status === 'round_limit' && project && lastBotRoundOpen(result.signal)) {
       const { recordSignal, roundLimitSignal } = await import('./lesson-signals.mjs');
       const where = sessionIdentity();
       const signal = roundLimitSignal({ repo: result.repo, pr: result.pr, maxRounds: result.max_rounds, rounds: result.codex_rounds, ...where });

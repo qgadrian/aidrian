@@ -3,7 +3,7 @@
 // reviewers. Every return goes through the step's outcome writers on `s`, which lib/review/run.mjs defines.
 
 import { markerFor } from '../review-gate.mjs';
-import { ANSWERED, keepsRecordedCap } from '../pr-await-review.mjs';
+import { ANSWERED, cleanBotAnswer, keepsRecordedCap } from '../pr-await-review.mjs';
 import { sameCommit } from './state.mjs';
 import { computeVerdict } from '../pr-checks.mjs';
 import { namesCheck } from '../check-names.mjs';
@@ -53,6 +53,9 @@ export async function runStages(s) {
   // The stage the last round runs first: the last one that needs no earlier result, so never the review bot, whose
   // answer is awaited after every earlier pass.
   const finalStage = [...plan.stages].reverse().find((stage) => stage.passes.every((pass) => map[pass.reviewer]?.kind !== 'remote')) ?? null;
+  // A stop after the proportion stop passed a stage on (run.mjs proportionStop) lists that stage's open work first, so
+  // nothing it found is dropped from the round or the result.
+  const carried = (extra) => (s.overflow?.length ? { ...extra, open: [...s.overflow, ...(extra.open ?? [])] } : extra);
   const current = state.rounds.at(-1);
   // A head that only caught up with the base at the cap (step.mjs `catchUp`) runs no pass: the cap carries to it.
   if (s.catchUp && state.rounds.length >= maxRounds) return capReached({ max_rounds: maxRounds });
@@ -141,8 +144,7 @@ export async function runStages(s) {
   // `settled_finding` stay on it too: an answer held open is read again below, and the second is what the step reports (run.mjs finish).
   const recordBot = (pass, bot) => {
     // An approving review with no inline comment is clean too, as the bot history reads it (extension.mjs botRounds).
-    const approves = bot.signal?.kind === 'review' && bot.signal.state === 'APPROVED' && !(bot.signal.line_comments >= 1);
-    const clean = bot.signal?.kind === 'thumbs_up' || (bot.signal?.kind === 'comment' && bot.signal.clean === true) || approves;
+    const clean = cleanBotAnswer(bot.signal);
     const open = clean ? 0 : Math.max(1, bot.signal?.line_comments ?? 0);
     const holds = !clean && bot.signal?.holds_finding === true;
     // With no inline comment to count, the one open finding is a floor: the answer may hold more (extension.mjs signals).
@@ -232,9 +234,10 @@ export async function runStages(s) {
           // affects (findings.mjs execReading): one it accepts is recorded accepted, blocks nothing, and `residuals` names
           // it for the pull request body. cleanOutput (reviewers.mjs) already limits a reviewer's output to the schema's
           // keys; this strip is the step's own rule for any exec outcome, so the three these rules set are dropped first:
-          // a printed `state: 'fixed'` closes nothing.
+          // a printed `state: 'fixed'` closes nothing. So is a printed `pre_existing`: whether a finding lies outside the
+          // change is the step's to say (findings.mjs scopeFindings), from `s.ownPaths`.
           const securityPass = state.planNote?.passes?.[pass.id]?.security === true;
-          const list = outcome.findings.map(({ state: _state, disposition: _disposition, accepted_by: _acceptedBy, ...finding }) => execReading(finding, { round: state.rounds.length, table: dispositionTable, securityPass }));
+          const list = outcome.findings.map(({ state: _state, disposition: _disposition, accepted_by: _acceptedBy, pre_existing: _preExisting, ...finding }) => execReading(finding, { round: state.rounds.length, table: dispositionTable, securityPass }));
           // A finding the reviewer returned as already ruled (lib/review/settled.mjs) counts among the findings, never as
           // open, and stays on the record as `ruled`, which the summary comment lists and the next head reads as settled.
           // The carried rulings the pass was offered, an anchored residual's among them, stay as `carried` whether or not
@@ -243,12 +246,13 @@ export async function runStages(s) {
           const ruled = Array.isArray(outcome.ruled) ? outcome.ruled : [];
           const carried = withEndedWaivers(state, ruled, Array.isArray(outcome.carried) ? outcome.carried : []);
           // Every finding gets its id, its security mark, and its checked file and line from the one function that
-          // writes them (findings.mjs recordFindings), which stores the pass's result.
+          // writes them (findings.mjs recordFindings), which stores the pass's result. `exec` tells it from a counts-form
+          // attest, so a residual line of the body may accept its findings (settled.mjs acceptByBody).
           recordFindings(state, pass.id, {
-            head, reviewer: pass.reviewer, seconds, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, findings: list.length + ruled.length, open: list.filter(blocks).length, list, verdicts: outcome.verdicts,
+            head, exec: true, reviewer: pass.reviewer, seconds, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, findings: list.length + ruled.length, open: list.filter(blocks).length, list, verdicts: outcome.verdicts,
             ...(ruled.length ? { ruled } : {}), ...(carried.length ? { carried } : {}),
             ...(pass.role ? { contracts: outcome.contracts ?? [], cross_notes: outcome.cross_notes ?? [] } : {}), dropped: outcome.dropped,
-          }, { mint: state.floored === true, securityPass, paths: s.paths.at(head), listed: listed.get(pass.id), plan: planPasses(plan), stage: stage.name, reviewer: pass.reviewer, range: closingRange(root, s.base) });
+          }, { mint: state.floored === true, securityPass, paths: s.paths.at(head), listed: listed.get(pass.id), plan: planPasses(plan), stage: stage.name, reviewer: pass.reviewer, range: closingRange(root, s.base), changed: s.ownPaths });
           recorded = true;
         }
         const outOfQuota = outcomes.find(([, outcome]) => outcome.status === 'quota');
@@ -310,24 +314,29 @@ export async function runStages(s) {
     if (runOnly) continue;
     const open = stage.passes.map((pass) => [pass, resultFor(pass)]).filter(([, result]) => result?.open > 0);
     const unsigned = plan.flows.filter((flow) => stage.passes.some((pass) => (pass.flows ?? []).includes(flow.id))).map((flow) => [flow, flowStatus(flow)]).filter(([, status]) => !status.signed);
+    // A stage the Human chose to review in place of an out-of-quota reviewer waits for their sign-off before the next.
+    const unsignedStage = fallbacks.find((stop) => stop.stage === stage.name && stop.choice === quota.HUMAN && !stop.signoff);
     if (open.length || unsigned.length) {
-      // A fix needs a new head, and in the last round there is none left: that is the cap, with the work named.
-      return (lastRound ? capReached : (extra) => finish('fix_required', extra))({
+      const extra = {
         stage: stage.name,
         open: open.map(([pass, result]) => ({ pass: pass.id, reviewer: pass.reviewer, head: result.head, open: result.open, findings: result.list ?? null, ...(result.floor === true ? { floor: true } : {}), ...(result.bot?.holds_finding ? { holds_finding: true } : {}), ...(result.bot?.threads_open ? { threads_open: true } : {}), ...(result.dropped?.length ? { dropped: result.dropped } : {}) })),
         // One entry per mistake when slices and the cross pass report the same one.
         ...(stage.passes.some((pass) => pass.role) ? { findings_merged: dedupe(open.map(([pass, result]) => [pass.id, result.list ?? []])) } : {}),
         flows: unsigned.map(([flow, status]) => flowEntry(s, flow, status)),
-      });
+      };
+      // The proportion stop (lib/review/proportion.mjs): a stage whose every open finding is overflow the stop files is
+      // passed on, so every later stage reviews the head too. Never in the last round, whose cap files them as before,
+      // and never past a stage the Human took over and has not signed off: that sign-off comes first.
+      if (!lastRound && await s.proportionStop(extra, { advance: !unsignedStage })) continue;
+      // A fix needs a new head, and in the last round there is none left: that is the cap, with the work named.
+      return (lastRound ? capReached : (more) => finish('fix_required', more))(carried(extra));
     }
-    // A stage the Human chose to review in place of an out-of-quota reviewer waits for their sign-off before the next.
-    const unsignedStage = fallbacks.find((stop) => stop.stage === stage.name && stop.choice === quota.HUMAN && !stop.signoff);
-    if (unsignedStage) return finish('human_required', { stage: stage.name, flows: [], command: [quota.signoffCommand(n, unsignedStage, repoArg)] });
+    if (unsignedStage) return finish('human_required', carried({ stage: stage.name, flows: [], command: [quota.signoffCommand(n, unsignedStage, repoArg)] }));
   }
   // Evidence beyond the reviewers: no flow test deleted without the Human's word, and the required checks of the
   // flows the change touches passed on this head.
   const unaccepted = removedTests.filter((each) => state.signoffs[each.flow]?.head !== head);
-  if (unaccepted.length) return lastRound ? capReached({ stage: 'evidence', tests_removed: unaccepted }) : finish('fix_required', { stage: 'evidence', tests_removed: unaccepted });
+  if (unaccepted.length) return lastRound ? capReached({ stage: 'evidence', tests_removed: unaccepted }) : finish('fix_required', carried({ stage: 'evidence', tests_removed: unaccepted }));
   const wanted = [...new Set(plan.flows.flatMap((flow) => review.flows[flow.id]?.checks ?? []))];
   if (wanted.length) {
     // A flow's `checks` entries are read by check-names.mjs here too, the same as the verdict reads them below: a part
@@ -338,11 +347,13 @@ export async function runStages(s) {
     if (verdict.verdict === 'pending') return finish('checks_pending', { checks: verdict.pending });
     if (verdict.verdict === 'failing') {
       const extra = { stage: 'evidence', checks_failing: [...verdict.failing, ...(verdict.unexpected_skips ?? [])] };
-      return lastRound ? capReached(extra) : finish('fix_required', extra);
+      return lastRound ? capReached(extra) : finish('fix_required', carried(extra));
     }
   }
   const human = plan.flows.filter((flow) => flow.signoff === 'human' && !keptSignoffs.has(flow.id));
-  if (human.length) return finish('human_required', { flows: human.map((flow) => flow.id), command: human.map((flow) => `aidrian pr signoff ${n} --flow ${flow.id} --head ${head}${repoArg}`) });
+  if (human.length) return finish('human_required', carried({ flows: human.map((flow) => flow.id), command: human.map((flow) => `aidrian pr signoff ${n} --flow ${flow.id} --head ${head}${repoArg}`) }));
+  // Every stage passed but the overflow the proportion stop passed on: the review stops on this head (run.mjs proportionCap).
+  if (s.overflow?.length) return s.proportionCap({ stage: 'proportion', open: s.overflow });
   return finish('received', {});
 }
 

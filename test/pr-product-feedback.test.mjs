@@ -341,13 +341,28 @@ test('status exits 3 when a branch\'s config is there but cannot be read as the 
   assert.equal(status(t, r, { files: { [MAIN_FILE]: configText({ auto: true }) } }).json.reason, 'no_file_lists');
 });
 
-test('a file list shorter than changedFiles, or one holding a rename or no change type, counts as user-facing', (t) => {
+test('a file list no read makes whole, or one with no change type, counts as user-facing, and a rename counts by both its paths', (t) => {
   const r = repo(t);
   const docs = [{ path: 'docs/a.md', changeType: 'MODIFIED' }];
   assert.equal(status(t, r, { view: { files: docs } }).json.reason, 'not_user_facing');
   assert.equal(status(t, r, { view: { files: docs, changedFiles: 2 } }).json.reason, 'not_run', 'gh listed fewer than it changed');
-  assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md', changeType: 'RENAMED' }] } }).json.reason, 'not_run', 'a rename hides the path it replaced');
+  assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md', changeType: 'RENAMED' }] } }).json.reason, 'not_run', 'a rename with no base commit to compare hides the path it replaced');
   assert.equal(status(t, r, { view: { files: [{ path: 'docs/a.md' }] } }).json.reason, 'not_run', 'no change type may hide one too');
+  const BASE = 'c'.repeat(40);
+  const live = { head: { sha: HEAD }, base: { ref: 'main', sha: BASE, repo: { fork: false } } };
+  // gh's view lists the rename by its new path alone; the comparison of its two commits names the old one.
+  const renamed = (to, from, { compare = () => [{ filename: to, status: 'renamed', previous_filename: from }], changedFiles = 1 } = {}) => {
+    const options = { view: { baseRefOid: BASE, files: [{ path: to, changeType: 'RENAMED' }], changedFiles }, pull: live };
+    const fake = fakeGh(options);
+    const gh = (args) => (args[0] === 'api' && args[3] === `repos/acme/notes/compare/${BASE}...${HEAD}?per_page=1` ? JSON.stringify({ files: compare() }) : fake.gh(args));
+    return status(t, r, options, { gh }).json.reason;
+  };
+  assert.equal(renamed('docs/b.md', 'docs/a.md'), 'not_user_facing', 'a whole rename of no listed path clears');
+  assert.equal(renamed('src/ui/page.js', 'docs/a.md'), 'not_run', 'a rename into a listed path owes');
+  assert.equal(renamed('docs/a.md', 'src/ui/page.js'), 'not_run', 'a rename out of a listed path owes');
+  assert.equal(renamed('docs/b.md', 'docs/a.md', { changedFiles: 2 }), 'not_run', 'a comparison that lists fewer files than changed owes');
+  assert.equal(renamed('docs/b.md', 'docs/a.md', { compare: () => { throw new Error('boom'); } }), 'not_run', 'a comparison that cannot be read owes');
+  assert.equal(renamed('docs/b.md', 'docs/a.md', { changedFiles: 301 }), 'not_run', 'a list past what GitHub compares owes');
 });
 
 test('a working copy state.dir that differs from the default branch\'s exits 2 with that reason', (t) => {
@@ -1860,6 +1875,10 @@ test('items prints for each open item a question and labels that record on the f
   assert.deepEqual(personalWords(quoted.ask.question), [], 'a title that quotes the product passes the check on questions');
   assert.deepEqual(plain.ask.options.map(({ label }) => label), ['Issue', 'Fix now', 'Duplicate', 'Drop', 'Defer', 'Documented']);
   assert.deepEqual(plain.ask.options[1], { label: 'Fix now', decision: 'fix-now', needs: null, command: `aidrian pr product-feedback answer '${URL7}' PF3 fix-now --by human` });
+  // Review of #1511: the question has no command of its own and each option records a different decision, so the
+  // no-dialog hand-over post-and-ask.md describes lists one template per option, never one for the question.
+  assert.equal(plain.ask.command, undefined, 'the question carries no command');
+  assert.equal(new Set(plain.ask.options.map(({ command }) => command)).size, plain.ask.options.length, 'each option has its own command');
 
   const transcript = path.join(r.dir, 'session.jsonl');
   const held = (command) => check(command, { cwd: r.dir, input: { transcript_path: transcript } });
@@ -1868,7 +1887,15 @@ test('items prints for each open item a question and labels that record on the f
   const stored = () => [recordOf(r), readTriage(r.audits)];
   // The value a decision needs is the Human's: a session fills each placeholder in before it hands the command over.
   const filled = (command) => command.replace('<key>', 'A-1').replace('<why>', 'not worth it').replace('<path#section>', 'docs/rules.md#Cancelling');
+  // The skill has an attended own-shell session replace the command's `<...>` with the Human's value and hand it over as
+  // printed (issue #1455): that holds only while each command carries one placeholder at most, and filling leaves none.
   for (const { ask } of listed()) {
+    for (const { command } of ask.options) {
+      assert.ok((command.match(/<[^<>]+>/gu) ?? []).length <= 1, `one placeholder at most: ${command}`);
+      assert.doesNotMatch(filled(command), /<[^<>]+>/u, `filling leaves no placeholder: ${command}`);
+    }
+  }
+  for (const { id, ask } of listed()) {
     writeFileSync(transcript, '');
     assert.match(held(ask.options[0].command) ?? '', /no such answer/u, 'not answered yet');
     const before = stored();
@@ -1887,6 +1914,30 @@ test('items prints for each open item a question and labels that record on the f
       }
       const own = run(t, r, words(filled(command)), {}, { env: {} });
       assert.equal(own.code, 0, `${command}: ${own.err.join('\n')}`);
+      // The placeholder arrives as ` '<why>'`: the skill has it, its quotes, and the space before it replaced by `=` and
+      // the single-quoted value (issue #1455), so a reason with a leading dash, an apostrophe, and shell syntax reaches
+      // the CLI as the option's one literal value, which a value put inside the printed quotes or after a space does not.
+      if (command.includes(" '<why>'")) {
+        const reason = '- it\'s "fine"; $HOME & `x` | *';
+        const quoted = `'${reason.replaceAll("'", "'\\''")}'`;
+        // process-proof: only a real POSIX shell shows how the Human's pasted line splits into the CLI's arguments.
+        const argv = (line) => execFileSync('sh', ['-c', `set -- ${line}; printf '%s\\0' "$@"`], { cwd: r.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').slice(3, -1);
+        // process-proof: the shell splits the line with the placeholder attached by `=` into one reason argument.
+        const attached = argv(command.replace(" '<why>'", `=${quoted}`));
+        assert.ok(attached.includes(`--reason=${reason}`), `the placeholder attached with =: ${command}`);
+        let inner;
+        // process-proof: the shell splits the line with a value put inside the printed quotes some other way, or fails.
+        try { inner = argv(command.replace('<why>', quoted)); } catch { inner = null; }
+        assert.notDeepEqual(inner, attached, 'a value put inside the printed quotes is not the same argument');
+        // process-proof: the shell splits the line with the value after a space, which the CLI reads as no value.
+        const spaced = argv(command.replace("'<why>'", quoted));
+        const was = stored();
+        assert.notEqual(run(t, r, spaced, {}, { env: {} }).code, 0, `a leading dash after a space is refused: ${command}`);
+        assert.deepEqual(stored(), was);
+        const answered = run(t, r, attached, {}, { env: {} });
+        assert.equal(answered.code, 0, answered.err.join('\n'));
+        assert.equal(listed().find((item) => item.id === id).reason, reason, `recorded word for word: ${command}`);
+      }
     }
   }
   // An id goes into those commands as it stands, so a record with any other text there is refused.

@@ -4831,6 +4831,9 @@ older release says nothing about the host installed today.
 | `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-implementation-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-product-feedback-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-role-refusal-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-feedback-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-review-receipt-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-github-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-direct-proof.mjs` | 2.7.0 | passed |
@@ -4860,6 +4863,12 @@ node scripts/opencode-implementation-proof.mjs --concurrent
 ```
 
 The row reads `passed` only when both passed on that host, so move it only after running both.
+
+Four more rows cover the supervised cycle's scripted clauses, one run each: `scripts/opencode-role-refusal-proof.mjs`
+its default run, `scripts/opencode-product-feedback-proof.mjs` its default run, `scripts/opencode-feedback-proof.mjs`
+`--record`, and `scripts/opencode-review-receipt-proof.mjs` `--stale`, run as
+`node --import ./scripts/test-state.mjs scripts/opencode-review-receipt-proof.mjs --stale`. Those four and both
+implementation runs were last read on 2027-01-01, each printing OpenCode 2.7.0, and all passed.
 
 The guard and lifecycle rows cover these runs, and each reads `passed` only when every run named for it passed on that
 host. A `--capture` run writes the guard pairs it verified under `test/fixtures/hosts/opencode/`, each pair's
@@ -4919,6 +4928,9 @@ the host is the [guard receipt](#the-merge-gates-host-row) below, and it is evid
 the gate's other rows still decide. The [hook table](#hooks)
 distinguishes installed routes from test routes. Scripted probes verify the calls and results
 named below, not independent model decisions, real tracker updates or publication on GitHub.
+One [live supervised cycle](#live-supervised-cycle) on an install with the guards on published a draft and its two
+comments on GitHub and merged on the gate's exit 0. It ran unattended, so it shows no Human's answer, and it reached no
+refusal handed to a person.
 
 **Code Mode reaches the hooks only through its tool calls.** With session guards on, the outer `execute` runs no
 route and each tool its program calls is judged when it reaches `execute.before` ([the Code Mode probe](#workflow-probes)).
@@ -5172,7 +5184,43 @@ with no identifier of its own, a restart with the guards off answered the same w
 second guarded setup read its own record as judged and the first setup's as another setup's. The window was not what
 refused in either of the two: the record's digests and its age still held, and the only check that changed was whether
 the asking process carried an identifier. `stale` and a record the reader refuses were not provoked, so those two
-sentences are held by tests alone.
+sentences are held by tests alone. The permitting path on a real install and on GitHub is recorded in the
+[live supervised cycle](#live-supervised-cycle) below.
+
+### Live supervised cycle
+
+One supervised cycle ran on this repository's own install on 2027-01-01, on OpenCode 2.7.0 with plugin 0.214.6, the
+version its review record names (0.214.5 was the release installed when it started). The plugin entry asked for
+`sessionGuards: true` and `orchestration: true`. The team config allowed auto-merge by squash with guarded paths
+included, set `review.record: "comment"` and required product feedback on the four files the run could change, and
+this machine's switch was on. The cycle took #498 to pull request #1528.
+
+- **Start.** An orchestrating root session ran it unattended, at Adrian's request, across a handoff chain.
+- **Guards.** A commit in the main checkout was refused by the main-checkout guard, and `git status` ran.
+- **Specialist work and draft.** A dispatched `aidrian-harness-mechanic` child made the first head, `bd00b96`, and
+  #1528 opened as a draft whose body ends with the `Authored-with:` footer.
+- **Review.** Five rounds, on `bd00b96`, `5602087`, `33b0815`, `6f41d5f` and `6eb3b36`. Round 1 returned
+  `fix_required` with two medium findings and one low; round 5 was received on `6eb3b36`.
+- **Correction.** The child that made `bd00b96` was resumed for the corrections up to `33b0815`. After the handoff
+  that child belonged to the earlier session and a follow-up to it was refused, so fresh `aidrian-harness-mechanic`
+  children made `6f41d5f` and `6eb3b36`.
+- **Product feedback.** Owed, with the answer left to the Human's own shell. The product-manager read returned no
+  choice, only two minor notes, which the session deferred; the status then read `clear` on `33b0815` and `6eb3b36`.
+- **Checks.** 25 of 25 `SUCCESS` on `6eb3b36`, none of them E2E; `aidrian pr checks` exited 0.
+- **Gate.** `aidrian pr auto-merge --check` refused on `33b0815` for review, an accepted medium finding held for the
+  Human, and for trust, the bot not having passed that head; the session moved the pull request back to draft and
+  fixed the finding. On `6eb3b36` it refused for trust until `aidrian pr review --with-bot` recorded the bot's pass,
+  then exited 0 twice, with the guarded paths let through. `gh pr merge --squash --match-head-commit 6eb3b36` merged
+  #1528 as `59751ca`, its head the reviewed `6eb3b36`.
+- **Read back.** One pull request from the branch, one review-summary comment, one product-feedback comment (edited,
+  not posted again), and no approvals on the pull request.
+
+Three clauses of a supervised cycle were not observed live: an attended start, since the session ran unattended; the
+Human's own-shell answer to product feedback, since the read returned no choice to answer; and a same-owner
+correction after the handoff, since fresh children made the last two heads. Both gate refusals were ones the session
+cleared, so the report of a refusal handed to Adrian — the reviewed commit, the refusing row and the one merge command
+— was not reached either. The run shows the permitting path on a real install and on GitHub, and nothing of a Human's
+answer.
 
 ### Automatic continuation
 
@@ -5445,7 +5493,8 @@ one consistent host version throughout each run.
   `edited`, and the fixture forge saw one `POST` to the pull request's comments and one `PATCH` to that comment.
   So the same result published twice is one comment, not two. This covers the publications a session reaches
   through the shared CLI; a `gh` call a session makes by hand is bound by nothing here, and no session guard
-  judges one in the default install.
+  judges one in the default install. `--record` was last read on OpenCode 2.7.0, where it passed
+  ([the reading](#live-probe-readings)).
 - On macOS, `node scripts/opencode-role-refusal-proof.mjs` asks one OpenCode 2.6.7 session for the two things a
   supervised assignment cannot have, in a disposable home with one exported role, `aidrian-product-manager`:
   - **A role the install does not have.** The `subagent` tool's description ends with its `Available subagents:`
@@ -5468,7 +5517,8 @@ one consistent host version throughout each run.
   agent preloads — a missing agent goes in `blockers` and is never replaced with a generic one — and
   `node scripts/opencode-planning-proof.mjs` already checked that the rule reaches an OpenCode session verbatim.
   Both refusals here are the host's; whether a model respects them, or the rule above, is not shown: the probe
-  asks for each refused thing on purpose.
+  asks for each refused thing on purpose. The probe was last read on OpenCode 2.7.0, with the same refusal,
+  `Unknown agent: aidrian-backend-developer`, and the same denied `shell` ([the reading](#live-probe-readings)).
 - On macOS, `node --import ./scripts/test-state.mjs scripts/opencode-review-receipt-proof.mjs`
   loaded `pr-review-loop` from the Git-installed plugin on OpenCode 2.6.6. The shared CLI requested
   a reviewer, recorded a scripted clean result and returned `received` for the same commit.
@@ -5481,7 +5531,8 @@ one consistent host version throughout each run.
   again, the installed `aidrian pr review 7` answers for the new head: `dispatch`, round 2, with a fresh pass that
   carries no earlier finding, records against the new commit and names it, not the approved one, in its brief. The
   receipt of the approved commit is no receipt for this one. The approval is scripted, as every verdict here is;
-  what this shows is that the head an approval names is the only head it counts for.
+  what this shows is that the head an approval names is the only head it counts for. `--stale` was last read on
+  OpenCode 2.7.0, where it passed ([the reading](#live-probe-readings)).
 - Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
   `human_merge` line, and tests cover it without a host. A settled bot answer that counts for the current head
   leaves the merge to a person whatever the host row says (`lib/pr-auto-merge.mjs`): a guard receipt does not clear
@@ -5579,7 +5630,8 @@ one consistent host version throughout each run.
   offers both merge skills by explicit ID, under the bounds in [Attended skills](#attended-skills), each as a replaced
   read-only body with no merge step in it, and a person merges after review and checks pass. An install that asks for
   session guards, whose setup registered them, delivers both with their shared steps, and the gate decides each merge
-  ([the host row](#the-merge-gates-host-row)).
+  ([the host row](#the-merge-gates-host-row)); one such merge was observed live, unattended
+  ([the live cycle](#live-supervised-cycle)).
 - OpenCode offers the shared `pr-screenshot` instructions for attended use unless a definition already exists.
   A real upload through `gh-image` publishes files irreversibly. Before uploading, get explicit confirmation
   of the files, repository, pull request and destination (named body section or new comment).
@@ -6110,7 +6162,9 @@ On OpenCode 2.6.7 the skill description run printed
 - For attended coordination, install the required specialists first, including the integrator
   for parallel branches. Re-export the coordinator after updating to pick up the completion
   and merge instructions. Missing required feedback leaves a draft open. On a default install a person merges; with
-  session guards on and a setup that registered them, the gate decides each merge.
+  session guards on and a setup that registered them, the gate decides each merge. The
+  [live cycle](#live-supervised-cycle) ran one coordinated assignment that way, unattended, to a merge at the reviewed
+  head; its feedback read returned no choice, so no Human answer was recorded.
   For `issue-implement`, check tracker access first. The skill can update the issue and publish
   a draft. `plan-implement` uses the same implementation steps without tracker calls.
   Keep both workflows attended. On a default install the startup instructions leave every merge to a person even
@@ -6127,8 +6181,10 @@ On OpenCode 2.6.7 the skill description run printed
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
   command in an independent shell. Run Human decisions there too, along with comment updates
-  after a re-check that retained an older record head. For each decision, give the Human the question and the
-  commands that `items --json` lists in the item's `ask`, each value it needs filled in; they run as printed there.
+  after a re-check that retained an older record head. For each decision, follow the skill's
+  [post-and-ask procedure](../../plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md): with the question
+  dialog, ask first, then hand over only the chosen command, filled in; with none, list each unanswered choice with the
+  command template of every option in the item's `ask`, none filled in.
   Read in the 2.6.7 source on 2026-12-23, not checked live: the [question tool](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)
   asks through a session form and returns the chosen labels as its result, which `execute.after` gives the plugin. But any
   client with the server's password may answer that form (`POST /api/session/{sessionID}/form/{formID}/reply`), and neither
@@ -6139,7 +6195,8 @@ On OpenCode 2.6.7 the skill description run printed
   help prevent mistakes; they cannot confine an arbitrary program or stop a direct forge call.
   On macOS, `node scripts/opencode-product-feedback-proof.mjs` uses a disposable Git install, a scripted
   loopback provider and a simulated outside pull request. It checks skill delivery and CLI refusals with
-  guards off. It tests neither a real post nor an unscripted review.
+  guards off. It tests neither a real post nor an unscripted review. It was last read on OpenCode 2.7.0, where it
+  passed ([the reading](#live-probe-readings)).
 - Through `skill.transform`, the plugin offers the [OpenCode skills](../agents-and-skills.md) from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
@@ -6512,8 +6569,9 @@ On OpenCode 2.6.7 the skill description run printed
   during the hold, gives root B no `parentID` and names root A as the parent of root A's child. Pull request 7's head reads the same on both sides of
   root B, and root A then reads the same owed feedback through the same gh calls and the same failed
   check on the same head before the ready read and handoff below; its final report also names root B's
-  commit. That shows two roots in their own processes overlapping, with the overlap enforced at the
-  provider, not two unscripted assignments.
+  commit. That shows two roots in their own processes overlapping, in one home, with the overlap enforced at the
+  provider, not two unscripted assignments. `--delivery` and `--concurrent` were both last read on OpenCode 2.7.0,
+  where both passed ([the reading](#live-probe-readings)).
   Each checks read first asks gh, in one call, for the head, the draft state and whether the pull request ended.
   A read that refuses the head stops there; the others then read the rows, and only the ready read reads the head a second time.
   The final report names that one commit three times: the round-two review receipt, the recorded

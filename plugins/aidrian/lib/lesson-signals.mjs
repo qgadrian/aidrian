@@ -11,9 +11,10 @@ import path from 'node:path';
 
 import { loadConfig } from './config.mjs';
 import { BUDGET_CAUSES } from './deadline.mjs';
+import { SEND_BACK_CAUSES } from './dispatch-log.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { appendRow, withLocks } from './jsonl.mjs';
-import { addRow, homeInbox } from './lesson-inbox.mjs';
+import { addRow, homeInbox, lessons } from './lesson-inbox.mjs';
 import { openOwnFile, ownFolderSync } from './fs.mjs';
 import { findProject, hookCountsFolder } from './project.mjs';
 
@@ -27,18 +28,55 @@ export const REPEATED_DENIALS = 3;
 // under the inbox's lock, so a lesson move never reads the inbox before this row and marks the lesson moved after it,
 // and when another process holds that lock, the signal is not recorded this time. Nor is it when `unsure()`, asked once the
 // inbox and the project's name are found, says git did not confirm them.
+// A signal with an `old` key (sendBackLesson) is written under that key while the inbox holds a lesson of it and none
+// of its own key, so a lesson filed before its cause had a key of its own keeps its occurrences; `old` never reaches the row.
 export function recordSignal(project, signal, { config, now = new Date(), unsure = () => false } = {}) {
   try {
     const settings = config ?? loadConfig(project).config;
     if (!settings.lessons.auto) return null;
     const { file, project: from } = homeInbox(project, settings, { target: signal.target });
     if (unsure()) return null;
-    const row = addRow({ ...signal, source: 'auto', now, ...(from ? { project: from } : {}) });
-    withLocks([file], () => appendRow(file, row), { waitMs: 0 });
-    return row;
+    const { old = null, ...fields } = signal;
+    return withLocks([file], () => {
+      const key = old ? heldKey(lessons(file), { key: fields.key, old }) : fields.key;
+      const row = addRow({ ...fields, key, source: 'auto', now, ...(from ? { project: from } : {}) });
+      appendRow(file, row);
+      return row;
+    }, { waitMs: 0 });
   } catch {
     return null;
   }
+}
+
+// The inbox a lesson about an agent type lands in: the plugin's for one of its agents (`aidrian:<name>`), else the project's.
+export const agentOwner = (agentType) => (agentType.startsWith('aidrian:') ? 'plugin' : 'project');
+
+// The lesson of one send-back cause (dispatch-log.mjs SEND_BACK_CAUSES) for one agent type, the one rule every caller
+// takes its key from: { tier, kind, target, key, old }, or null for a cause that list does not hold. Each cause has its
+// own key, so a fix for one is never judged by another. `background` keeps `idle-with-children:<agent>`, which named it
+// alone, and the plugin's inbox, whose rule and hook it is. `unrecorded` keeps `delivery-check:<agent>`, the key every
+// send-back had before causes were recorded; that key is the `old` one of the four other causes, whose lessons it held.
+export function sendBackLesson(cause, agentType) {
+  if (!Object.hasOwn(SEND_BACK_CAUSES, cause)) return null;
+  const old = `delivery-check:${agentType}`;
+  if (cause === 'background') return { tier: 'P2', kind: 'gap', target: 'plugin', key: `idle-with-children:${agentType}`, old: null };
+  if (cause === 'unrecorded') return { tier: 'P2', kind: 'bug', target: agentOwner(agentType), key: old, old: null };
+  return { tier: 'P2', kind: 'bug', target: agentOwner(agentType), key: `sent-back:${cause}:${agentType}`, old };
+}
+
+// The causes a sent-back lesson key stands for, as its own key or as an old one, in SEND_BACK_CAUSES order: those
+// sendBackLesson gives it. [] for a key that is no agent's send-back key.
+export const keyCauses = (key, agentType) =>
+  Object.keys(SEND_BACK_CAUSES).filter((cause) => {
+    const lesson = sendBackLesson(cause, agentType);
+    return lesson.key === key || lesson.old === key;
+  });
+
+// The key among { key, old } that holds a cause's lesson in `held`, a folded inbox's lessons: `key` when a lesson holds
+// it, else `old` when one holds that, else `key`.
+export function heldKey(held, { key, old = null }) {
+  const holds = (name) => held.some((lesson) => lesson.key === name);
+  return !holds(key) && old && holds(old) ? old : key;
 }
 
 // The delivery check sent a subagent back: its last message named files as written that do not exist (`missing`), or
@@ -51,12 +89,10 @@ export function deliverySignal({ agentType, agentId = null, session = null, miss
   const notes = [];
   if (claims.length) notes.push(`${agentType} presented ${claims.join(', ')} as written, and ${claims.length === 1 ? 'it did' : 'they did'} not exist.`);
   if (unwritten.length) notes.push(`${agentType} ended its turn with the handoff file its brief named, ${unwritten.join(', ')}, unwritten: it gave no report to write there, or the hook's write failed.`);
-  const title = claims.length || !unwritten.length ? 'its report named files that did not exist' : 'it left the handoff file its brief named unwritten';
+  const cause = claims.length || !unwritten.length ? 'missing_file' : 'handoff';
+  const title = cause === 'missing_file' ? 'its report named files that did not exist' : 'it left the handoff file its brief named unwritten';
   return {
-    key: `delivery-check:${agentType}`,
-    tier: 'P2',
-    kind: 'bug',
-    target: agentType.startsWith('aidrian:') ? 'plugin' : 'project',
+    ...sendBackLesson(cause, agentType),
     title: `The delivery check sent ${agentType} back: ${title}`,
     note: notes.join(' '),
     evidence: agentId ? [`dispatch log: agent ${agentId}`] : [],
@@ -72,10 +108,7 @@ export function idleChildrenSignal({ agentType, agentId = null, session = null, 
   const kinds = [...new Set(children.map((child) => child.type))].join(', ');
   const times = sendBacks === 1 ? 'once' : `${sendBacks} times`;
   return {
-    key: `idle-with-children:${agentType}`,
-    tier: 'P2',
-    kind: 'gap',
-    target: 'plugin',
+    ...sendBackLesson('background', agentType),
     title: `${agentType} went idle while a background task it started still ran`,
     note:
       `${agentType} ended its turn with ${children.length} background ${kinds} task${children.length === 1 ? '' : 's'} still running, ` +

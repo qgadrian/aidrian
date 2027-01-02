@@ -37,8 +37,10 @@ import {
   reviewedCommit,
   isCleanReceipt,
   cardState,
+  lastBotRoundOpen,
 } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { ownComment } from '../plugins/aidrian/lib/forges/index.mjs';
 import { appendRow } from '../plugins/aidrian/lib/jsonl.mjs';
 import { inboxPath, lessons } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
@@ -423,7 +425,7 @@ const onPr42 = (n) => {
 };
 
 /** Fake forge: a scripted sequence of snapshots, plus a record of POSTs. */
-const fakeForge = (frames, { head = 'bbb', draft = false, created = T(0), headCommittedAt = T(1) } = {}) => {
+const fakeForge = (frames, { head = 'bbb', draft = false, created = T(0), headCommittedAt = T(1), viewer = () => 'session-bot' } = {}) => {
   let tick = 0;
   const posts = [];
   const frame = () => frames[Math.min(tick, frames.length - 1)];
@@ -431,6 +433,7 @@ const fakeForge = (frames, { head = 'bbb', draft = false, created = T(0), headCo
     posts,
     advance: () => { tick += 1; },
     repo: () => 'acme/notes',
+    viewer,
     change: () => ({ number: 42 }),
     postComment: (repo, n, body) => { posts.push({ p: `repos/${repo}/issues/${n}/comments`, fields: { body } }); return {}; },
     pull: (_repo, n) => (onPr42(n), { draft, created_at: created, head: { sha: frame().head ?? head, ref: 'feat', repo: { full_name: 'acme/notes' } } }),
@@ -1055,9 +1058,9 @@ function roundsProject(t) {
   const { config } = loadConfig(project);
   assert.equal(inboxPath(project, config), path.join(root, 'state/lessons/inbox.jsonl'));
   const log = t.mock.method(console, 'log', () => {});
-  const run = ({ reviews = 3, args = [], settings = config, proj = project } = {}) => {
+  const run = ({ reviews = 3, args = [], settings = config, proj = project, issueComments = [] } = {}) => {
     const rounds = Array.from({ length: reviews }, (_, i) => ({ id: i + 1, user: BOT, submitted_at: T(1), commit_id: 'aaa', state: 'COMMENTED' }));
-    return runAwaitReview(['42', '--request', ...args], settings, proj, { forge: fakeForge([{ reviews: rounds }], { head: 'bbb' }), ...clock() });
+    return runAwaitReview(['42', '--request', ...args], settings, proj, { forge: fakeForge([{ reviews: rounds, issueComments }], { head: 'bbb' }), ...clock() });
   };
   return { project, config, log, run, all: () => lessons(inboxPath(project, config)) };
 }
@@ -1130,8 +1133,8 @@ test('a raised limit is recorded in the request and kept by later runs only unde
   const rounds = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, user: BOT, submitted_at: T(1), commit_id: 'aaa', state: 'COMMENTED' }));
   assert.ok(requestCommentBody('bbb', 15).includes('<!-- pr-await-review: max-rounds=15 -->'));
   assert.ok(!requestCommentBody('bbb', 3).includes('max-rounds'), 'the default is never recorded');
-  const raised = { user: { login: 'someone' }, created_at: T(1), body: requestCommentBody('aaa', 15) };
-  const quoted = { user: { login: 'someone' }, created_at: T(1), body: 'see `<!-- pr-await-review: max-rounds=99 -->`' };
+  const raised = { user: { login: 'someone' }, author_association: 'MEMBER', created_at: T(1), body: requestCommentBody('aaa', 15) };
+  const quoted = { user: { login: 'someone' }, author_association: 'MEMBER', created_at: T(1), body: 'see `<!-- pr-await-review: max-rounds=99 -->`' };
   assert.equal(recordedMaxRounds([raised, quoted]), 15, 'a marker outside a request raises nothing');
   assert.equal(recordedMaxRounds([]), null);
 
@@ -1149,11 +1152,55 @@ test('a raised limit is recorded in the request and kept by later runs only unde
   assert.ok(forge.posts[0].fields.body.includes('max-rounds=15'), 'the raised limit rides on every later request');
 });
 
+// #258: anyone can post a request with a marker on a public repository, so a recorded cap counts only from a request a
+// member or the session's own account posted (forges/index.mjs ownComment).
+test('a recorded cap counts only from a member`s or the session`s own request, under the Human`s override', async () => {
+  const rounds = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, user: BOT, submitted_at: T(1), commit_id: 'aaa', state: 'COMMENTED' }));
+  const request = (who, association, cap = 999) => ({ user: { login: who }, author_association: association, created_at: T(1), body: requestCommentBody('aaa', cap) });
+  const wait = async (comments, viewer) => {
+    const forge = fakeForge([{ reviews: rounds(12), issueComments: comments }], { head: 'bbb', viewer });
+    const r = await awaitReview({ pr: '42', repo: null, reviewer: DEFAULT_REVIEWER, request: true, keepRecordedCap: true, timeoutSec: 60, intervalSec: 60 }, { forge, ...clock() });
+    return r.recorded_cap_unread ? [r.status, forge.posts.length, r.recorded_cap_unread] : [r.status, forge.posts.length];
+  };
+  // An outsider's 999 raises nothing: the cap the run was given holds, and nothing is asked.
+  assert.deepEqual(await wait([request('mallory', 'NONE')]), ['round_limit', 0]);
+  // The session's own account, in another letter case, counts with no membership.
+  assert.deepEqual(await wait([request('Session-Bot', 'NONE', 15)]), ['timed_out', 1]);
+  // A login that cannot be read matches no one: a member's marker still counts, an outsider's does not.
+  const broken = () => { throw new Error('gh: HTTP 403 Resource not accessible by integration'); };
+  // The result names the failed read, since the cap it reports may not be the one recorded.
+  assert.deepEqual(await wait([request('mallory', 'NONE')], broken), ['round_limit', 0, "the session's account login could not be read (gh: HTTP 403 Resource not accessible by integration)"]);
+  assert.deepEqual(await wait([request('amy', 'COLLABORATOR', 15)], broken), ['timed_out', 1], 'no comment needed the login, so nothing failed');
+  assert.deepEqual(await wait([request('mallory', 'NONE')], () => null), ['round_limit', 0, "the forge named no login for the session's account"]);
+});
+
+test('ownComment reads the login once, only for a comment no member wrote, and an empty or failed read matches no one', () => {
+  let calls = 0;
+  const counted = (login) => ownComment({ viewer: () => (calls += 1, login) });
+  const member = { user: { login: 'amy' }, author_association: 'OWNER', body: requestCommentBody('aaa', 15) };
+  const outsider = { user: { login: 'mallory' }, author_association: 'NONE', body: requestCommentBody('aaa', 20) };
+  assert.equal(recordedMaxRounds([member, member], counted('session-bot')), 15);
+  assert.equal(calls, 0, 'every marked request is a member`s: the login is never read');
+  const own = counted('session-bot');
+  assert.equal(recordedMaxRounds([member, outsider, outsider], own), 15);
+  assert.equal(calls, 1, 'read once for the predicate');
+  assert.equal(own.viewerFailure(), null);
+  const empty = ownComment({ viewer: () => '' });
+  assert.equal(empty({ user: { login: '' }, author_association: 'NONE' }), false, 'an empty login never matches an empty read');
+  assert.equal(empty({ user: { login: 'mallory' }, author_association: 'NONE' }), false);
+  assert.match(empty.viewerFailure(), /named no login/u);
+  const failed = ownComment({ viewer: () => { throw new Error('gh: HTTP 403'); } });
+  assert.equal(failed(outsider), false);
+  assert.equal(failed(member), true);
+  assert.match(failed.viewerFailure(), /could not be read \(gh: HTTP 403\)/u);
+  assert.equal(recordedMaxRounds([outsider]), null, 'with no predicate, only a member`s request counts');
+});
+
 // #235: an approved `--max-rounds 6` after an earlier request recorded 10 ran to 10. A run of `await-review --request` under
 // the Human's override, at the default cap of 3, on a pull request with `reviews` bot reviews and that recorded 10.
 async function underOverride(t, reviews, args) {
   const config = { github: { reviewer: DEFAULT_REVIEWER, maxReviewRounds: 3, reviewGate: { enabled: false } } };
-  const recorded = { user: { login: 'someone' }, created_at: T(1), body: requestCommentBody('aaa', 10) };
+  const recorded = { user: { login: 'someone' }, author_association: 'MEMBER', created_at: T(1), body: requestCommentBody('aaa', 10) };
   const log = t.mock.method(console, 'log', () => {});
   const rounds = Array.from({ length: reviews }, (_, i) => ({ id: i + 1, user: BOT, submitted_at: T(1), commit_id: 'aaa', state: 'COMMENTED' }));
   const forge = fakeForge([{ reviews: rounds, issueComments: [recorded] }], { head: 'bbb' });
@@ -1267,6 +1314,22 @@ test('localGit: the pushed head is the upstream of the same branch in the same r
   assert.equal(local.pushedHead('acme/notes', 'feat'), c);
   assert.equal(local.pushedHead('other/notes', 'feat'), null, 'a fork or another repository with the same branch name');
   assert.equal(local.pushedHead('acme/notes', 'main'), null);
+  // process-proof: git pushes origin to a fork, so origin/feat can name a commit acme/notes never received.
+  git('config', 'remote.origin.pushurl', 'git@github.com:fork/Notes.git');
+  const toFork = local.pushedHead('acme/notes', 'feat');
+  // process-proof: origin pushes back to its fetch URL before the push-rewrite case.
+  git('config', '--unset', 'remote.origin.pushurl');
+  // process-proof: git still fetches origin from acme/notes but rewrites every push to another host.
+  git('config', 'url.git@ghe.example.com:.pushInsteadOf', 'git@github.com:');
+  const rewritten = local.pushedHead('acme/notes', 'feat');
+  // process-proof: a folder on disk whose path holds github.com/acme/notes is no GitHub remote, for fetch and push alike.
+  git('config', 'remote.origin.url', '/srv/mirrors/github.com/acme/notes.git');
+  const onDisk = local.pushedHead('acme/notes', 'feat');
+  // process-proof: a host whose name only ends in github.com is another host, though its path is acme/notes.
+  git('config', 'remote.origin.url', 'https://mirror-github.com/acme/notes.git');
+  const otherHost = local.pushedHead('acme/notes', 'feat');
+  assert.deepEqual({ toFork, rewritten, onDisk, otherHost }, { toFork: null, rewritten: null, onDisk: null, otherHost: null },
+    'a push URL, pushInsteadOf, or remote naming another repository');
   assert.equal(local.behind(a, c), true);
   assert.equal(local.behind(c, a), false);
   assert.equal(local.behind(c, c), false);
@@ -1297,6 +1360,18 @@ test('raising --max-rounds past the config cap needs the Human override, whateve
 // machine state says the code review of the head left nothing unresolved. Its two flags can differ.
 const RECEIPT_BODY = (sha) => `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Breezy!\n\n**Reviewed commit:** \`${sha.slice(0, 10)}\`\n\n<details> <summary>About Codex in GitHub</summary>\n</details>`;
 const STATE_CARD_BODY = (sha, unresolved, any = unresolved) => `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${sha}","has_any_findings":${any},"has_unresolved_findings":${unresolved},"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: Completed</summary>\n</details>`;
+
+test('runAwaitReview: a round limit after a clean last bot round records no lesson', async (t) => {
+  const { log, run, all } = roundsProject(t);
+  const receipt = { id: 90, user: BOT, created_at: T(2), body: RECEIPT_BODY('3871361bfb9f6e701a03438b1e300b0e921b909b') };
+  assert.equal(await run({ issueComments: [receipt] }), 4);
+  const printed = JSON.parse(log.mock.calls[0].arguments[0]);
+  assert.deepEqual([printed.status, printed.signal?.clean], ['round_limit', true], 'the cap stands as before, on a clean last answer');
+  assert.deepEqual(all(), [], 'the clean last round leaves the inbox empty');
+  assert.deepEqual([lastBotRoundOpen(null), lastBotRoundOpen({ kind: 'review' }), lastBotRoundOpen({ kind: 'comment', clean: true })], [true, true, false]);
+  const approval = { kind: 'review', state: 'APPROVED', line_comments: 0 };
+  assert.deepEqual([lastBotRoundOpen(approval), lastBotRoundOpen({ ...approval, line_comments: 1 }), lastBotRoundOpen({ kind: 'thumbs_up' })], [false, true, false], 'an approval with no inline comment is clean, as the review stage reads it');
+});
 
 test('latestBotSignal: a draft`s clean receipt, or a card with nothing unresolved on its commit, is a clean comment; other comments are not', () => {
   const head = '3871361bfb9f6e701a03438b1e300b0e921b909b';
@@ -1470,9 +1545,68 @@ test('latestBotSignal: a clean receipt beside a card that only records an earlie
   ];
   for (const security of openSecurity) assert.deepEqual(read({ security, threads: unread }), HELD, JSON.stringify(security));
   assert.deepEqual(read({ flags: [false, false], security: secured({ has_unresolved_findings: true }), threads: unread }), [true, undefined, undefined, undefined], 'both code review flags false: clean as before');
-  // Without exactly `true` and `false`, nothing settles, and the threads are never read.
-  for (const flags of [[true, true], [true, false], [null, true], ['"false"', true], [false, null]]) assert.deepEqual(read({ flags, threads: unread }), HELD, JSON.stringify(flags));
+  // Without `has_any_findings` exactly true beside a boolean `has_unresolved_findings`, nothing settles, and the threads
+  // are never read.
+  for (const flags of [[true, false], [null, true], ['"false"', true], [false, null]]) assert.deepEqual(read({ flags, threads: unread }), HELD, JSON.stringify(flags));
   assert.deepEqual(read({ flags: [false, false], threads: unread }), [true, undefined, undefined, undefined], 'both flags false: clean as before');
+});
+
+// The pull request this was learned on: the bot's card of the head was last written with both flags true, beside its
+// clean receipt of that head, and every bot thread was answered and resolved after it. Only a run of the bot rewrites
+// the card, and the wait asks for one only on a new head, so the flag stayed true on an unchanged head.
+test('latestBotSignal: a clean receipt beside a card written before its threads were resolved is settled by the resolved threads', () => {
+  const head = 'a0f9c0021bf1e8d87d0b623a2a31bf5e4df6c97e';
+  const earlier = 'e'.repeat(40);
+  // The card, updated three seconds after the receipt, reads both flags true; the one bot thread was opened on an earlier head.
+  const card = { id: 2, user: BOT, created_at: T(1), updated_at: T(8), body: STATE_CARD_BODY(head, true, true) };
+  const receipt = { id: 1, user: BOT, created_at: T(7), body: RECEIPT_BODY(head) };
+  const read = (threads, { reviews = [], reviewComments = [{ id: 61, user: BOT, pull_request_review_id: 5 }] } = {}) => {
+    const s = latestBotSignal({ reviews: [{ id: 5, user: BOT, submitted_at: T(2), commit_id: earlier, state: 'COMMENTED' }, ...reviews], reviewComments, reactions: [], reviewer: DEFAULT_REVIEWER, since: T(5), issueComments: [card, receipt], threads });
+    return [s.clean, s.settled_finding, s.holds_finding, s.threads_open, s.commit_id];
+  };
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)]), [true, true, undefined, undefined, head], 'every bot thread resolved');
+  // A bot thread still open holds the head, as do a read that fails and a list that leaves out a bot comment's thread.
+  const WAITS = [undefined, undefined, true, true, head];
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true), threadBy(BOT_NAME, false, 62)]), WAITS, 'one bot thread open');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, false)]), WAITS, 'the only bot thread open');
+  assert.deepEqual(read(() => { throw new Error('gh: HTTP 502'); }), WAITS, 'a read that fails');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], { reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 63, user: BOT, pull_request_review_id: 5 }] }), WAITS, 'a bot comment with no thread in the list');
+  // With the unresolved flag true, no resolved bot thread is no evidence the finding was answered: it may have lived only
+  // in a review body, which opens no thread. Here the bot's one review has no inline comment, so that body holds the
+  // head, and no thread is left to resolve (no `threads_open`).
+  const BODY = [undefined, undefined, true, undefined, head];
+  assert.deepEqual(read(() => [], { reviewComments: [] }), BODY, 'no thread at all');
+  assert.deepEqual(read(() => [threadBy('adrian', true, 70), threadBy('adrian', false, 71)], { reviewComments: [] }), BODY, 'only human threads');
+  // With no review of the bot's either, the empty list still proves nothing, and the threads are what hold it.
+  const noReview = (threads) => latestBotSignal({ reviews: [], reviewComments: [], reactions: [], reviewer: DEFAULT_REVIEWER, since: T(5), issueComments: [card, receipt], threads });
+  assert.deepEqual([noReview(() => []).holds_finding, noReview(() => []).threads_open, noReview(() => []).settled_finding], [true, true, undefined], 'no review and no thread');
+  assert.deepEqual(read(() => [threadBy('adrian', false, 70), threadBy(BOT_NAME, true)]), [true, true, undefined, undefined, head], 'an open human thread beside a resolved bot thread');
+  // A later review of an earlier head with its finding in its body alone opened no thread, so the resolved thread of the
+  // first review does not answer it: the head is held, with no thread to resolve. An approval there holds nothing.
+  const middle = (state) => ({ reviews: [{ id: 7, user: BOT, submitted_at: T(3), commit_id: 'd'.repeat(40), state }] });
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('COMMENTED')), [undefined, undefined, true, undefined, head], 'a body-only review after a resolved thread');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('CHANGES_REQUESTED')), [undefined, undefined, true, undefined, head], 'a body-only request for changes');
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('APPROVED')), [true, true, undefined, undefined, head], 'an approval of an earlier head');
+  // A dismissed review of an earlier head stays in the history through every push, so it clears the body-only check: with
+  // its thread resolved it holds nothing, though an open thread of it would still hold with threads_open. One of the head
+  // is an objection, as the dismissal case of the settled-answer test reads.
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('DISMISSED')), [true, true, undefined, undefined, head], 'a dismissed review of an earlier head');
+  // A review of the head by the bot with an inline comment is a finding of this run, whatever its thread says.
+  const onHead = { reviews: [{ id: 6, user: BOT, submitted_at: T(6), commit_id: head, state: 'COMMENTED' }], reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 64, user: BOT, pull_request_review_id: 6 }] };
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true), threadBy(BOT_NAME, true, 64)], onHead), [undefined, undefined, true, undefined, head], 'an inline comment on the head, its thread resolved');
+});
+
+test('awaitReview: a card written before the bot`s threads were resolved no longer holds an unchanged head once they are, and asks the bot nothing', async () => {
+  const head = 'a0f9c0021bf1e8d87d0b623a2a31bf5e4df6c97e';
+  const trigger = { id: 1, user: { login: 'adrian' }, created_at: T(5), body: `${REQUEST_COMMENT}\n\n<!-- pr-await-review: head=${head} -->` };
+  const issueComments = [trigger, { id: 3, user: BOT, created_at: T(7), body: RECEIPT_BODY(head) }, { id: 2, user: BOT, created_at: T(1), updated_at: T(8), body: STATE_CARD_BODY(head, true, true) }];
+  const run = async (resolved) => {
+    const forge = { ...fakeForge([{ head, headCommittedAt: T(4), issueComments }]), findingThreads: () => [threadBy(BOT_NAME, resolved)] };
+    const r = await awaitReview({ pr: '42', repo: null, reviewer: DEFAULT_REVIEWER, request: true, timeoutSec: 0, intervalSec: 60 }, { forge, git: { pushedHead: () => null, behind: () => false }, ...clock() });
+    return [r.status, forge.posts.length, r.signal.clean, r.signal.settled_finding, r.signal.holds_finding];
+  };
+  assert.deepEqual(await run(true), ['already_present', 0, true, true, undefined]);
+  assert.deepEqual(await run(false), ['already_present', 0, undefined, undefined, true], 'an open bot thread still holds it');
 });
 
 test('awaitReview reads the bot`s threads through the forge, and settles nothing when that read fails', async () => {

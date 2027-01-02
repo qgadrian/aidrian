@@ -67,7 +67,7 @@
   },
   "review": {
     "engine": "codex-local",
-    "record": "local"
+    "record": "comment"
   },
   "session": {
     "handoff": {

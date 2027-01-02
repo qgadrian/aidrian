@@ -12,10 +12,10 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { guardResidual } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { guardFiled, runFileFindings, substitutedRow } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { card, HEAD, repo, trailOf } from './merge-trust-fixture.mjs';
+import { card, CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { runFixture } from './project-start-fixture.mjs';
 import { COMMENT as RESIDUAL_COMMENT, ENV, FILES, received, standIn, tableAccepted, writerForge } from './residual-filed-fixture.mjs';
-import { attendedGate, capped, CONFIRMS, finding, ISSUE_URL, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
+import { attendedGate, BOT, capped, CONFIRMS, finding, ISSUE_URL, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
 import { answerHead, bodyMarked, commentOf, fixedText, ISSUE, lateLow, secure } from './security-filed-fixture.mjs';
 
 const issues = (...given) => (name, n) => (name === 'acme/notes' && given.find((issue) => issue.number === n)) || null;
@@ -40,6 +40,11 @@ test('a late low marked security, or a body acceptance marked since, merges only
     const on = optIn(r, true);
     const before = gate(t, r, on, { trail: passedTrail(r, [card()]) });
     assert.deepEqual([before.code, before.route], [1, ROUTE], name);
+    // A security finding no security engineer ruled on holds the merge under the team's auto-merge consent alone too.
+    const unruled = gate(t, r, optIn(r, false), { trail: passedTrail(r, [card()]) });
+    assert.deepEqual([unruled.code, unruled.route], [1, ROUTE], `${name}: ${unruled.why}`);
+    assert.match(guard(r, optIn(r, false), passedTrail(r)).why, /no security stand-in stands for head abcdef1: none is recorded/u, name);
+    optIn(r, true);
     assert.equal(gate(t, r, on, { trail: trailOf(r.text, { comments: [] }) }).route, 'aidrian pr await-review 7 --request', `${name}: the bot's pass is pending`);
     assert.match(guard(r, on, passedTrail(r)).why, /R2-1, which only the Human lets merge, and no security stand-in stands for head abcdef1: none is recorded .*`aidrian pr file-residuals --security`/u, name);
     await secure(t, r, on, passedTrail(r, [card()]));
@@ -59,7 +64,12 @@ test('a late low marked security, or a body acceptance marked since, merges only
     const flowed = trailOf(JSON.stringify(team({ review: { record: 'local', flows } })), { comments: [card(), commentOf()] });
     assert.match(gate(t, r, on, { trail: flowed }).why, /finding R2-1 is in a file of security flow data-security/u);
     assert.match(guard(r, on, flowed).why, /finding R2-1 is in a file of security flow data-security/u);
-    assert.match(gate(t, r, optIn(r, false)).why, /full autonomy is off/u);
+    // Full autonomy off: the team's auto-merge consent backs the entry still; with that off too, nothing does.
+    const unautonomous = gate(t, r, optIn(r, false));
+    assert.deepEqual([unautonomous.code, unautonomous.substitutes], [0, ['security-filed']], `${name}: ${unautonomous.why}`);
+    const unmerged = trailOf(JSON.stringify(team({ github: { ...CHECKS, autoMerge: { ...TEAM, allow: false }, reviewer: BOT } })), { comments: [card(), commentOf()] });
+    assert.match(guard(r, optIn(r, false), unmerged).why, /full autonomy is off \(.*\), and the team does not allow auto-merge/u, name);
+    optIn(r, true);
   }
 });
 

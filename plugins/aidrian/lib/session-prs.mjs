@@ -20,7 +20,7 @@ import { SESSION_ID } from './handoff-markers.mjs';
 import { hasHidden } from './hidden-text.mjs';
 import { SHA_FULL } from './review/state.mjs';
 import { appendRows, readRows } from './session-rows.mjs';
-import { changesVariable, commandLines, lexCommand, readGit, readInvocation, shellRedirections, walkCommands } from './shell-lex.mjs';
+import { changesVariable, commandLines, lexCommand, lexPipeline, readGit, readInvocation, shellRedirections, walkCommands } from './shell-lex.mjs';
 
 // The ledger's name in the session folder (lib/session-folder.mjs APPENDED_FILES).
 export const LEDGER = 'prs.jsonl';
@@ -47,10 +47,26 @@ const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
 // A key git keeps one value of takes its last, as git does. No value of the ledger reaches git's argv.
 // SHORTCUT: a `url.<base>.insteadOf` or `pushInsteadOf` rewrite in the folder's config is not applied, so a rewritten
 // remote records the URL as written. Enough for display data; applying git's rewrite rules here would replace it.
-const CONFIG_KEYS = '^(remote\\..*\\.(url|pushurl)|branch\\..*\\.merge)$';
+// `mapped` is whether any key is set that may give gh another head or base than the folder's one remote and branch: a
+// push mapping, a fetch refspec other than a remote's default, a `push.default` other than `simple` or `current`, or
+// the default repository `gh repo set-default` records, or a `url.<base>.insteadOf` or `pushInsteadOf` rewrite, which
+// gh applies to a remote and this reader does not. A create's branch row with no `-R` or GH_REPO needs none set.
+// The writer's read (folderReader) takes those keys too; a reader of the remotes alone (remoteRepos, remoteRepository)
+// asks for REMOTE_KEYS, the remotes' URLs and branches' `merge`, and nothing more.
+const CONFIG_KEYS = '^(remote\\..*\\.(url|pushurl|push|fetch|gh-resolved)|branch\\..*\\.(merge|pushremote)|remote\\.pushdefault|push\\.default|url\\..*\\.(insteadof|pushinsteadof))$';
+const REMOTE_KEYS = '^(remote\\..*\\.(url|pushurl)|branch\\..*\\.merge)$';
+const MAPPING = /^(remote\.[^ ]+\.(push|gh-resolved)|branch\.[^ ]+\.pushremote|remote\.pushdefault|url\..+\.(insteadof|pushinsteadof)) /u;
+const mapsHead = (line) => {
+  if (MAPPING.test(line)) return true;
+  const fetch = /^remote\.([^ ]+)\.fetch (.*)$/u.exec(line);
+  if (fetch) return fetch[2] !== `+refs/heads/*:refs/remotes/${fetch[1]}/*` && fetch[2] !== `refs/heads/*:refs/remotes/${fetch[1]}/*`;
+  const push = /^push\.default (.*)$/u.exec(line);
+  return push !== null && push[1] !== 'simple' && push[1] !== 'current';
+};
 function readConfig(stdout) {
-  const config = { remotes: new Map(), branches: new Map() };
+  const config = { remotes: new Map(), branches: new Map(), mapped: false };
   for (const line of stdout.split('\n')) {
+    if (mapsHead(line)) config.mapped = true;
     const remote = /^remote\.([^ ]+)\.(url|pushurl) (.*)$/u.exec(line);
     const branch = /^branch\.([^ ]+)\.merge (.*)$/u.exec(line);
     if (remote) {
@@ -62,7 +78,8 @@ function readConfig(stdout) {
   }
   return config;
 }
-const NO_CONFIG = Object.freeze({ remotes: new Map(), branches: new Map() });
+// A config git could not read: its mapping is unknown, so it reads as mapped.
+const NO_CONFIG = Object.freeze({ remotes: new Map(), branches: new Map(), mapped: true });
 function folderReader(read) {
   const configs = new Map();
   const branches = new Map();
@@ -80,8 +97,11 @@ function folderReader(read) {
     if (!readable(folder)) return null;
     configOf(folder);
     if (!branches.has(folder)) {
-      const { status, stdout } = read(['symbolic-ref', '--short', '-q', 'HEAD'], folder);
-      branches.set(folder, status === 0 ? stdout.trim() || null : null);
+      // The full ref, its `refs/heads/` taken off, as gh reads the branch: `--short` gives `heads/<name>` when a tag or
+      // another ref shares the name. Anything else, such as a detached HEAD, is no branch.
+      const { status, stdout } = read(['symbolic-ref', '-q', 'HEAD'], folder);
+      const ref = status === 0 ? stdout.trim() : '';
+      branches.set(folder, ref.startsWith('refs/heads/') && ref.length > 'refs/heads/'.length ? ref.slice('refs/heads/'.length) : null);
     }
     return branches.get(folder);
   };
@@ -103,7 +123,7 @@ function folderReader(read) {
 // `git config --get-regexp` with constant arguments, distinct, as `{ host, path }`; [] when git finds no key, and null
 // when the read fails. A remote git reads as a folder on disk names none. `read` runs git, which a test may replace.
 export function remoteRepos(folder, read = runGit) {
-  const { status, stdout } = read(['config', '--get-regexp', CONFIG_KEYS], folder);
+  const { status, stdout } = read(['config', '--get-regexp', REMOTE_KEYS], folder);
   if (status === 1 && stdout === '') return [];
   if (status !== 0) return null;
   const out = [];
@@ -118,7 +138,7 @@ export function remoteRepos(folder, read = runGit) {
 // compares it with remoteRepos spell it alike, with no `url.<base>.insteadOf` rewrite on either side; null for none or
 // a failed read. `read` runs git, which a test may replace.
 export function remoteRepository(folder, name, read = runGit) {
-  const { status, stdout } = read(['config', '--get-regexp', CONFIG_KEYS], folder);
+  const { status, stdout } = read(['config', '--get-regexp', REMOTE_KEYS], folder);
   const repo = status === 0 ? readConfig(stdout).remotes.get(name)?.fetch ?? null : null;
   return repo && { host: repo.host, path: repo.path };
 }
@@ -172,6 +192,44 @@ function createdRows(call, folder, folders, hosts, links) {
   const allowed = call.repo ? [call.repo] : declaredRepos(folders, folder, hosts);
   return links().filter(({ repo }) => allowed.some((each) => sameRepo(each, repo)))
     .map(({ repo, number }) => ({ kind: 'created', repo, number, branch: null, cwd: folder }));
+}
+
+// Whether the walked command `entry` is the line `command`'s sole command, run by the shell itself, so the line's exit
+// is its own: the line is one segment, ended by nothing, `;`, or a newline, whose first word is, as written, the
+// program the forge's reader reads (its `isProgram`). So a pipe, `||`, `&&`, `&`, `!`, braces, a subshell, a leading
+// assignment, a `cd`, and any wrapper or keyword, such as `env`, `sh -c`, `xargs`, `command`, `coproc`, or `repeat`,
+// gives false.
+function soleCommand(entry, command, isProgram) {
+  const { segments, separators } = lexPipeline(command);
+  if (segments.length !== 1 || entry.line !== command || ![null, ';', '\n'].includes(separators[0] ?? null)) return false;
+  const [first] = segments[0];
+  return typeof isProgram === 'function' && first !== undefined && isProgram(first.text) && !first.dynamic && !first.paren;
+}
+
+// A create's row when its output links none it may record: its head, which the snapshot resolves to its pull request.
+// Only for a create the host saw finish with exit 0 that is the line's sole command (soleCommand), and that the forge's
+// reader says submits plainly, with a head it can read (`head` false when it does not).
+// Its base repository is the one `-R` or GH_REPO names, else the one repository on a declared host in the folder's
+// remotes, with no key set that may give gh another (`mapped`). A head `--head` names is that branch of the base.
+// With none, gh takes the branch the current one pushes to or tracks, so the current branch is recorded only with no
+// `-R` or GH_REPO, as the base from the remotes, and a branch that tracks nothing or the branch of its own name.
+// Anything else records nothing.
+function createdBranchRows(call, entry, folder, context) {
+  const { folders, forge, reader, command, exitZero } = context;
+  const { head } = call;
+  if (exitZero !== true || head === false || !soleCommand(entry, command, reader.isProgram)) return [];
+  const declared = declaredRepos(folders, folder, forge.hosts);
+  const config = folders.config(folder);
+  const fromRemotes = declared.length === 1 && !config.mapped ? declared[0] : null;
+  if (head === null) {
+    const branch = folders.branch(folder);
+    const merge = branch ? config.branches.get(branch)?.merge : undefined;
+    if (!branch || call.repo || !fromRemotes) return [];
+    if (merge !== undefined && merge !== `refs/heads/${branch}`) return [];
+    return [{ kind: 'created', repo: fromRemotes, number: null, branch, cwd: folder }];
+  }
+  const base = call.repo ?? fromRemotes;
+  return base ? [{ kind: 'created', repo: base, number: null, branch: head.branch, cwd: folder }] : [];
 }
 
 // The bounded tail of a call's output, its first line dropped when the cut fell inside it.
@@ -245,19 +303,25 @@ function entryRows(entry, index, folder, context) {
   if (isPush(entry)) return pushedRows(folder, folders, context.now);
   if (changers.some((other) => other !== entry)) return [];
   const call = reader.readCall(entry.invocation, env);
-  if (call?.kind === 'created') return printsAlone(context.entries, entry, context.command) ? createdRows(call, folder, folders, forge.hosts, links) : [];
+  if (call?.kind === 'created') {
+    const linked = printsAlone(context.entries, entry, context.command) ? createdRows(call, folder, folders, forge.hosts, links) : [];
+    return linked.length ? linked : createdBranchRows(call, entry, folder, context);
+  }
   if (call?.kind === 'touched') return call.target === null && index < context.lastHeadMove ? [] : touchedRows(call, folder, folders, forge.hosts, reader);
   return [];
 }
 
 // The ledger rows of one shell call that succeeded, every field checked, duplicates once, MAX_ROWS at most: `command`
 // its text, `cwd` the payload's folder, `output` what it printed as the host's adapter reads it (null when unreadable:
-// no created row), `env` the hook's environment, `forge` the adapter forgeFor gives, and `readers` the table of forge
-// readers by id, each with `readCall(invocation, env)`, `createdChanges(output)`, and `variables`, the environment
+// no numbered created row, though `exitZero` may still allow a branch row), `env` the hook's environment, `forge` the adapter forgeFor gives, and `readers` the table of forge
+// readers by id, each with `readCall(invocation, env)`, `createdChanges(output)`, `isProgram(word)`, whether a word
+// names the program its command is run by (soleCommand), and `variables`, the environment
 // names its command reads. A line that changes a variable git reads its repository or config from, or reads a shell
 // file into the shell (`source`, `.`), which may set any, records nothing.
+// `exitZero` is whether the host reported the line finished with exit 0, which a create's branch row needs
+// (createdBranchRows), whatever `output` holds.
 // `read` runs git, which a test may replace, and `now` is the time a push's record is read against (PUSH_WINDOW_MS).
-export function ledgerRows({ command, cwd, output = null, env = {}, forge, readers, agentId = null, at = new Date().toISOString(), now = Date.now(), read = runGit }) {
+export function ledgerRows({ command, cwd, output = null, exitZero = false, env = {}, forge, readers, agentId = null, at = new Date().toISOString(), now = Date.now(), read = runGit }) {
   const reader = forge && Object.hasOwn(readers ?? {}, forge.id) ? readers[forge.id] : null;
   if (typeof command !== 'string' || typeof cwd !== 'string' || !reader || !Array.isArray(forge.hosts)) return [];
   const entries = walkCommands(command, cwd);
@@ -267,7 +331,7 @@ export function ledgerRows({ command, cwd, output = null, env = {}, forge, reade
   // The commands that may change a variable the reader's command reads: one pass, so a long line costs linear time.
   const variables = reader.variables ?? [];
   const changers = entries.filter(({ invocation }) => variables.some((name) => changesVariable(invocation, name)));
-  const context = { folders, forge, reader, env, changers, entries, command, now, lastHeadMove: entries.findLastIndex(movesHead), links: () => (links ??= typeof output === 'string' ? reader.createdChanges(outputTail(output)) : []) };
+  const context = { folders, forge, reader, env, changers, entries, command, now, exitZero, lastHeadMove: entries.findLastIndex(movesHead), links: () => (links ??= typeof output === 'string' ? reader.createdChanges(outputTail(output)) : []) };
   const known = knownFolders(command, cwd, entries);
   const found = entries.flatMap((entry, index) => (known[index] ? entryRows(entry, index, known[index], context) : []));
   const agent = typeof agentId === 'string' && SESSION_ID.test(agentId) ? agentId : null;

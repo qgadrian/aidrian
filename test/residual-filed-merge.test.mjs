@@ -8,11 +8,11 @@ import test from 'node:test';
 // writer.
 
 import { fileableAtCap, guardFiled, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
-import { RESIDUAL_FILED } from '../plugins/aidrian/lib/review/residual-filed.mjs';
+import { guardResidual, RESIDUAL_FILED, residualComment } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { card, HEAD, repo } from './merge-trust-fixture.mjs';
+import { card, CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { COMMENT, IDS, ISSUE, received, standIn, tableAccepted } from './residual-filed-fixture.mjs';
-import { attendedGate, capped, COMMENT as CAP_COMMENT, ENTRY, IDS as CAP_IDS, OPEN, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
+import { attendedGate, BOT, capped, COMMENT as CAP_COMMENT, ENTRY, IDS as CAP_IDS, OPEN, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
 
 // The gate in a session a Human attends, with the review trail's `comments` and issue #9 as `issue`.
 const gate = (t, project, r, { comments = [card(), COMMENT], issue = ISSUE } = {}) =>
@@ -25,9 +25,11 @@ test('the gate lets a table acceptance above low through once the residuals file
   const before = gate(t, on, r);
   assert.equal(before.code, 1);
   assert.match(before.result.why, /the disposition table accepted finding R2-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human/u);
-  // No stand-in recorded: under full autonomy the refusal names the route to one, which a run reads; off, it does not.
+  // No stand-in recorded: the refusal names the route to one, which a run reads, under full autonomy and, with it off,
+  // under the team's github.autoMerge.allow, the consent the gate itself read (lesson 036115f1).
   assert.ok(before.result.why.includes('run `aidrian pr file-residuals 7 --brief` as its own command'), before.result.why);
-  assert.ok(!gate(t, optIn(r, false), r).result.why.includes('file-residuals'), 'full autonomy off: no route');
+  const off = gate(t, optIn(r, false), r);
+  assert.deepEqual(off.result.route?.kind, 'file-residuals', `full autonomy off, auto-merge allowed: the route is offered (${off.result.why})`);
   r.record(received([tableAccepted('R2-1', 'high')]));
   assert.ok(!gate(t, optIn(r, true), r).result.why.includes('file-residuals'), 'a high residual: no route');
   r.record(received());
@@ -46,8 +48,22 @@ test('the gate lets a table acceptance above low through once the residuals file
     assert.match(result.result.why, /and the residuals filed for it cannot stand in for the Human: /u, name);
     assert.match(result.result.why, pattern, name);
   }
-  // Full autonomy off on this machine: the entry stands for nothing.
-  assert.match(gate(t, optIn(r, false), r).result.why, /cannot stand in for the Human: full autonomy is off/u);
+  // A comment posted before this release named full autonomy: an entry recorded then still stands on it, and no other text.
+  const legacy = { ...COMMENT, body: residualComment({ head: HEAD, issue: 'acme/notes#9', url: ISSUE.url, ids: IDS, legacy: true }) };
+  assert.match(legacy.body, /Under full autonomy, a fresh product-manager judge/u);
+  assert.equal(gate(t, on, r, { comments: [card(), legacy] }).code, 0, 'the earlier text stands');
+  assert.match(gate(t, on, r, { comments: [card(), { ...COMMENT, body: legacy.body.replace('Under full autonomy, a', 'Under some rule, a') }] }).result.why, /no longer says what was filed/u);
+  // Full autonomy off on this machine: the team's auto-merge consent still backs the entry, which stands.
+  const unautonomous = gate(t, optIn(r, false), r);
+  assert.equal(unautonomous.code, 0, unautonomous.result.why);
+  assert.deepEqual(unautonomous.result.substitutes, [{ kind: RESIDUAL_FILED, head: HEAD, issue: 'acme/notes#9', findings: IDS }]);
+  // With the team's auto-merge off too, the merge guard finds no consent, and the entry stands for nothing.
+  const unmerged = trailOf(JSON.stringify(team({ github: { ...CHECKS, autoMerge: { ...TEAM, allow: false }, reviewer: BOT } })), { comments: [card(), COMMENT] });
+  const at = Date.now();
+  const denied = guardResidual({ project: optIn(r, false), state: readLocalState(r.project, 7), pr: 7, head: HEAD, startedAt: at, now: () => at,
+    forge: () => ({ change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: URL }), reviewTrail: () => unmerged, issue: (name, n) => (name === 'acme/notes' && n === 9 ? ISSUE : null), visibility: () => 'PRIVATE' }) });
+  assert.equal(denied.allow, false);
+  assert.match(denied.why, /full autonomy is off \(.*\), and the team does not allow auto-merge \(github\.autoMerge\.allow on main\)/u);
   optIn(r, true);
   // The verdict the entry holds edited after it was recorded: it is no longer the judge's own report.
   const edited = readLocalState(r.project, 7);
@@ -80,6 +96,12 @@ test('at the round cap, the cap`s stand-in files the rest once the residual stan
   withResidual()(unit);
   assert.match(fileableAtCap(unit, HEAD).why, /the review step accepted a finding that only the Human lets merge/u);
   assert.deepEqual(fileableAtCap(unit, HEAD, { covered: new Set(['R2-5']) }), { ok: true, ids: CAP_IDS });
+  // With full autonomy off, the team's auto-merge consent could file R2-5, but the cap's open findings would still wait
+  // for the Human, since only full autonomy files them: the gate names no route to a judge (review round 1).
+  const unautonomous = gate(t, optIn(r, false), r, { comments: [card()] });
+  assert.equal(unautonomous.code, 1);
+  assert.ok(!('route' in unautonomous.result), `no route: ${JSON.stringify(unautonomous.result.route)} ${unautonomous.result.why}`);
+  assert.doesNotMatch(unautonomous.result.why, /file-residuals/u);
   const on = optIn(r, true);
   const issue = { ...ISSUE, body: 'Filed from #7: R2-1, R2-2, R2-5.' };
   const { filed } = await standIn(t, r, on, passedTrail(r, [card()]), { commentId: 102, issue });

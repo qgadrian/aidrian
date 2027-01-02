@@ -54,7 +54,8 @@
 //      waived merge too, and comes first.
 //      Under full autonomy, `round_limit` on exactly the head counts in its place, before any judge's verdict, when the
 //      record holds a follow-up issue `aidrian pr file-findings` recorded for that head (lib/review/round-cap-filed.mjs
-//      filedStands), attended or not, and only while full autonomy is on under the policies above, so with it off no
+//      filedStands), attended or not, and only while full autonomy is on under the policies above, or, at the
+//      proportion stop, the team's github.autoMerge.allow (round-cap-filed.mjs capConsent), so with neither no
 //      read of the stand-in's is made: a review trail of the base the policies above were read for; full autonomy on
 //      under both branches' policies as that trail gives them (trailPolicies, else read again), which the rest of the
 //      stand-in's decision takes too; the review bot's pass of exactly the head; no sign-off the Human owes on the head,
@@ -66,18 +67,20 @@
 //      command in its refusal while full autonomy is on, once the bot passed the head, and waiting for the bot while its
 //      pass is pending (round-cap-filed.mjs BOT_WAIT), never for a bot unset or a review of the head that did not pass;
 //      neither while an acceptance on record is held against the body at the head, read under the trail's policies.
-//      Under full autonomy too, a table acceptance above low that holds the merge on a `received` or `round_limit` head
-//      passes once the residuals `aidrian pr file-residuals` recorded for that head stand, read again
+//      Under full autonomy, or with it off under the team's github.autoMerge.allow on both branches (full-autonomy.mjs
+//      residualConsent, which only these two stand-ins read), a table acceptance above low that holds the merge on a
+//      `received` or `round_limit` head passes once the residuals `aidrian pr file-residuals` recorded for that head stand, read again
 //      (lib/review/residual-filed.mjs residualStands): each medium at its peak and no security finding, the bot's pass
 //      of the head, no decision record or ADR changed, the fresh product-manager judge's acceptance proven from the
 //      dispatch log and its final report, every other acceptance, the follow-up issue, its label, and the comment. It names them for every
 //      reader after it (`covered`), the round cap's stand-in included, and `substitutes` lists it. With none recorded
-//      and full autonomy on, the refusal names `aidrian pr file-residuals <PR> --brief` (residualRoute), only while no
+//      and that consent on, the refusal names `aidrian pr file-residuals <PR> --brief` (residualRoute), only while no
 //      brief was issued for the head and what the writer checks first holds, and waits for the bot while its pass is
 //      pending (residualWait).
 //      A security finding of medium or lower at its peak passes the same way on an entry of its own, `security-filed`,
 //      recorded with `--security` and routed first: a security-engineer judge, a citation found in the head's tree, no
-//      file of a security flow, and the issue's `security` label too.
+//      file of a security flow, and the issue's `security` label too; a security finding held only for being open at the
+//      round cap takes full autonomy itself, as the cap's own stand-in does. A high or critical finding never passes.
 //      A `none_needed` outcome on exactly that head counts only by pr-auto-merge-docs.mjs noneNeededProblems: its plan
 //      reasons are exactly "only files that cannot change behaviour", at depth `none`; `github.autoMerge.unreviewedPaths` is a non-empty
 //      list with no error on both the default branch and the base, and names every changed file on each, as the whole path
@@ -166,8 +169,8 @@ import { countedFor, humanMerge } from './review/settled-bot.mjs';
 import { foreignRecordWhy, owed, sameCommit, withOwnRecords } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
-import { resolveFullAutonomy } from './full-autonomy.mjs';
-import { capIssue, fileableAtCap, fileCommand, filedFor, filedStands, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
+import { residualConsent, resolveFullAutonomy } from './full-autonomy.mjs';
+import { capIssue, fileableAtCap, fileCommand, filedFor, filedStands, proportionStopped, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
 import { issueAsk } from './review/security-filed.mjs';
 import { briefTaken, heldAt, residualFor, residualRoute, residualsAt, residualWait, STAND_INS, standInsCover, standProblem } from './review/residual-filed.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
@@ -346,12 +349,13 @@ export function startDocs(forge, pr, branch, configFile, prefix = '') {
 }
 
 // The team's config at the two branches that decide a ceiling: { main, policy, basePolicy, policyFiles, policyErrors,
-// baseErrors, configFile, texts }, the default branch's name, its config, the base's config (the same object when the base is the default
+// baseErrors, configFile, texts, unread, unreadOn }, the default branch's name, its config, the base's config (the same object when the base is the default
 // branch), every path read for them on either branch, each once: the files the gate reads its policy from, including a
 // folder the pointer file names; and each config's errors, one line each, whose keys then hold their defaults (the
 // same list when the base is the default branch), the config.json path the default branch's read located, from the
 // top of the repository, and each read's { branch, file, text }, text null for no file (review/from-projects.mjs
-// policyLinkProblem binds them to the branch's tree). Read in this order: the default branch, its config, then the base's
+// policyLinkProblem binds them to the branch's tree), the first config.json that did not parse (unreadConfig) or null,
+// and the branches whose config.json did not parse, each read once. Read in this order: the default branch, its config, then the base's
 // config, each config by branchConfig's reads. `pr` is { repo, host, base }; a null `base` is the default branch, for a
 // reader with no pull request (lib/solo.mjs). Throws as defaultBranch and branchConfig do.
 export function branchPolicies(forge, pr, prefix = '') {
@@ -363,17 +367,49 @@ export function branchPolicies(forge, pr, prefix = '') {
   // The default branch's failure is named first, since a reader that has only one sentence should get the branch every
   // key is read from.
   let unread = null;
+  const unreadOn = [];
   const readConfig = (errors, branch) => (text, file) => {
     const config = configFromText(text, file, errors);
-    unread ??= unreadConfig(config, text, file, `${pr.repo} ${branch}`);
+    const failed = unreadConfig(config, text, file, `${pr.repo} ${branch}`);
+    if (failed) unreadOn.push(branch);
+    unread ??= failed;
     return config;
   };
-  const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
-  // branchConfig reads the located config.json last.
-  const configFile = seen.at(-1);
-  const baseErrors = base === main ? policyErrors : [];
-  const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
-  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
+  // Whether the default branch's reads all answered, so a failure after it is the base's own.
+  let mainRead = false;
+  try {
+    const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
+    mainRead = true;
+    // branchConfig reads the located config.json last.
+    const configFile = seen.at(-1);
+    const baseErrors = base === main ? policyErrors : [];
+    const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
+    return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread, unreadOn };
+  } catch (error) {
+    // A read that fails once a pointer file read so far did not read strictly on its own, such as the default folder's
+    // config.json that pointer falls back to: the error still throws, and carries `policies`, the defaults with the reads
+    // kept, so a caller that refuses on the pointer (policiesOrPointer, pointerProblem) names it, not the read.
+    // A read of the default branch that failed leaves the base's reads undone, so the ones its pointer's strict check
+    // needs are made here, once, and no more: a pointer the base holds that does not read strictly is then why,
+    // whichever branch's read failed. A read of the base's own that failed is not made again, and a failure of these
+    // reads too leaves the first error as it is. A default branch whose own pointer already does not read strictly is
+    // the refusal, and pointerProblem names it first, so the base is not read then.
+    if (!mainRead && base !== main && !strictPointerOf(texts, main)?.problem) {
+      try {
+        strictConfigPathIn((name) => {
+          const file = `${prefix}${name}`;
+          const text = branchText(forge, pr, base, file);
+          seen.push(file);
+          texts.push({ branch: base, file, text });
+          return text;
+        });
+      } catch { /* the first failure is the one reported. */ }
+    }
+    if ([main, base].some((branch) => strictPointerOf(texts, branch)?.problem) && error && typeof error === 'object') {
+      error.policies = { main, policy: DEFAULTS, basePolicy: DEFAULTS, policyFiles: [...new Set(seen)], policyErrors: [], baseErrors: [], configFile: seen.at(-1) ?? null, texts, unread: null, unreadOn: [] };
+    }
+    throw error;
+  }
 }
 
 // Why one branch's config.json could not be read, or null, for a read that gave `config` from `text`. `configFromText`
@@ -416,18 +452,21 @@ export function trailPolicies(trail, pr, prefix = '') {
     const text = read(file);
     const config = configFromText(text, file, errors);
     // The same read failure the branch reads report, for the guard, which reaches its policies through the trail.
-    unread ??= unreadConfig(config, text, file, `${pr.repo} ${name}`);
+    const failed = unreadConfig(config, text, file, `${pr.repo} ${name}`);
+    if (failed) unreadOn.push(name);
+    unread ??= failed;
     return config;
   };
   const seen = [];
   const policyErrors = [];
   let unread = null;
+  const unreadOn = [];
   try {
     const policy = configOf(main, policyErrors, seen);
     const configFile = seen.at(-1);
     const baseErrors = branch === main.name ? policyErrors : [];
     const basePolicy = branch === main.name ? policy : configOf(base, baseErrors, seen);
-    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
+    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread, unreadOn };
   } catch (error) {
     if (error instanceof TrailMiss) return null;
     throw error;
@@ -485,23 +524,69 @@ const POINTER = trailPaths('').pointer;
 // they are.
 export function pointerProblem({ main, texts }, base = main) {
   if (!Array.isArray(texts)) return 'the reads of the team\'s config were not kept';
-  for (const branch of new Set([main, base])) {
-    const read = texts.filter((each) => each?.branch === branch);
-    // branchConfig reads the pointer file first.
-    const pointer = read[0]?.file;
-    if (typeof pointer !== 'string' || !pointer.endsWith(POINTER)) return `the reads of ${branch} were not kept`;
-    const prefix = pointer.slice(0, -POINTER.length);
+  // A pointer that does not read strictly is named before a read that was not kept, on whichever branch: it is the
+  // cause a Human can fix, and the read it left out is its consequence.
+  const found = [...new Set([main, base])].map((branch) => strictPointerOf(texts, branch));
+  return found.find((each) => each?.problem)?.problem ?? found.find(Boolean)?.unread ?? null;
+}
+
+// pointerProblem for one branch: { problem } when its kept reads in `texts` do not read strictly, { unread } when a read
+// the strict check needs was not kept, or null.
+function strictPointerOf(texts, branch) {
+  const read = texts.filter((each) => each?.branch === branch);
+  // branchConfig reads the pointer file first.
+  const pointer = read[0]?.file;
+  if (typeof pointer !== 'string' || !pointer.endsWith(POINTER)) return { unread: `the reads of ${branch} were not kept` };
+  const prefix = pointer.slice(0, -POINTER.length);
+  let missing = null;
+  try {
+    strictConfigPathIn((name) => {
+      const hit = read.find((each) => each.file === `${prefix}${name}`);
+      if (!hit) throw new Error(missing = `${prefix}${name} was not read`);
+      return hit.text;
+    });
+  } catch (error) {
+    // The parser quotes the branch's own bytes, and a hook writes this to a terminal, so it is escaped.
+    const line = `${onOneLine(String(error?.message ?? error).split('\n')[0])}, on ${onOneLine(branch)}`;
+    return missing ? { unread: line } : { problem: line };
+  }
+  return null;
+}
+
+// pointerProblem from a review trail's own reads alone, for the branches of `pr`'s base (trailPolicies' `pr`), or null:
+// the merge guard's answer when the REST read that stands in for a trail fails, its deadline included, after the trail
+// already held a pointer that does not read strictly. Only what the trail's texts decide counts: a folder other than the
+// default one, which the trail did not read, is no problem here.
+export function trailPointerProblem(trail, pr, prefix = '') {
+  const { default: main, base } = trail?.branches ?? {};
+  const paths = trailPaths(prefix);
+  for (const files of [main, ...(base?.name === (pr.base ?? main?.name) ? [base] : [])]) {
+    if (typeof files?.name !== 'string' || typeof files.pointer !== 'string') continue;
+    let missing = false;
     try {
       strictConfigPathIn((name) => {
-        const hit = read.find((each) => each.file === `${prefix}${name}`);
-        if (!hit) throw new Error(`${prefix}${name} was not read`);
-        return hit.text;
+        const text = { [paths.pointer]: files.pointer, [paths.config]: files.config }[`${prefix}${name}`];
+        if (typeof text === 'string' || text === null) return text;
+        missing = true;
+        throw new TrailMiss();
       });
     } catch (error) {
-      return `${String(error?.message ?? error).split('\n')[0]}, on ${branch}`;
+      if (!missing) return `${onOneLine(String(error?.message ?? error).split('\n')[0])}, on ${onOneLine(files.name)}`;
     }
   }
   return null;
+}
+
+// branchPolicies' answer, or the one its failed read carries when that branch's pointer file did not read strictly on
+// its own (branchPolicies `error.policies`): the pointer is then why, and pointerProblem says so, where the read's
+// failure would hide it. Any other failure throws as branchPolicies does.
+export function policiesOrPointer(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error?.policies) return error.policies;
+    throw error;
+  }
 }
 
 // Whether the team runs the project solo (config.json `solo`): true only when the default branch and the base both commit
@@ -1400,15 +1485,23 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // (lib/merge-consent.mjs). Reported here and nowhere else of this command's: no new forge call, and no surface that
   // cannot read it prints a state for it.
   let consent = null;
+  // Why a pointer file on either branch does not read strictly (pointerProblem), or null. branchPolicies then falls back
+  // to the default folder, whose stale config could read as the team's consent, so none of its values is used: the gate
+  // is off with reason `team`, and every key reads as the defaults, a flow list and a required check included.
+  let pointer = null;
   try {
-    policies = branchPolicies(forge, pr, prefix ?? '');
+    policies = policiesOrPointer(() => branchPolicies(forge, pr, prefix ?? ''));
+    pointer = pointerProblem(policies, pr.base);
+    if (pointer) policies = { ...policies, policy: DEFAULTS, basePolicy: DEFAULTS, policyErrors: [], baseErrors: [] };
     ({ main, policy, policyFiles } = policies);
-    refusing = refusingBranches(policies, pr.base, 'autoMerge');
+    // The pointer's sentence stands for the team's refusal, so no branch is named as refusing the key itself.
+    refusing = pointer ? [] : refusingBranches(policies, pr.base, 'autoMerge');
     includeGuarded = includesGuardedPaths(policies);
     // No policy file merges from another project, whatever the team lifts: the list that lets it merge is one.
     includePolicy = !from && includesPolicyFiles(policies);
-    team = { ...policy.github.autoMerge, allow: refusing.length === 0 };
-    consent = mergeConsent({ repo: pr.repo, base: pr.base, ...policies });
+    team = { ...policy.github.autoMerge, allow: !pointer && refusing.length === 0 };
+    // The grant was not read either: `unreadable`, never `none`, which says the team committed none.
+    consent = mergeConsent({ repo: pr.repo, base: pr.base, ...policies, ...(pointer ? { unread: pointer } : {}) });
   } catch (error) {
     return fail(error.message);
   }
@@ -1496,7 +1589,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // What a run does next on a refusal of the review check full autonomy may answer, or null: { kind, command }.
   let route = null;
   const awaitBot = () => ({ kind: 'await-bot', command: `aidrian pr await-review ${pr.number} --request${repoFlag(project, pr.repo)}` });
-  const allowLine = `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`;
+  // A config.json that does not parse reads as the defaults: the read failed, and that is never the team's refusal.
+  const allowLine = policies.unread
+    ? `the team's github.autoMerge.allow could not be read (${policies.unread})`
+    : `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`;
   // The sentence names the file and, when that switch was leaning on the team's default, why the default does not
   // stand in. It takes the switch value the asking row resolved, never the primary verdict's: the secondary check below
   // opens `allow`, under which a tracked file reads "off" where the primary read "unset", and a prebuilt sentence would
@@ -1506,9 +1602,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let why = { team: allowLine, local: localLine }[reason] ?? null;
   // The other repository's team must list this run's repository, on both branches, before anything else counts.
   // Its files that supply that list are regular files on both branches: the forge's file read follows a link.
-  const unlisted = from ? [...fromProjectsProblems(policies, pr.base, from)] : [];
-  const foreign = from ? unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
-  if (foreign) [effective, reason, why] = [false, 'team', foreign];
+  const unlisted = from && !pointer ? [...fromProjectsProblems(policies, pr.base, from)] : [];
+  const foreign = from ? (pointer ? null : unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo)) : stray;
+  if (pointer) [effective, reason, why] = [false, 'team', `the team's github.autoMerge could not be read (${pointer})`];
+  else if (foreign) [effective, reason, why] = [false, 'team', foreign];
   // A session needs a delivery path for the merge guard before the gate can recommend a command. This is separate from
   // permission to run that command. No affirmative capability, no merge: a process no adapter claims (UNKNOWN_HOST) is
   // one whose host variables may simply have been unset, which an agent controls, so it is refused like any host that
@@ -1614,6 +1711,13 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // fails never turns the capped refusal into an error, and a recorded filing leaves the judge's waiver its turn.
       let autonomy = null;
       const autonomyOn = () => (autonomy ??= resolveFullAutonomy({ project, policies, base: pr.base })).on;
+      // The consent the residual and security stand-ins rest on (full-autonomy.mjs residualConsent): full autonomy, or the
+      // team's github.autoMerge.allow on both branches as the policies above read it. Only those two stand-ins read it.
+      let residualOk = null;
+      const consentOn = () => {
+        autonomyOn();
+        return (residualOk ??= residualConsent({ autonomy, policies, base: pr.base })).on;
+      };
       // What the stand-in decides on: the review trail, and the branch policies that trail gives, as the merge guard
       // reads them (review/round-cap-filed.mjs readMerge), read afresh when it gives none, never the policies read before
       // it, so a policy the team changed on the same base in between, full autonomy turned off or a sign-off required,
@@ -1649,7 +1753,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           fallen = true;
           return `${before}, and the ${noun} filed for it cannot stand in for the Human: ${why}`;
         };
-        if (!autonomyOn()) problem = cannot(`full autonomy is off (${autonomy.why})`);
+        if (!consentOn()) problem = cannot(residualOk.why);
         else {
           const at = standInReads();
           if (at.error) return fail(at.error);
@@ -1668,7 +1772,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         }
       }
       const unfiled = fallen ? undefined : kinds.find((kind) => !standing.includes(kind));
-      if (unfiled && !briefTaken(state, pr.head, session, unfiled) && residualsAt(state, pr.head, unfiled).ok && autonomyOn()) {
+      if (unfiled && !briefTaken(state, pr.head, session, unfiled) && residualsAt(state, pr.head, unfiled).ok && consentOn()) {
         // No brief issued for findings the stand-in may take: the refusal names the route, so a run files them instead of
         // parking the merge, but only once what the writer checks first holds, under the trail's policies (standProblem):
         // while the review bot's pass of the head is pending, the route waits for it, and a filing the writer would refuse
@@ -1691,9 +1795,14 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         }
       }
       const recorded = !from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap' && filedFor(state, pr.head);
-      // A recorded filing full autonomy no longer backs: the refusal says so, from what was read already.
-      if (recorded && !autonomyOn()) problem = `${problem}, and the follow-up issue recorded for it cannot stand in for the Human: full autonomy is off (${autonomy.why})`;
-      if (recorded && autonomyOn()) {
+      // The consent the round cap's stand-in rests on: full autonomy, but at the proportion stop either consent
+      // (round-cap-filed.mjs capConsent), the team's github.autoMerge.allow included.
+      const proportion = proportionStopped(state, pr.head);
+      const capOn = () => (proportion ? consentOn() : autonomyOn());
+      const capOff = () => (proportion ? residualOk.why : `full autonomy is off (${autonomy.why})`);
+      // A recorded filing that consent no longer backs: the refusal says so, from what was read already.
+      if (recorded && !capOn()) problem = `${problem}, and the follow-up issue recorded for it cannot stand in for the Human: ${capOff()}`;
+      if (recorded && capOn()) {
         let stand;
         const at = standInReads();
         if (at.error) return fail(at.error);
@@ -1747,7 +1856,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // the merge would refuse, as on a sign-off the Human owes or a residual line the body no longer holds, is never named.
       // While full autonomy is off, it reads nothing.
       if (problem && !filed && !waived && !from && !outsider && !changes && waiverKind(state, pr.head) === 'round_cap' && (refile || !filedFor(state, pr.head))
-        && fileableAtCap(state, pr.head, { covered }).ok && autonomyOn()) {
+        && fileableAtCap(state, pr.head, { covered }).ok && capOn()) {
         const at = standInReads();
         if (at.error) return fail(at.error);
         let blocked;
@@ -1763,10 +1872,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         if (!blocked) {
           const fixed = capIssue(covered, { forge, repo: pr.repo, host: pr.host, pr: pr.number, ids: fileableAtCap(state, pr.head, { covered }).ids });
           route = { kind: 'file-findings', command: fileCommand({ pr: pr.number, head: pr.head, flag: repoFlag(project, pr.repo) }), ...(fixed ? { issue: { title: fixed.title, body: fixed.body } } : {}) };
-          problem = `${problem}; under full autonomy, file the open findings as one ${refile ? 'new ' : ''}follow-up issue${issueAsk(fixed)}, run \`${route.command}\` as its own command, then merge naming that head`;
+          problem = `${problem}; under ${proportion ? 'the team\'s auto-merge consent or full autonomy' : 'full autonomy'}, file the open findings as one ${refile ? 'new ' : ''}follow-up issue${issueAsk(fixed)}, run \`${route.command}\` as its own command, then merge naming that head`;
         } else if (waits(blocked)) {
           route = awaitBot();
-          problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why })}`;
+          problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why, proportion })}`;
         }
       }
       // Product feedback, for every merge this gate judges, on the pull request as it viewed it, with the files the paths
@@ -1866,7 +1975,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
-      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`, strictReadProblem(policies, prefix))]],
+      // Under a pointer that does not read strictly no branch's check lists were read, so there is nothing to compare.
+      ['checks', () => !pointer && ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`, strictReadProblem(policies, prefix))]],
       // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
       ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],

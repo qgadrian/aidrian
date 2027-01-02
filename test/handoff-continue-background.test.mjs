@@ -22,7 +22,7 @@ import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, del
 import { handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { CHAIN_CEILING, chainOwner, CLAIM_AGE, MAY_HAVE_COMPACTED, OWNED_ELSEWHERE, claimStart, dropClaim, keepClaim, launchBusy, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { claudeOnPath, readAsked, sessionEnded, sessionMode, sessionModel, startBackground, startChoice, startFolder as adapterFolder, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
+import { claudeOnPath, heldSessions, readAsked, sessionEnded, sessionFinished, sessionMode, sessionModel, startBackground, startChoice, startFolder as adapterFolder, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
@@ -705,6 +705,71 @@ test('a name a shell would read is passed as one argument and never printed: the
   assert.equal(startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run: twinRun, start: judgedFolder(setting, twinRun) }).name, null);
 });
 
+// A start that printed the short id `abcd1234`, after which the listing holds `rows` as new background sessions in the
+// start folder, each with the `id` and name its case gives, or none: the session startBackground binds.
+const boundBy = (t, rows) => launchedBy(t, rows).session;
+
+// The same start, and startBackground's whole answer: the record the gate keeps of it.
+function launchedBy(t, rows) {
+  const setting = setup(t);
+  const { run: fakeListing } = fakeRun({ own: setting.dir, lag: Infinity });
+  let begun = false;
+  const run = (command, args, options) => {
+    const answer = fakeListing(command, args, options);
+    if (args[0] === '--bg') begun = true;
+    if (args[0] !== 'agents' || !begun) return answer;
+    return { ...answer, stdout: JSON.stringify([...JSON.parse(answer.stdout), ...rows.map((row) => ({ kind: 'background', cwd: setting.dir, ...row }))]) };
+  };
+  return startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run, start: judgedFolder(setting, run) });
+}
+
+// The launch rejected the one row under the printed id for its name, and the session it started is still unlisted: the
+// end checks and the held read must not take that row, done, for the record's session, or a second continuation starts.
+test('a record the launch bound to no row, as the only one under its printed id has another name, reads as neither ended nor held', (t) => {
+  const other = { id: 'abcd1234', sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' };
+  const record = launchedBy(t, [other]);
+  assert.deepEqual([record.id, record.session], ['abcd1234', null], 'the launch kept the printed id alone');
+  const listing = () => ({ status: 0, stdout: JSON.stringify([{ ...other, kind: 'background', state: 'done', status: 'idle' }]), stderr: '' });
+  const ask = { id: record.id, session: record.session, env: {}, run: listing, resolve: () => '/bin/claude' };
+  assert.equal(sessionEnded(ask), false, 'the handoff gate counts it running');
+  assert.equal(sessionFinished(ask), false, 'a project run counts it running');
+  assert.deepEqual(heldSessions({ sessions: [{ id: record.id, session: record.session }], env: {}, run: listing, resolve: () => '/bin/claude' }).held, [null], 'whether the host holds it is unknown');
+});
+
+test('a launched session binds by its id prefix only when its name is the launch\'s: of two that start with the printed id, the one named so', (t) => {
+  const named = 'abcd1234-0000-4000-8000-00000000000b';
+  assert.equal(boundBy(t, [
+    { sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' },
+    { sessionId: named, name: 'harness-handoff · 1' },
+  ]), named);
+});
+
+test('a listed session whose id starts with the printed id but whose name is not the launch\'s is not bound', (t) => {
+  assert.equal(boundBy(t, [{ sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' }]), null);
+});
+
+// A name cut to fit 100 characters is cut at a whole character: a cut through an emoji would leave half of it, which
+// reaches `claude` as U+FFFD, so the name the host lists would never equal the one the launch compares.
+test('a name cut through an emoji is cut before it, and the session the host lists under it is bound', (t) => {
+  const setting = setup(t);
+  const { run: hostListing, calls } = fakeRun({ name: `${'a'.repeat(95)}\u{1F600}b`, own: setting.dir });
+  // The host lists each name as it received it, through UTF-8, as a child process's arguments reach it.
+  const run = (command, args, options) => {
+    const answer = hostListing(command, args, options);
+    if (args[0] !== 'agents') return answer;
+    const rows = JSON.parse(answer.stdout).map((row) => ({ ...row, name: Buffer.from(row.name, 'utf8').toString('utf8') }));
+    return { ...answer, stdout: JSON.stringify(rows) };
+  };
+  const started = startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run, start: judgedFolder(setting, run) });
+  assert.equal(bgCalls(calls)[0].args[2], `${'a'.repeat(95)} · 1`, 'no half of the emoji is passed');
+  assert.equal(started.session, NEW_SESSION);
+});
+
+// A short id is a prefix too: a row that carries the printed id as its own `id` under another name is not bound either.
+test('a listed session whose short id is the printed one but whose name is not the launch\'s is not bound', (t) => {
+  assert.equal(boundBy(t, [{ id: 'abcd1234', sessionId: 'abcd1234-0000-4000-8000-00000000000a', name: 'someone else' }]), null);
+});
+
 test('the new session never starts in the brief\'s worktree, whatever config and settings it carries', (t) => {
   const setting = setup(t);
   const worktree = path.join(setting.root, 'widget-tree');
@@ -847,11 +912,15 @@ test('a second run on the same bytes starts nothing and says the same, and the o
 });
 
 // The line that names abcd1234, the session the first start made, as fakeRun names it, as the owner of the work, with
-// what the host's listing said of it: false, null for no answer, or undefined when it was not read.
-const busyLine = (answer, name = 'harness-handoff · 1') => {
+// what the host's listing said of it: false, null for no answer, or undefined when it was not read. `short`: the record
+// holds only the short id the start printed, so only its lapse lifts the refusal.
+const busyLine = (answer, name = 'harness-handoff · 1', short = false) => {
   const listing = { null: ": the host's listing gave no answer, so the gate counts that session as running", false: ": the host's listing does not show that session as done, so the gate counts it as running" }[String(answer)] ?? '';
+  const lifts = short
+    ? "The gate knows that session by its short id alone, which another session can share, so it lifts only 24 hours after its start, when the gate's record of it lapses"
+    : "It lifts once the host lists that session as done, or 24 hours after its start, when the gate's record of it lapses";
   return `this session already started the background session abcd1234 for the brief widget, which owns the work, so no other starts and no clear is armed beside it${listing}. ` +
-    `It lifts once the host lists that session as done, or 24 hours after its start, when the gate's record of it lapses: \`claude attach abcd1234\` opens it, or \`claude attach '${name}'\` by its name, and \`claude agents\` lists it. A person can resume the brief widget by hand. ${OWNED_ELSEWHERE}`;
+    `${lifts}: \`claude attach abcd1234\` opens it, or \`claude attach '${name}'\` by its name, and \`claude agents\` lists it. A person can resume the brief widget by hand. ${OWNED_ELSEWHERE}`;
 };
 
 // fakeRun, whose `claude agents --json --all` gives the started session the state `stateOf()` returns, and answers
@@ -892,6 +961,25 @@ test('a session starts another background session only once the host lists the o
   assert.equal(readStarted(setting.store, SESSION, {}).sha256, sha(brief(0).replace('Ship it.', 'Ship it now.')), 'the second start is the one recorded');
 });
 
+test('a start known by its printed short id alone says that only the record\'s lapse lifts the refusal, as a done row under that id does not', (t) => {
+  const setting = setup(t);
+  passCheck(setting);
+  const { run: lagged, calls } = fakeRun({ own: setting.dir, lag: Infinity });
+  assert.equal(gate(setting, { run: lagged }).out[0], 'continue: background');
+  assert.equal(readStarted(setting.store, SESSION).session, null, 'the listing lagged, so the record holds the short id alone');
+  const done = { id: 'abcd1234', sessionId: NEW_SESSION, name: 'harness-handoff · 1', kind: 'background', state: 'done', cwd: setting.dir };
+  const run = (command, args, options) => (args[0] === 'agents' && args.includes('--all')
+    ? { status: 0, stdout: JSON.stringify([done]), stderr: '' }
+    : lagged(command, args, options));
+  rerun(setting, brief(0).replace('Ship it.', 'Ship it now.'));
+  const refused = gate(setting, { run });
+  assert.equal(refused.out[0], 'continue: none');
+  assert.equal(refused.out[1].replace(/: `claude attach abcd1234`.*$/u, ''), `fallback: ${busyLine(false, undefined, true).replace(/: `claude attach abcd1234`.*$/u, '')}`);
+  assert.doesNotMatch(refused.out[1], /host lists that session as done/u, 'no release the gate cannot see');
+  assert.match(refused.out[1], /A person can resume the brief widget by hand/u);
+  assert.equal(bgCalls(calls).length, 1, 'one start');
+});
+
 test('a second start fails closed: a listing that gives no answer, or does not name the started session, refuses it', (t) => {
   const answers = [
     [() => ({ status: 1, stdout: '', stderr: 'supervisor down' }), null],
@@ -917,10 +1005,10 @@ test('the host reads a started session as ended only when every row that names i
   const ended = (rows, record) => sessionEnded({ ...record, env: {}, run: answer(rows), resolve: () => '/bin/claude' });
   const done = { id: 'abcd1234', sessionId: NEW_SESSION, kind: 'background', state: 'done' };
   assert.equal(ended([done], { id: 'abcd1234', session: NEW_SESSION }), true);
-  assert.equal(ended([done], { id: 'abcd1234', session: null }), true, 'by the short id the start printed');
+  assert.equal(ended([done], { id: 'abcd1234', session: null }), false, 'the short id the start printed alone names no row, even its own');
   assert.equal(ended([{ ...done, state: 'working' }], { id: 'abcd1234', session: NEW_SESSION }), false);
   assert.equal(ended([{ ...done, state: undefined }], { id: 'abcd1234', session: NEW_SESSION }), false, 'no state is no end');
-  assert.equal(ended([done, { ...done, sessionId: `${NEW_SESSION.slice(0, 8)}-other`, id: undefined, state: 'working' }], { id: 'abcd1234', session: null }), false, 'a short id that names a running session too');
+  assert.equal(ended([done, { ...done, id: undefined, state: 'working' }], { id: 'abcd1234', session: NEW_SESSION }), false, 'a full id that a running row names too');
   assert.equal(ended([{ ...done, kind: 'interactive' }], { id: 'abcd1234', session: NEW_SESSION }), false);
   assert.equal(ended([], { id: 'abcd1234', session: NEW_SESSION }), false, 'not listed');
   assert.equal(sessionEnded({ id: 'abcd1234', session: NEW_SESSION, env: {}, run: () => ({ status: 1 }), resolve: () => '/bin/claude' }), null, 'no answer');

@@ -293,8 +293,19 @@ export async function prepareStep(s) {
   // head never met that rule, whether it came with the merge or landed on the base after it. The merged base commit must
   // also be one the forge's base commit of the pull request holds (diff.mjs forgeBase): the local base tip can hold a
   // commit a force push took off the base branch, and a forge that names no base commit here carries nothing.
+  // The recorded range check, before every reuse shortcut: each pass result keeps the base of the range it reviewed,
+  // `base`, which a result written since the last step takes here from the plan note, still that step's. A result whose base is not under this range's, as
+  // after a force push took a commit the branch holds off the base, never saw what the pull request's diff gained, on the
+  // same head too: it is reused by no pass (stale), and while a pass of the last plan holds one, or no forge confirms the
+  // range, nothing carries, no cap catches up, no merge is scoped to its resolution, and no delta narrows.
+  for (const result of Object.values(state.passes)) if (isObject(result) && typeof result.base !== 'string' && typeof state.planNote?.base === 'string') result.base = state.planNote.base;
+  const stale = (result) => range.moved(result?.base);
+  const movedFrom = (notedPlan(state)?.map((pass) => pass.id) ?? Object.keys(state.passes)).map((id) => state.passes[id]).find(stale)?.base ?? null;
+  const unverified = !forged.held ? `${forged.problem}: the change from the local base tip ${baseTip.slice(0, 7)} is not confirmed as the pull request's, so each pass reviews all of it and reuses no earlier result`
+    : movedFrom ? `the base ${movedFrom.slice(0, 7)} an earlier plan reviewed from is not under ${base.slice(0, 7)}, this head's merge base with the forge's base commit, as after a force push to ${info.baseRefName}: each pass reviews the pull request's whole change and reuses no earlier result`
+      : null;
   const last = state.outcome ?? null;
-  const reviewedHead = last?.status === 'received' && typeof last.head === 'string' && !sameCommit(last.head, head) ? last.head
+  const reviewedHead = movedFrom ? null : last?.status === 'received' && typeof last.head === 'string' && !sameCommit(last.head, head) ? last.head
     : last?.status === 'received' && sameCommit(last?.head, head) && typeof last?.carried_from === 'string' ? last.carried_from
       : sameCommit(state.remerge?.head, head) && typeof state.remerge?.from === 'string' ? state.remerge.from : null;
   let baseMerge = null;
@@ -372,7 +383,7 @@ export async function prepareStep(s) {
   // base branch changes how the project is reviewed (baseReviewMoved), or a merged base commit is not one the forge's
   // base commit holds (forgeBase; none read is no catch-up). Any git failure reads as no catch-up.
   const roundHead = state.rounds.at(-1)?.head ?? null;
-  if (AT_CAP.has(last?.status) && typeof roundHead === 'string' && !sameCommit(roundHead, head)) {
+  if (!unverified && AT_CAP.has(last?.status) && typeof roundHead === 'string' && !sameCommit(roundHead, head)) {
     try {
       if (baseCatchUp(root, { reviewed: roundHead, head, base: baseTip, held: forged.held })
         && !baseReviewMoved(project, { from: mergeBase(root, roundHead, baseTip), to: baseTip, flows: review.flows, harnessFiles }).length) {
@@ -385,18 +396,15 @@ export async function prepareStep(s) {
   // A delta past a merge from the base narrows to the pull request's own files by the merges the local base tip does not
   // hold (readBound). Where the forge's base commit is unread, or does not hold that tip, as after a force push to the
   // base, the tip can hold a merge the forge dropped: no delta narrows, and the plan says why when the branch merged the
-  // base at all. A range no forge confirms, or one whose base an earlier plan read from is not under this one
-  // (reviewRange moved), reuses no earlier result at all (readBound), and the plan says why.
-  const unverified = !forged.held ? `${forged.problem}: the change from the local base tip ${baseTip.slice(0, 7)} is not confirmed as the pull request's, so each pass reviews all of it and reuses no earlier result`
-    : range.moved(state.planNote?.base) ? `the base ${state.planNote.base.slice(0, 7)} an earlier plan reviewed from is not under ${base.slice(0, 7)}, this head's merge base with the forge's base commit, as after a force push to ${info.baseRefName}: each pass reviews the pull request's whole change and reuses no earlier result`
-      : null;
+  // base at all. A range no forge confirms, or one an earlier result's base is not under (`unverified`), reuses no
+  // earlier result at all (readBound), and the plan says why, on a first review too.
   const unbounded = unverified ? unverified
     : !forged.tipHeld ? `the base tip ${baseTip.slice(0, 7)} here is not in the forge's base commit ${forged.held.slice(0, 7)} of the pull request, as after a force push to ${info.baseRefName}: no delta past a merge from it narrows, and each pass reviews the pull request's whole change`
       : null;
-  let deltaNote = null;
-  if (unbounded && !mergeNote && !scope && state.rounds.length) {
+  let deltaNote = unverified && !mergeNote ? unverified : null;
+  if (!deltaNote && unbounded && !mergeNote && !scope && state.rounds.length) {
     try {
-      if (unverified || mergesBetween(root, tipBase, head, tipBase).length) deltaNote = unbounded;
+      if (mergesBetween(root, tipBase, head, tipBase).length) deltaNote = unbounded;
     } catch {
       deltaNote = unbounded;
     }
@@ -509,9 +517,10 @@ export async function prepareStep(s) {
     if (unverified) return { base, merges: [], files: null };
     let merges = [];
     try {
-      const earlierBase = mergeBase(root, baseTip, from);
-      if (earlierBase === tipBase) return null;
-      merges = mergesBetween(root, from, head, baseTip);
+      // Read against the forge's base commit, as the range is: the local tip can lag it, and then shows no merge.
+      const earlierBase = mergeBase(root, forged.held, from);
+      if (earlierBase === base && mergeBase(root, baseTip, from) === tipBase) return null;
+      merges = mergesBetween(root, from, head, forged.held);
       if (mergeNote || unbounded) return { base, merges, files: null };
       if (baseReviewMoved(project, { from: earlierBase, to: baseTip, flows: review.flows, harnessFiles }).length) return { base, merges, files: null };
       const files = new Set([...changes, ...changedFiles(root, earlierBase, from)].map((change) => change.file));
@@ -576,7 +585,7 @@ export async function prepareStep(s) {
   // this head is reused by its head alone. Main behaves the same.
   const resultFor = (pass) => {
     const result = state.passes[pass.id];
-    if (!result || result.evidenceWithheld === true || result.notesWithheld === true || !sameFiles(pass, result)) return null;
+    if (!result || result.evidenceWithheld === true || result.notesWithheld === true || !sameFiles(pass, result) || stale(result)) return null;
     if (result.head === head) return result;
     const since = delta(result.head);
     // An answer the bot holds open is asked for again on a new head, whatever an attest says of it.
@@ -696,7 +705,7 @@ export async function prepareStep(s) {
     const cause = highestMarker >= MAX_COUNTER ? 'raised by a marker on the pull request' : 'reached by the ids this review minted';
     return settle({ status: 'incomplete', pr: n, repo, head, reason: `the finding id counter of #${n} is at its limit of ${MAX_COUNTER}, ${cause}: the Human decides how the review goes on`, retry_recommended: false });
   }
-  Object.assign(s, { changes, scope, plan, map, resultFor, sameFiles, quietSince, delta, boundFor, fallbacks, keptSignoffs, carriedRulings, visual, visualEntries, manifest, isVisual, passes, removedTests, planHistory, extensionLog, maxRounds, grantFloor });
+  Object.assign(s, { changes, scope, plan, map, resultFor, stale, sameFiles, quietSince, delta, boundFor, fallbacks, keptSignoffs, carriedRulings, visual, visualEntries, manifest, isVisual, passes, removedTests, planHistory, extensionLog, maxRounds, grantFloor });
   Object.assign(s, evidenceOf(s));
   return null;
 }

@@ -241,7 +241,8 @@ export function passInput(s, pass, stage) {
     seen.add(finding.id);
     return true;
   });
-  let from = prior && prior.head !== head && isAncestor(root, prior.head, head) ? prior.head : base;
+  // A result whose range base is not under this one (step.mjs stale) is no ground for a delta: the pass reads the whole change.
+  let from = prior && prior.head !== head && !s.stale?.(prior) && isAncestor(root, prior.head, head) ? prior.head : base;
   // A delta whose range merged the base branch reads only this pull request's own files (step.mjs boundFor): the pass's
   // own list, else the bounded delta's. With none left, or a merge git cannot read, it reads the whole change instead.
   // A blocking finding the pass reads in `earlier`, its own or one handed to it, keeps its file in the list though that

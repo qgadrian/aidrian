@@ -1163,6 +1163,12 @@ test('a checklist git could not read at either end is no proof it is unchanged: 
     : spawnSync(program, args, options)));
   t.after(() => stubGitSpawn());
   assert.throws(moved, /^Error: git show [0-9a-f]{7}:\.\/docs\/review\.md could not be read \(ETIMEDOUT\)$/u);
+  // A fatal read, as of a missing object, exits 128 like a missing path: the tree, listed by real git, holds the file.
+  stubGitSpawn((program, args, options) => (args.some((arg) => arg.endsWith(':./docs/review.md'))
+    ? { status: 128, signal: null, stdout: '', stderr: 'fatal: unable to read 0123456789abcdef', error: undefined }
+    // process-proof: the tree listing that tells a missing object from a missing path runs real git.
+    : spawnSync(program, args, options)));
+  assert.throws(moved, /^Error: git show [0-9a-f]{7}:\.\/docs\/review\.md could not be read \(128\)$/u);
 });
 
 test('the reviewer reads the base branch\'s gate checklist, the one a base edit to stops the carry, not the working copy\'s', async (t) => {
@@ -1315,6 +1321,76 @@ test('after fix_required, a delta past a base merge does not narrow with no read
   const result = await r.step({ exec: seen.exec });
   assert.deepEqual([seen.inputs[0].context, seen.inputs[0].files], ['full', null]);
   // process-proof: the plan names local main's tip, the range's unconfirmed end.
+  const main = r.git('rev-parse', 'main');
+  assert.ok(reasonsOf(result).includes(`the forge reported no base commit for the pull request: the change from the local base tip ${main.slice(0, 7)} is not confirmed as the pull request's, so each pass reviews all of it and reuses no earlier result`), reasonsOf(result).join('; '));
+});
+
+// The reason a step gives once an earlier result's base, `from`, is not under this range's, `to`.
+const movedReason = (from, to) => `the base ${from.slice(0, 7)} an earlier plan reviewed from is not under ${to.slice(0, 7)}, this head's merge base with the forge's base commit, as after a force push to main: each pass reviews the pull request's whole change and reuses no earlier result`;
+
+test('after the forge\'s base is forced back under an unchanged head, no result of the old range is reused, on that head or on the call after a failed rerun', async (t) => {
+  const r = repo(t);
+  const head = r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  // process-proof: the merged base commit is the first range's base, and the one before it the forced base's.
+  const [merged, before] = r.git('rev-parse', 'main', 'main~1').split('\n');
+  assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
+  // Only the forge's base moves back: src/lib.js, which the head holds, is now in the pull request's change.
+  r.forged.oid = before;
+  const inputs = [];
+  const failing = async (_reviewer, input) => (inputs.push(input), { status: 'failed', reason: 'reviewer crashed' });
+  const failed = await r.step({ exec: failing });
+  assert.deepEqual(inputs.map((input) => [input.head, input.context, input.base]), [[head, 'full', before]], 'the same head is reviewed again, whole');
+  assert.notEqual(failed.status, 'received');
+  // The rerun failed, and the plan note now names the new base: the old range's result still counts for nothing.
+  const seen = recorder();
+  const result = await r.step({ exec: seen.exec });
+  assert.deepEqual(seen.inputs.map((input) => [input.context, input.base]), [['full', before]], 'the pass that never reran is not reused');
+  assert.ok(reasonsOf(result).includes(movedReason(merged, before)), reasonsOf(result).join('; '));
+  assert.equal(result.status, 'received');
+});
+
+test('a clean merge from a base rewritten under the reviewed head carries no review: the old range\'s result is checked before the carry', async (t) => {
+  const r = repo(t);
+  r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  // process-proof: the merged base commit is the reviewed range's base, which the rewrite takes off main.
+  const merged = r.git('rev-parse', 'main');
+  assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
+  // process-proof: main is rewritten from the commit before the merged one, as a force push leaves it.
+  r.git('switch', '-q', '-c', 'forced', 'main~1');
+  r.write('src/other.js', 'export const other = 1;\n');
+  const forced = r.commit('the base after a force push');
+  // process-proof: local main follows the forced base, and the branch merges it cleanly onto the reviewed head.
+  r.git('branch', '-f', 'main', forced);
+  r.git('switch', '-q', 'feat');
+  r.git('merge', '-q', '--no-edit', 'main');
+  const seen = recorder();
+  const result = await r.step({ exec: seen.exec });
+  assert.equal(result.carried_from, undefined, 'nothing carries');
+  assert.deepEqual(seen.inputs.map((input) => [input.context, input.base]), [['full', forced]], 'the whole change, src/lib.js in it');
+  assert.ok(reasonsOf(result).includes(movedReason(merged, forced)), reasonsOf(result).join('; '));
+});
+
+test('after fix_required, a delta past a base merge with the local tip behind the forge\'s base commit narrows by the forge\'s', async (t) => {
+  const r = await fixRequired(t);
+  r.write('src/app.js', 'export const app = 3;\n');
+  r.commit('fix');
+  const merge = r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  // process-proof: the forge's base commit is the merged one, and local main falls behind it, as before a fetch.
+  const [tip, behind] = r.git('rev-parse', 'main', 'main~1').split('\n');
+  r.forged.oid = tip;
+  r.git('branch', '-f', 'main', behind);
+  const seen = recorder();
+  await r.step({ exec: seen.exec });
+  const [input] = seen.inputs;
+  assert.deepEqual([input.context, input.base, input.files, input.baseMerged?.merges], ['delta', tip, ['src/app.js'], [merge]], 'src/lib.js came from the base alone');
+});
+
+test('a first review of a range no forge confirms says so in the plan', async (t) => {
+  // process-proof: the local tip is read from real git, as the unconfirmed end of the range.
+  const r = repo(t);
+  r.forged.oid = null;
+  const result = await r.step({ exec: recorder().exec });
+  // process-proof: the plan names local main's tip.
   const main = r.git('rev-parse', 'main');
   assert.ok(reasonsOf(result).includes(`the forge reported no base commit for the pull request: the change from the local base tip ${main.slice(0, 7)} is not confirmed as the pull request's, so each pass reviews all of it and reuses no earlier result`), reasonsOf(result).join('; '));
 });

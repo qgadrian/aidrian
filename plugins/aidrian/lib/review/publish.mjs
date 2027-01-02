@@ -847,6 +847,7 @@ function allowlisted(state, post, counter) {
     const head = source.head;
     return object(source, {
       head: sha,
+      base: sha,
       reviewer,
       seconds: int,
       findings: int,

@@ -338,10 +338,15 @@ export const cleanBaseMerge = (root, head, opts) => baseMergeOf(root, head, opts
 
 // The text of `file` at `commit`, or null when it is not there. The `--` says it is one file: without it, git takes a name
 // with a `[` that the commit lacks for a pattern, and answers with success and no text. `strict` throws on a read git gave
-// no answer to (an exit other than 128, its missing path, as at a time limit), never taking it for the file's absence.
+// no answer to, as at a time limit, and on a fatal one (128) unless the commit's tree, listed, holds no such path: git
+// exits 128 for a missing object too, which is no proof that the file is absent.
 export function fileAt(root, commit, file, options = TIMEOUT, strict = false) {
   const result = runGit(['show', `${commit}:./${file}`, '--'], root, options);
-  if (strict && ![0, 128].includes(result.status)) throw new Error(`git show ${String(commit).slice(0, 7)}:./${file} could not be read (${result.error?.code ?? result.status})`);
+  const absent = () => {
+    const listed = runGit(['--literal-pathspecs', 'ls-tree', '--name-only', String(commit), '--', file], root, options);
+    return listed.status === 0 && listed.stdout === '';
+  };
+  if (strict && result.status !== 0 && (result.status !== 128 || !absent())) throw new Error(`git show ${String(commit).slice(0, 7)}:./${file} could not be read (${result.error?.code ?? result.status})`);
   return result.status === 0 ? result.stdout : null;
 }
 

@@ -1486,10 +1486,12 @@ reviews the pull request's whole change, and the plan's reasons say why. That ch
 with the forge's base commit whenever it is readable, so a file the base branch dropped and the pull request still holds
 is in every pass's range, and a base commit a stale local tip lacks is not. With no readable forge base commit the range
 runs from the local tip, which no forge confirms: no pass reuses an earlier result, and the plan's reasons say the
-change is unconfirmed rather than the pull request's whole. Nor does any pass reuse one when the base an earlier plan
-read from, its note's `base`, is not under this one, as after a force push took a commit the branch holds off the base:
-the earlier ranges miss the files that force push moved into the pull request's change, and the plan's reasons name both
-bases. The round count still reads the
+change is unconfirmed rather than the pull request's whole, on a first review too. Each pass result keeps the base of
+the range it reviewed, its `base`, which the next step copies from the plan note of the step that planned it. A result whose base is not
+under this range's, as after a force push took a commit the branch holds off the base, missed the files that force
+push moved into the pull request's change: no pass reuses it, on the same head either, and none reads a delta from it.
+Until every pass of the last plan holds a result for the new range, no merge carries a review or is scoped to its
+resolution, no cap catches up, no delta narrows, and the plan's reasons name both bases. The round count still reads the
 range's whole change, as a push's: a merge that brings code opens a round, one that brings only prose keeps it.
 The limit: the plan reads the merge-base diff, so a file whose conflict a merge resolved exactly to the base's text is
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path

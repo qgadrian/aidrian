@@ -53,6 +53,38 @@ export function standardToolName(tool, info) {
   return `mcp__${namespace}__${normalized(name)}`;
 }
 
+// OpenCode's own session and worktree tools, by namespace and name, each with the decision the blocking hook gives it
+// where session guards are on. None maps to a standard name, so no gate of this plugin reads one, and none is judged by
+// whether a Human attends: a session a Code Mode `tools.opencode.session.create` starts has no mark of its own, so the
+// guards would read it as one a Human attends however it came to run. Each is refused by name, with the guarded way
+// to do the same job, rather than as a tool the bridge cannot identify. `move` is not here: the bridge translates a
+// session move on its own path (refuseMove). docs/providers/opencode.md, § Optional session guards, holds the table.
+const OWN_TOOLS = Object.freeze({
+  'opencode.session': Object.freeze({
+    create: 'starting a session is reserved for the Human, who opens it in OpenCode, or for `aidrian handoff continue`, whose gate holds every session it starts',
+    prompt: 'prompting another session is reserved for the Human, who types the message into that session',
+    interrupt: 'interrupting another session is reserved for the Human',
+    rename: 'renaming a session is reserved for the Human',
+    read: 'reading another session\'s transcript is reserved for the Human',
+    search: 'searching other sessions\' transcripts is reserved for the Human',
+  }),
+  opencode: Object.freeze({
+    worktree_create: 'create a task worktree with `aidrian worktree new`, which the guards check',
+    worktree_list: 'list worktrees with `git worktree list` in the shell, which the guards check',
+    worktree_remove: 'remove one task worktree with `aidrian worktree cleanup plan --only <path>`, then `aidrian worktree cleanup execute --only <path>`, following the worktree-cleanup skill, which holds its rules',
+  }),
+});
+
+// The refusal { status: 'reserved', reason } of OpenCode's own session or worktree tool `tool`, whose raw `info` the
+// event carries, or null for any other tool: the effective name must be the one its info gives, as standardToolName
+// requires, so an MCP server that shares a spelling is not read as one.
+export function ownToolRefusal(tool, info) {
+  const { name, namespace } = infoRead(info);
+  const reasons = typeof namespace === 'string' && Object.hasOwn(OWN_TOOLS, namespace) ? OWN_TOOLS[namespace] : null;
+  if (!reasons || !Object.hasOwn(reasons, name) || tool !== `${normalized(namespace)}_${normalized(name)}`) return null;
+  return { status: 'reserved', reason: `Blocked: aidrian refuses OpenCode's \`${tool}\` where session guards are on: ${reasons[name]}.` };
+}
+
 // Whether the call is Code Mode's own `execute`, the wrapper that runs a program of other tools, from the event's own
 // `tool`, its raw `info` (never infoRead's, which drops a name that has no namespace) and its `codemode` flag. It has no
 // standard name, since it does no job of its own: each tool its program calls reaches the hooks itself, under that

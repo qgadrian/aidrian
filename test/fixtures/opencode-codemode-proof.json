@@ -35,9 +35,25 @@
     },
     {
       "version": "2.7.0",
+      "tool": "opencode_session_create",
+      "codemode": true,
+      "name": "create",
+      "namespace": "opencode.session",
+      "title": "start"
+    },
+    {
+      "version": "2.7.0",
       "tool": "opencode_worktree_list",
       "codemode": true,
       "name": "worktree_list",
+      "namespace": "opencode",
+      "title": null
+    },
+    {
+      "version": "2.7.0",
+      "tool": "opencode_models",
+      "codemode": true,
+      "name": "models",
       "namespace": "opencode",
       "title": null
     }
@@ -46,7 +62,7 @@
     {
       "role": "tool",
       "tool_call_id": "call_root_0",
-      "content": "[{\"refused\":\"aidrian: this tracker write is refused because this session has not read the connected workspace. Call linear_get_workspace so it reports workspace, then write again.\"},{\"workspace\":\"probe\"},\"inert-probe-complete\",{\"unknown\":\"Blocked: aidrian cannot identify this OpenCode tool to check its permissions.\"}]"
+      "content": "[{\"refused\":\"aidrian: this tracker write is refused because this session has not read the connected workspace. Call linear_get_workspace so it reports workspace, then write again.\"},{\"workspace\":\"probe\"},\"inert-probe-complete\",{\"reserved\":\"Blocked: aidrian refuses OpenCode's `opencode_session_create` where session guards are on: starting a session is reserved for the Human, who opens it in OpenCode, or for `aidrian handoff continue`, whose gate holds every session it starts.\"},{\"reserved\":\"Blocked: aidrian refuses OpenCode's `opencode_worktree_list` where session guards are on: list worktrees with `git worktree list` in the shell, which the guards check.\"},{\"unknown\":\"Blocked: aidrian cannot identify this OpenCode tool to check its permissions.\"}]"
     }
   ],
   "received": [
@@ -74,18 +90,23 @@
       "status": 0
     },
     {
+      "step": "run",
+      "script": "names-reminder.mjs",
+      "status": 0
+    },
+    {
       "step": "skip",
       "status": "wrapper"
     },
     {
       "step": "run",
-      "script": "hook-agent-gates.mjs",
-      "status": 0
+      "script": "hook-tracker-pre.mjs",
+      "status": 2
     },
     {
       "step": "run",
-      "script": "hook-tracker-pre.mjs",
-      "status": 2
+      "script": "hook-agent-gates.mjs",
+      "status": 0
     },
     {
       "step": "refuse",
@@ -108,18 +129,26 @@
     },
     {
       "step": "run",
-      "script": "hook-agent-gates.mjs",
+      "script": "hook-tracker-pre.mjs",
       "status": 0
     },
     {
       "step": "run",
-      "script": "hook-tracker-pre.mjs",
+      "script": "hook-agent-gates.mjs",
       "status": 0
     },
     {
       "step": "run",
       "script": "hook-tracker-post.mjs",
       "status": 0
+    },
+    {
+      "step": "refuse",
+      "status": "reserved"
+    },
+    {
+      "step": "refuse",
+      "status": "reserved"
     },
     {
       "step": "refuse",

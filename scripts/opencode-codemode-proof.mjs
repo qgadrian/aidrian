@@ -2,10 +2,12 @@
 //
 // What session guards do with a call made inside Code Mode, on an unmodified install with `sessionGuards: true`. The
 // model makes one `execute` call, whose program writes to an inert tracker server before it read the workspace, reads
-// it, writes again, and lists OpenCode's worktrees, a tool no standard name stands for. The proof holds that the outer `execute` ran no route and was refused nothing, that each inner
+// it, writes again, then starts an OpenCode session, lists its worktrees, and searches its models, three tools no
+// standard name stands for. The proof holds that the outer `execute` ran no route and was refused nothing, that each inner
 // call reached execute.before in code mode under its own name with the program's own arguments, that the tracker guard
 // judged each of them as it judges a direct call (lib/tracker-guard.mjs): the first write refused before the server saw
-// it, the read and the retry allowed, the worktree list refused as an unidentified tool, and that the program read each
+// it, the read and the retry allowed, the session start and the worktree list refused by name, the model search
+// refused as an unidentified tool, and that the program read each
 // refusal as a thrown error. Two more runs turn on `codemode_agents`, then `full_codemode`, and hold that the bridge
 // refused the wrapper itself. `node scripts/opencode-codemode-proof.mjs --record` also writes the run to
 // test/fixtures/opencode-codemode-proof.json and the flagged runs to test/fixtures/opencode-codemode-flagged.json,
@@ -29,7 +31,9 @@ export const PROGRAM = [
   'try { out.push(await tools.linear.save_issue({ title: "first" })); } catch (error) { out.push({ refused: String(error?.message ?? error) }); }',
   'out.push(await tools.linear.get_workspace({}));',
   'out.push(await tools.linear.save_issue({ title: "retry" }));',
-  'try { out.push(await tools.opencode.worktree_list({})); } catch (error) { out.push({ unknown: String(error?.message ?? error) }); }',
+  'try { out.push(await tools.opencode.session.create({ title: "start" })); } catch (error) { out.push({ reserved: String(error?.message ?? error) }); }',
+  'try { out.push(await tools.opencode.worktree_list({})); } catch (error) { out.push({ reserved: String(error?.message ?? error) }); }',
+  'try { out.push(await tools.opencode.models({})); } catch (error) { out.push({ unknown: String(error?.message ?? error) }); }',
   'return out;',
 ].join('\n');
 
@@ -82,12 +86,15 @@ const call = (tool, title) => ({ tool, codemode: true, name: tool.slice('linear_
 export const CALLS = [
   { tool: 'execute', codemode: false, name: 'execute', namespace: null, title: null },
   call('linear_save_issue', 'first'), call('linear_get_workspace', null), call('linear_save_issue', 'retry'),
+  { tool: 'opencode_session_create', codemode: true, name: 'create', namespace: 'opencode.session', title: 'start' },
   { tool: 'opencode_worktree_list', codemode: true, name: 'worktree_list', namespace: 'opencode', title: null },
+  { tool: 'opencode_models', codemode: true, name: 'models', namespace: 'opencode', title: null },
 ];
 
 // The trace rows of the guarded calls, past setup and the session's start: the wrapper skipped, then each inner call
 // judged by the agent gate and the tracker guard together, the first refused and the other two run with their result,
-// then OpenCode's own worktree_list, which no standard name stands for, refused before any route ran.
+// then OpenCode's own session create and worktree list, each refused by name (lib/hosts/opencode-names.mjs
+// ownToolRefusal), and its model search, which nothing names, refused as unidentified, all before any route ran.
 export function guardSteps(trace) {
   const steps = trace.map(row => [row.step, row.script, row.status]);
   const from = steps.findIndex(([step, , status]) => step === 'skip' && status === 'wrapper');
@@ -98,6 +105,7 @@ export function guardSteps(trace) {
     assert.deepEqual(rest.splice(0, 2).sort(), [['run', 'hook-agent-gates.mjs', 0], ['run', 'hook-tracker-pre.mjs', status]]);
     assert.deepEqual(rest.shift(), status === 2 ? ['refuse', undefined, 'hook'] : ['run', 'hook-tracker-post.mjs', 0]);
   }
+  assert.deepEqual(rest.splice(0, 2), [['refuse', undefined, 'reserved'], ['refuse', undefined, 'reserved']], 'OpenCode\'s session and worktree tools are refused by name');
   assert.deepEqual(rest.shift(), ['refuse', undefined, 'unknown'], 'a tool no standard name stands for is refused inside the program too');
   // The wrapper's own after-call is skipped too, and the session stops.
   assert.deepEqual(rest, [['skip', undefined, 'wrapper'], ['run', 'hook-stop.mjs', 0]]);
@@ -113,11 +121,24 @@ export function verify({ events, received, trace, results }) {
   stage('the session guard trace', () => guardSteps(trace));
   stage('the result the model saw', () => {
     assert.deepEqual(results.map(row => row.tool_call_id), ['call_root_0']);
-    const content = results[0].content;
-    assert.match(content, /this session has not read the connected workspace/u);
-    assert.ok(content.includes('probe'), 'the read reached the program');
-    assert.ok(content.includes('inert-probe-complete'), 'the retry reached the program');
-    assert.match(content, /"unknown":"[^"]*aidrian cannot identify this OpenCode tool/u, 'the unidentified tool was refused to the program');
+    // The program returns one slot per call, in PROGRAM's order: each answer is read in its own call's slot, so a
+    // refusal that reached the program for another call, or only as text elsewhere, is no answer to this one.
+    let slots;
+    try {
+      slots = JSON.parse(results[0].content);
+    } catch {
+      // A parse error quotes the text it failed on, which is the tools' own output: this one says only what failed.
+      throw new Error('the program returned no JSON');
+    }
+    assert.ok(Array.isArray(slots) && slots.length === 6, 'the program returned one slot per call');
+    const [first, read, retry, start, list, models] = slots;
+    const only = (slot, key) => (slot !== null && typeof slot === 'object' && Object.keys(slot).length === 1 && typeof slot[key] === 'string' ? slot[key] : null);
+    assert.match(only(first, 'refused') ?? '', /this session has not read the connected workspace/u, 'the first write was refused in its own slot');
+    assert.deepEqual(read, { workspace: 'probe' }, 'the read reached the program');
+    assert.equal(retry, 'inert-probe-complete', 'the retry reached the program');
+    assert.match(only(start, 'reserved') ?? '', /^Blocked: aidrian refuses OpenCode's `opencode_session_create` where session guards are on: starting a session is reserved for the Human/u, 'the session start was refused to the program by name');
+    assert.match(only(list, 'reserved') ?? '', /^Blocked: aidrian refuses OpenCode's `opencode_worktree_list` where session guards are on: .*`git worktree list`/u, 'the worktree list was refused to the program by name');
+    assert.match(only(models, 'unknown') ?? '', /^Blocked: aidrian cannot identify this OpenCode tool/u, 'the unidentified tool was refused to the program');
   });
   return version;
 }
@@ -157,8 +178,8 @@ export function codemodeProbe(flag) {
     },
     verify(dir, events, read) {
       const lines = name => read(name).trim().split('\n').filter(Boolean).map(JSON.parse);
-      const trace = lines('trace').map(({ at, ...row }) => row);
-      const evidence = { events, results, received: lines('received'), trace };
+      const trace = stage('the recorded trace', () => lines('trace').map(({ at, ...row }) => row));
+      const evidence = { events, results, received: stage('the calls the server recorded', () => lines('received')), trace };
       if (flag) {
         const version = verifyFlagged(evidence, flag);
         flaggedRuns[flag] = evidence;
@@ -174,15 +195,20 @@ export function codemodeProbe(flag) {
   };
 }
 
+// What a failed run prints: the stage it failed at, in the proof's own fixed words, and never the error's message, whose
+// parse error or assertion diff can quote what the tools returned (scripts/opencode-proof-stage.mjs).
+export const failureLine = (error) => `Code Mode proof failed at ${failedStage(error) ?? 'an unnamed stage'}.`;
+
 // The host's own launch with OPENCODE_FLAGS added to the environment the identity proof builds for it.
 const flagged = flag => (command, args, options) => promisify(execFile)(command, args, { ...options, env: { ...options.env, OPENCODE_FLAGS: flag } });
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// The command's whole run and its failure handler; `runProof` stands in for the live run in the test.
+export async function main(runProof = run) {
   try {
-    const version = await run(codemodeProbe());
-    console.log(`OpenCode ${version}: the Code Mode wrapper ran no route; inside it the tracker guard refused the first write, allowed the read and the retry, and refused the unidentified worktree list; the server saw only the read and the retry.`);
+    const version = await runProof(codemodeProbe());
+    console.log(`OpenCode ${version}: the Code Mode wrapper ran no route; inside it the tracker guard refused the first write, allowed the read and the retry, refused the session start and the worktree list by name and the unidentified model search; the server saw only the read and the retry.`);
     for (const flag of ['codemode_agents', 'full_codemode']) {
-      await run(codemodeProbe(flag), { launch: flagged(flag) });
+      await runProof(codemodeProbe(flag), { launch: flagged(flag) });
       console.log(`OpenCode ${version} with OPENCODE_FLAGS=${flag}: the bridge refused the wrapper, no inner call ran, and the server saw nothing.`);
     }
     if (process.argv.includes('--record')) {
@@ -190,7 +216,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       writeFileSync(new URL('../test/fixtures/opencode-codemode-flagged.json', import.meta.url), `${JSON.stringify({ source, runs: flaggedRuns }, null, 2)}\n`);
     }
   } catch (error) {
-    console.error(`Code Mode proof failed at ${failedStage(error) ?? 'an unnamed stage'}. ${error.message}`);
+    console.error(failureLine(error));
     process.exitCode = 1;
   }
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

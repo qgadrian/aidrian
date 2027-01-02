@@ -55,7 +55,7 @@ import { fileURLToPath } from 'node:url';
 
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
-import { codeModeFlags, codeModeWrapper, configCodeModeFlags, envCodeModeFlags, infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
+import { codeModeFlags, codeModeWrapper, configCodeModeFlags, envCodeModeFlags, infoRead, ownToolRefusal, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { readServiceUsage } from '../lib/hosts/opencode-service.mjs';
 import { configExperimental } from '../lib/hosts/opencode-setup.mjs';
 import { contextSample, firstCallOf, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
@@ -401,6 +401,9 @@ function toolSteps(runner, hook, given) {
           return null;
         }
         if (blocking && event?.tool === 'opencode_session_move') return refuseMove(runner, event);
+        // OpenCode's own session and worktree tools are refused by name, each with the guarded way to do its job.
+        const own = blocking ? ownToolRefusal(event?.tool, event?.info) : null;
+        if (own) return { refusal: own };
         if (blocking) return { refusal: { status: 'unknown', reason: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } };
         runner.unguarded += 1;
         runner.trace('skip', { status: 'unguarded', count: runner.unguarded });

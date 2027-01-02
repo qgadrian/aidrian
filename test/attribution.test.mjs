@@ -447,6 +447,8 @@ test('every attribution refusal names the allowed form and where it goes', (t) =
   for (const [command, cause] of [
     [`git commit -F - <<'EOF'\n${signed}\nEOF`, '`-F -` reads it from standard input'],
     ['git commit -F "$MSG"', 'its -F file is named by a variable or a command substitution'],
+    [`printf '${signed}' > m.txt && git commit -F m.txt`, 'the -F file `m.txt` does not exist yet, as when the same command writes it: write it first, in a command of its own'],
+    ['cd "$X" && git commit -F m.txt', 'its -F file is relative to a folder the rule cannot know'],
     ['git commit -C HEAD', "it reuses another commit's message (-C, -c, --reuse-message, or --reedit-message)"],
     ['git commit', 'it has no -m or -F, so git takes the message from an editor'],
     ['git commit -m "$(printf a)" -m "$(printf b)"', 'more than one -m is a command substitution'],

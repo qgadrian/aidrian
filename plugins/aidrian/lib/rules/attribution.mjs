@@ -292,8 +292,12 @@ function commitMessage(rest, dir, config = []) {
     } else {
       // Joined, not resolved: the filesystem follows a symlink before a `..`, as git opens the operand.
       const file = path.isAbsolute(token.text) ? token.text : dir ? `${dir}/${token.text}` : null;
-      fileText = (file && readText(file)) ?? '';
-      fileUnread = null;
+      const text = file && readText(file);
+      fileText = text ?? '';
+      // The rule reads the file before the command runs, so one the same command writes is not there yet.
+      fileUnread = typeof text === 'string' ? null : file
+        ? `the -F file \`${token.text}\` does not exist yet, as when the same command writes it: write it first, in a command of its own`
+        : 'its -F file is relative to a folder the rule cannot know';
     }
   }
   read.writesNothing ||= dryRun || format !== null || nul;

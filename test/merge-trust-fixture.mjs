@@ -11,7 +11,7 @@ import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { configFromText } from '../plugins/aidrian/lib/config.mjs';
 import { reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
-import { emptyState, FINISHED, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { CAPPED, emptyState, FINISHED, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 
 export const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 // The host and the session a gate case runs as, for every case that is about something other than identity: the suite
@@ -89,7 +89,7 @@ export function repo(t, config = configOf()) {
   const record = (edit, pr = 7) => {
     const state = emptyState(pr, 'acme/notes');
     edit(state);
-    if (FINISHED.has(state.outcome?.status) && !Object.hasOwn(state.outcome, 'settings')) state.outcome.settings = plannedOn(text);
+    if ((FINISHED.has(state.outcome?.status) || CAPPED.has(state.outcome?.status)) && !Object.hasOwn(state.outcome, 'settings')) state.outcome.settings = plannedOn(text);
     writeLocalState(project, state);
   };
   return { root, dir, git, project, record, text, commit };

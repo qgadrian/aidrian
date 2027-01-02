@@ -19,7 +19,7 @@ import { checkReview, reviewErrorsOf, reviewSettings } from '../plugins/aidrian/
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/record.mjs';
-import { emptyState, noteOutcome, readLocalState, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { CAPPED, emptyState, FINISHED, noteOutcome, readLocalState, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { gateVerdicts, isGateRefusal } from '../plugins/aidrian/lib/pr-auto-merge-verdicts.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { recordHumanSignoff, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
@@ -195,13 +195,13 @@ function run(t, r, argv, ghOptions, { asIs = false } = {}) {
 }
 
 const json = (result) => JSON.parse(result.out.join('\n'));
-// The record's finished outcome as the review step would have left it for the forge `ghOptions` describes: planned under
+// The record's decided outcome as the review step would have left it for the forge `ghOptions` describes: planned under
 // the `review` group the base branch commits there (state.mjs noteOutcome `settings`). Every runner here takes it, since
 // a case changes the branches' configs between runs of one record; a case about the settings check passes `asIs`, and
 // the gate then judges the record as it stands.
 function asPlanned(r, ghOptions = {}) {
   const state = readLocalState(r.project, 7, 'acme/notes');
-  if (!state?.outcome?.settings) return;
+  if (!FINISHED.has(state?.outcome?.status) && !CAPPED.has(state?.outcome?.status)) return;
   const base = ghOptions.view?.baseRefName ?? 'main';
   const files = ghOptions.files ?? { 'acme/notes@main:.aidrian/config.json': configText(TEAM) };
   // The default folder's config.json, or the one a pointer file points to.
@@ -2438,11 +2438,11 @@ const CONFIRMS = { name: 'claude-code', capabilities: { mergeGuard: true, judgeD
 // `closing`, when given, is { context, title?, body? }: the pull request's title and body on the forge, and the issue
 // and teams its project run holds it to. `mark`, when given, is the one read of the session's mark that both the run's
 // budget and the closing words come from, in place of `run`.
-function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, unattended = false, head = HEAD, runHost = CONFIRMS, closing = null, mark = null, body = null, trail = {}, view = {}, restFiles } = {}) {
+function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, unattended = false, head = HEAD, runHost = CONFIRMS, closing = null, mark = null, body = null, trail = {}, view = {}, restFiles, asIs = false } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
-  asPlanned(r, { files: { 'acme/notes@main:.aidrian/config.json': config } });
+  if (!asIs) asPlanned(r, { files: { 'acme/notes@main:.aidrian/config.json': config } });
   const { forge, calls } = fakeForge({ files: { 'acme/notes@main:.aidrian/config.json': config }, view: { headRefOid: head, ...view }, restFiles, ...(body === null ? {} : { pullHead: () => ({ head: { sha: head }, body }) }) });
   // The issues the forge links to close at the merge: `closing.linkDuringCommits` is linked while the commits are read.
   const live = { closingIssues: [] };
@@ -2484,6 +2484,24 @@ test('auto-merge falls back to a judge\'s waive at the cap when the round-cap-fi
   const on = waived(t, r);
   assert.equal(on.code, 0, on.result.why);
   assert.deepEqual([on.result.effective, on.result.waived, on.result.substitutes], [true, true, undefined]);
+});
+
+test('a round_limit a judge\'s waiver or full autonomy\'s stand-in lets through stands only under the review settings it was planned under (#257)', (t) => {
+  const r = waiverRepo(t);
+  const stale = plannedUnder({ flows: PAY_FLOW });
+  const moved = `the review of head abcdef1 is \`round_limit\`, and it was planned under other review settings than main holds now (review.flows): ${AGAIN}`;
+  r.record((state) => (capped()(state), state.outcome.settings = stale));
+  logJudge(r);
+  const judged = waived(t, r, { asIs: true });
+  assert.deepEqual([judged.code, judged.result.reason, judged.result.why], [1, 'review', moved], 'a judge\'s waiver');
+  assert.deepEqual([waived(t, r).code], [0], 'the same waiver under the settings main holds');
+  r.record((state) => {
+    capped()(state);
+    state.outcome.settings = stale;
+    state.substitutes = [{ kind: ROUND_CAP_FILED, head: HEAD, issue: 'acme/notes#9', url: 'https://github.com/acme/notes/issues/9', findings: [], comment: 101, by: 't', session: null, at: '2026-11-03T14:50:00.000Z' }];
+  });
+  const filed = waived(t, r, { asIs: true });
+  assert.deepEqual([filed.code, filed.result.reason, filed.result.why], [1, 'review', moved], 'full autonomy\'s stand-in');
 });
 
 test('auto-merge takes round_limit on the head with a judge\'s waive there, the gate on, and the bot\'s pass of that head: waived, exit 0', (t) => {

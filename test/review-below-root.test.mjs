@@ -12,8 +12,7 @@ import { committedConfig, loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { citationProblem } from '../plugins/aidrian/lib/review/flows.mjs';
 import { reviewPrompt, runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
-import { recordSignoff, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { recordPass, recordSignoff, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 
 // A project whose `.aidrian/` folder sits below the repository root, at apps/web/: every path it configures is relative
 // to that folder, so it reviews and guards as a project at the repository root does. Each repository is made with

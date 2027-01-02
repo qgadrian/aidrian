@@ -362,7 +362,7 @@ test('bench: recall per source, and split passes when it finds as much as single
 });
 
 test('an agent slice`s contracts reach the cross pass through attest', async (t) => {
-  const { recordPass } = await import('./attest-fixture.mjs');
+  const { recordPass } = await import('../plugins/aidrian/lib/review/run.mjs');
   const r = repo(t, { split: { sliceLines: 100, parallel: 8, maxSlices: 8 } });
   r.write('.aidrian.local.json', JSON.stringify({ review: { engine: 'self' } }));
   const project = projectAt(r.dir);

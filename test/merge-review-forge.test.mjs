@@ -1550,11 +1550,13 @@ function judgeDispatched(project) {
 function waivedRun(t) {
   const fx = runFixture(t, { local: { handoff: { background: 'on' }, github: { autoMerge: 'on', unattendedWaiver: 'on' } } });
   t.after(() => rmSync(signoffFolder(), { recursive: true, force: true }));
+  const text = JSON.stringify({ ...fx.committed, github: { ...CHECKS, autoMerge: TEAM, unattendedWaiver: { allow: true } } });
   const record = emptyState(7, 'acme/widgets');
   waivedCap(record);
+  // Stopped at the cap under the review settings main commits, as the review step records them.
+  record.outcome.settings = plannedOn(text);
   writeLocalState(fx.project, record);
   judgeDispatched(fx.project);
-  const text = JSON.stringify({ ...fx.committed, github: { ...CHECKS, autoMerge: TEAM, unattendedWaiver: { allow: true } } });
   const run = (mark, over = {}) => {
     const forge = () => ({ ...guardForge(text, trailOf(text, { ...WIDGETS, ...over }))(), change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: 'https://github.com/acme/widgets/pull/7' }) });
     return check(WIDGETS_MERGE, { cwd: fx.dir, env: {}, input: { session_id: 'issue-1' }, viewPr: viewer, unattendedMark: () => mark, waiverForge: forge, trustForge: forge });
@@ -1597,6 +1599,15 @@ test('a session no Human attends merging on a judge`s verdict at the round cap: 
   // A session of a project run is held to the run's budget of waived merges in the guard too: a run whose ledger cannot
   // be read counts nothing, and the verdict does not stand.
   assert.match(run(trailOf(text), { mark: { root: r.dir, project: 'gone', issue: 'WID-1' } }).reason ?? '', /A judge's verdict cannot stand for this head: the ledger of project run gone cannot be read/u);
+});
+
+test('the merge guard holds a waived round limit to the review settings it was planned under, and spends no budget on it (#257)', (t) => {
+  const { fx, run, taken } = waivedRun(t);
+  const record = readLocalState(fx.project, 7, 'acme/widgets');
+  record.outcome.settings = plannedOn(JSON.stringify({ version: 1, review: { flows: { pay: { files: ['src/pay/**'] } } } }));
+  writeLocalState(fx.project, record);
+  assert.match(run({ root: fx.dir, project: 'launch', issue: 'ENG-1' }) ?? '', /the review of head abcdef1 is `round_limit`, and it was planned under other review settings than main holds now \(review\.flows/u);
+  assert.deepEqual(taken(), [], 'a refused merge spends none of the run`s budget');
 });
 
 test('a waived merge a trust check refuses takes nothing from the project run\'s budget; one every check passes takes it once', (t) => {

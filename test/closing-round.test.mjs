@@ -15,8 +15,7 @@ import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { extensionSummary, formatExtensions } from '../plugins/aidrian/lib/report-reviews.mjs';
 import { runSettle } from '../plugins/aidrian/lib/review-gate.mjs';
 import * as extension from '../plugins/aidrian/lib/review/extension.mjs';
-import { recordOverrule } from '../plugins/aidrian/lib/review/run.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { clean, extend, holdsAll, repo, summaryOf } from './review-run-fixture.mjs';
 

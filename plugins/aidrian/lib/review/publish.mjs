@@ -31,7 +31,7 @@ import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { FLOW_ID, NAME } from './config.mjs';
 import { fileAt } from './diff.mjs';
-import { blocks, BODY_ACCEPTED, FINDING_STATES, GROUPS, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, RESTART_HOLDS, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
+import { blocks, BODY_ACCEPTED, FINDING_STATES, GROUPS, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
 import { DEPTHS, ONLY_NON_BEHAVIOUR } from './plan.mjs';
 
 // The words that report a withholding, whatever matched: never the matched text, its pattern, or the list it is on.
@@ -387,7 +387,7 @@ function namesBy(state, names) {
   const pairs = [...(Array.isArray(note.pairs) ? note.pairs : []), ...(Array.isArray(state.invariants?.items) ? state.invariants.items : [])]
     .filter((each) => isObject(each) && fit(each.flow) && fit(each.invariant));
   return {
-    passes: new Set([...entries.map(([id]) => id), ...Object.keys(isObject(state.dispatched) ? state.dispatched : {}).filter((id) => PASS_ID.test(id)), RESTART_HOLDS]),
+    passes: new Set([...entries.map(([id]) => id), ...Object.keys(isObject(state.dispatched) ? state.dispatched : {}).filter((id) => PASS_ID.test(id))]),
     stages: new Set(entries.map(([, entry]) => entry.stage).filter(fit)),
     reviewers: new Set([...entries.map(([, entry]) => entry.reviewer), ...names, ...ENGINE_NAMES].filter(fit)),
     pairs: new Set(pairs.map((each) => JSON.stringify([each.flow, each.invariant]))),
@@ -462,8 +462,8 @@ function withoutLocal(state) {
   }
   for (const note of Object.values(isObject(view?.dispatched) ? view.dispatched : {})) if (isObject(note)) delete note.listed;
   // What stopped the review at the round cap, and the judge's agent id and recording session of each waiver, are this
-  // machine's alone: auto-merge reads them here, never from a posted copy. So are the review settings a finished review
-  // was planned under (state.mjs noteOutcome `settings`), which auto-merge compares with the branches' now.
+  // machine's alone: auto-merge reads them here, never from a posted copy. So are the review settings the step planned
+  // under (state.mjs noteOutcome `settings`), which auto-merge compares with the branches' now.
   if (isObject(view?.outcome)) {
     delete view.outcome.cap;
     delete view.outcome.settings;

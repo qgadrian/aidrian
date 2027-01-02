@@ -10,7 +10,7 @@ import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { filedStands, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { CHECKS, HEAD, OLD, SESSION, TEAM, card, cliForge, repo, trailOf } from './merge-trust-fixture.mjs';
+import { CHECKS, HEAD, OLD, SESSION, TEAM, card, cliForge, plannedOn, repo, trailOf } from './merge-trust-fixture.mjs';
 import { BOT, capped, COMMENT, CONFIRMS, ENTRY, finding, IDS, ISSUE, OPEN, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
 
 // The gate over the fixture's forge, with the follow-up issue and the trail given; `unattended` whether no Human attends.
@@ -88,6 +88,18 @@ test('the gate refuses the stand-in for an open high or security finding, and in
   const held = gate(t, on, r, { text: unbotted, trail: trailOf(unbotted, { comments: [card(), COMMENT] }) });
   assert.equal(held.code, 1);
   assert.match(held.result.why, /no review bot is set/u);
+});
+
+test('the recorded stand-in lets no capped head through that was planned under other review settings than the branches hold now (#257)', (t) => {
+  const r = repo(t, team());
+  const on = optIn(r, true);
+  r.record(capped(OPEN, { entry: ENTRY }));
+  assert.equal(gate(t, on, r).code, 0, 'planned under the settings main holds');
+  const flowed = JSON.stringify({ version: 1, review: { flows: { pay: { files: ['src/pay/**'] } } } });
+  r.record((state) => (capped(OPEN, { entry: ENTRY })(state), state.outcome.settings = plannedOn(flowed)));
+  const stale = gate(t, on, r);
+  assert.deepEqual([stale.code, stale.result.reason], [1, 'review']);
+  assert.match(stale.result.why, /^the review of head abcdef1 is `round_limit`, and it was planned under other review settings than main holds now \(review\.flows, review\.record\): run `aidrian pr review` again/u);
 });
 
 // The merge guard in a session a Human attends, its forge reads through `forge` (the waiver's seam).

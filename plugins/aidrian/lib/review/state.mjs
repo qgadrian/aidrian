@@ -91,16 +91,13 @@ export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 
 // `outcome` is the review step's last return, { status, head, at, reason?, reasons?, depth?, carried_from?, carried_base?, settings? }, which the
 // merge guard reads (lib/rules/github/merge-review.mjs). `reasons` and `depth`, on a `none_needed` alone, are its plan's, which
-// `aidrian pr auto-merge` reads (lib/pr-auto-merge.mjs reviewProblem). `settings`, on a `received` or `none_needed`, is
-// { branch, digest, keys }: the base branch whose `review` group the step planned under, as this checkout had it
-// (in-force.mjs baseReviewAt), and that group's digest, whole and per key (review/config.mjs reviewSettings); a carried
-// review's is the group its carry was checked under, which is the one the review it carries was judged under. The
-// gate and the merge guard's unattended route refuse when it is missing, or differs from the default branch's or the
-// base's now (pr-auto-merge.mjs settingsProblem); the posted copy drops it. `settingsSeen`, { branch, digest, at }, is
-// the base branch and the digest of its group the record's pass results were judged under, `digest` null when the
-// base's settings could not be read, and when a step first planned under them: a step that finds others restarts the
-// review (review/run.mjs restartReview), and `restart`, { generation, at }, counts the restarts and says when the last
-// one was. `carried_from` is the head whose `received` review a clean
+// `aidrian pr auto-merge` reads (lib/pr-auto-merge.mjs reviewProblem). `settings`, on every outcome the review step
+// writes once it read the base, is { branch, digest, keys }: the base branch whose `review` group the step planned under,
+// as this checkout had it (in-force.mjs baseReviewAt), and that group's digest, whole and per key (review/config.mjs
+// reviewSettings); a carried review's is the group its carry was checked under. The gate and the merge guard's unattended
+// route refuse a `received`, `none_needed`, or `round_limit` whose settings are missing, or differ from the default
+// branch's or the base's now (pr-auto-merge.mjs plannedProblem); a step that finds others starts a new record
+// (plannedElsewhere, startOver); the posted copy drops them. `carried_from` is the head whose `received` review a clean
 // merge from the base branch carried to `head` (lib/review/run.mjs), and `carried_base` the base commit it merged in;
 // the summary comment shows both under **Carried review** (carriedLines). `remerge` is { head, from }: the merge head
 // whose review covers only what the merge itself changed, and the reviewed head it builds on. `pending` holds the
@@ -123,12 +120,9 @@ export const emptyState = (pr, repo) => ({ version: 1, revision: 0, pr, repo, ro
 
 // The review step's statuses after which nothing is left to review on that head.
 export const FINISHED = new Set(['received', 'none_needed']);
-// A finished outcome's `settings`: the branch its review settings were read from, and their digest (review/config.mjs
+// An outcome's `settings`: the branch its review settings were read from, and their digest (review/config.mjs
 // reviewSettings), whole and by key.
 const HEX64 = /^[0-9a-f]{64}$/u;
-// The restart generation of `state` (`restart`, review/run.mjs restartReview), 0 on a record no restart touched: what
-// a dispatch of an agent pass prints in its record command, and its attest must answer (record.mjs generationAnswered).
-export const generationOf = (state) => (Number.isSafeInteger(state?.restart?.generation) && state.restart.generation > 0 ? state.restart.generation : 0);
 export const isSettings = (settings) => isObject(settings) && typeof settings.branch === 'string' && settings.branch !== '' && typeof settings.digest === 'string' && HEX64.test(settings.digest)
   && isObject(settings.keys) && Object.values(settings.keys).every((each) => typeof each === 'string' && HEX64.test(each));
 // The review step's statuses on a head where the review is stopped at its round limit and nothing runs: the cap's check
@@ -173,13 +167,35 @@ export function noteOutcome(state, { status, head, reason, carried_from, carried
   // A round_limit, and a check at the cap waiting for its judge, keep what stopped it (review/run.mjs capCause), this
   // machine's alone: the posted copy drops it.
   const cause = CAPPED.has(status) && isObject(cap) ? { cap } : {};
-  // A finished review keeps the review settings it was planned under (review/run.mjs plannedSettings), this machine's
-  // alone as well: `aidrian pr auto-merge` compares them with the branches' now (pr-auto-merge.mjs settingsProblem).
-  const planned = FINISHED.has(status) && isSettings(settings) ? { settings: { branch: settings.branch, digest: settings.digest, keys: { ...settings.keys } } } : {};
+  // The review settings the step planned under (step.mjs prepareStep `settings`), this machine's alone as well:
+  // `aidrian pr auto-merge` compares them with the branches' now (pr-auto-merge.mjs plannedProblem).
+  const planned = isSettings(settings) ? { settings: { branch: settings.branch, digest: settings.digest, keys: { ...settings.keys } } } : {};
   state.outcome = { status, head, at: new Date().toISOString(), ...(reason ? { reason: clip(reason) } : {}), ...reasons, ...carried, ...cause, ...planned };
   // A carried outcome ran no review, so it answers none: a review owed on the merge head stays owed.
   if (FINISHED.has(status) && typeof carried_from !== 'string') answerPending(state, 'review', { head, by: status, isAncestor, repo });
   return state;
+}
+
+// Whether the review step, planning under `now` (step.mjs prepareStep `settings`, null when the base has no config it
+// can read), must start a new record over one whose last outcome is `outcome`: the outcome names other settings, or it
+// is decided (FINISHED, CAPPED) and names none, as one written before they were recorded or copied from a posted record.
+// Nothing judged under settings other than the ones in force is reused, carried, or certified.
+export function plannedElsewhere(outcome, now) {
+  if (!isObject(outcome) || !now) return false;
+  if (!Object.hasOwn(outcome, 'settings')) return FINISHED.has(outcome.status) || CAPPED.has(outcome.status);
+  return outcome.settings?.branch !== now.branch || outcome.settings?.digest !== now.digest;
+}
+
+// `state`, in place, as a review that started over: an empty record (emptyState), so its next round is another first
+// round, which reconciliation never merges with the old review's (record-merge.mjs sameReview). It keeps what no review
+// may lose: the revision, so its next write is the newer record; the id counter, so no id is minted twice; the owed
+// entries; and full autonomy's stand-ins and judges' briefs (keepStandIns). Not the Human's holds nor any other entry.
+export function startOver(state) {
+  const fresh = { ...emptyState(state.pr, state.repo), revision: state.revision ?? 0, pending: pendingOf(state) };
+  if (Number.isSafeInteger(state.idCounter)) fresh.idCounter = state.idCounter;
+  keepStandIns(fresh, state);
+  for (const key of Object.keys(state)) delete state[key];
+  return Object.assign(state, fresh);
 }
 
 // The reviews still owed on `state`: its pending entries not answered, a request sent included.

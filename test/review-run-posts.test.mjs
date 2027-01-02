@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { stateDir } from '../plugins/aidrian/lib/project.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { closingRange, findingsFile, shellQuote } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { listedTo, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { emptyState, readLocalState, recordFile, stateFromComment, summaryBody, summaryHeader, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -1194,11 +1194,11 @@ test('replies: false, the local file`s inline false, and review.record "local" p
   kept.r.git('add', '-A');
   kept.r.git('commit', '-q', '-m', 'record local');
   kept.r.git('switch', '-q', 'feat');
-  // main changed its review settings there: the step restarts the review first (run.mjs settingsRestart).
-  assert.equal((await kept.r.step({ exec: clean })).status, 'incomplete');
   for (const { r, posts } of [off, local, kept]) {
     const second = await r.step({ exec: clean });
-    assert.equal(readLocalState(r.project, 7).index['R1-1'].state, 'not_reported', `the finding closed: ${second.status} ${second.reason ?? ''}`);
+    // main's change to review.record is a change to its review group, so that record started over and holds no finding.
+    if (r === kept.r) assert.equal(readLocalState(r.project, 7).index?.['R1-1'], undefined, 'the record started over');
+    else assert.equal(readLocalState(r.project, 7).index['R1-1'].state, 'not_reported', `the finding closed: ${second.status} ${second.reason ?? ''}`);
     assert.equal(second.replies, undefined);
     assert.ok(!['viewer', 'findingThreads', 'replyToReviewComment', 'resolveThread'].some((name) => posts.calls.includes(name)), posts.calls.join(','));
   }

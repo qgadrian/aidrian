@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { resolveEngine } from '../plugins/aidrian/lib/review/reviewers.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { confinedSession } from '../plugins/aidrian/lib/review/step.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';

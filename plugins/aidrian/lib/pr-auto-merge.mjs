@@ -33,11 +33,12 @@
 //      issue, is not seen.
 //   7. review: nobody's latest review requests changes, and this machine's review record (lib/review/state.mjs), scoped
 //      to the pull request's repository, holds the outcome `received` on exactly the pull request's current head,
-//      and nothing is owed. A `received` or `none_needed` counts only under the review settings it was planned under
-//      (settingsProblem): the outcome's `settings`, which the review step records (review/run.mjs plannedSettings), name
-//      the pull request's base, and their digest is that of the `review` group both the default branch and the base
-//      commit now, as the policies above read them; a record with none, another base, a group that differs, a config
-//      that does not parse, or an error in either branch's `review` group is off, naming the keys. A waiver above low through an accepted residual, on any pass record, keeps it off too, also
+//      and nothing is owed. A `received` or `none_needed`, and a `round_limit` a waiver or stand-in below lets through,
+//      counts only under the review settings it was planned under (plannedProblem, settingsProblem): the outcome's
+//      `settings`, which the review step records (review/step.mjs prepareStep), name the pull request's base, and their
+//      digest is that of the `review` group both the default branch and the base commit now, as the policies above read
+//      them; a record with none, another base, a group that differs, a config that does not parse, or an error in either
+//      branch's `review` group is off, naming the keys. A waiver above low through an accepted residual, on any pass record, keeps it off too, also
 //      after the waiver ends, until a listing holds the finding as fixed, or until the body no longer lists it and a pass
 //      of exactly the head carries it as ended, having weighed it again (settled.mjs heldWaiver, bodyAccepts): the gate then
 //      reads the body through the forge, at the head, once. So does a fix_now finding above low that a residual line of the
@@ -148,7 +149,7 @@ import path from 'node:path';
 import { configFromText, DEFAULTS, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { hostGuardReceipt, writesGuardReceipt } from './guard-receipt.mjs';
-import { resolvedPath, shownPath } from './fs.mjs';
+import { isObject, resolvedPath, shownPath } from './fs.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { grantUntil, mergeConsent } from './merge-consent.mjs';
@@ -167,7 +168,7 @@ import { provesSession, readUnattendedMark, UNPROVABLE_HOLD } from './unattended
 import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { countedFor, humanMerge } from './review/settled-bot.mjs';
-import { foreignRecordWhy, isSettings, owed, sameCommit, withOwnRecords } from './review/state.mjs';
+import { CAPPED, FINISHED, foreignRecordWhy, isSettings, owed, sameCommit, withOwnRecords } from './review/state.mjs';
 import { reviewErrorsOf, reviewSettings } from './review/config.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
@@ -935,8 +936,7 @@ function requestedChanges({ reviewDecision, latestReviews }) {
 
 // Why the review keeps auto-merge off, or null when the record holds a `received` review of exactly `head` and nothing is
 // owed, or a `none_needed` one that pr-auto-merge-docs.mjs noneNeededProblems lets stand, by `unreviewed`: { files, prefix,
-// review, errors, lists, listErrors, settings }. With `settings`, { policies, base }, either is held to the review
-// settings it was planned under (settingsProblem).
+// review, errors, lists, listErrors }.
 // A finding above low that an accepted residual waived is the author's word on a reviewer's finding, so the merge waits
 // for the Human, whatever the review's outcome, and after the waiver ends, until a listing holds the finding as fixed, or,
 // with `accepts` (settled.mjs bodyAccepts over the pull request's body at `head`), until the body no longer lists it and a
@@ -1020,15 +1020,21 @@ function* outcomeProblems(state, head, unreviewed) {
   if (problem) return yield problem;
   const { outcome } = state;
   const status = `the review of head ${head.slice(0, 7)} is \`${outcome.status}\``;
-  if (outcome.status !== 'received' && outcome.status !== 'none_needed') return yield status;
-  // A none_needed the Human must take is named first: no review run again lets it through.
   if (outcome.status === 'none_needed') for (const why of noneNeededProblems(outcome, unreviewed)) yield `${status}, and ${why}, so the merge waits for the Human`;
-  // Given by every caller that judges a merge: the gate's and the merge guard's. Left out, only by a reader that judges
-  // the record alone, no settings are compared.
-  if (unreviewed.settings !== undefined) {
-    const planned = settingsProblem(outcome, unreviewed.settings);
-    if (planned) yield `${status}, and ${planned}`;
-  }
+  else if (outcome.status !== 'received') yield status;
+}
+
+// Why the review on record for `head` may not stand for a merge, having been planned under other review settings than
+// the branches hold now (settingsProblem), or null. It judges every outcome that can let a merge through: `received`,
+// `none_needed`, and `round_limit` (or `extension_check`), which a judge's waiver or full autonomy's stand-in lets
+// through; any other outcome, or one of another head, is reviewProblem's to refuse. `settings` is { policies, base }.
+// Both merge authorities call it once their review judgement passed: the gate (gateVerdict) and the merge guard's
+// unattended route (merge-review.mjs unattendedProblem).
+export function plannedProblem(state, head, settings) {
+  const outcome = state?.outcome;
+  if (!isObject(outcome) || !sameCommit(outcome.head, head) || !(FINISHED.has(outcome.status) || CAPPED.has(outcome.status))) return null;
+  const planned = settingsProblem(outcome, settings);
+  return planned ? `the review of head ${head.slice(0, 7)} is \`${outcome.status}\`, and ${planned}` : null;
 }
 
 const REVIEW_AGAIN = 'run `aidrian pr review` again, which plans the review under the settings the branches hold now';
@@ -1624,8 +1630,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     return state;
   };
   const foreignRecord = (state) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null);
-  // `settings`: the branches' review settings a finished review must have been planned under (settingsProblem).
-  const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository, settings: { policies, base: pr.base } });
+  const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository });
   // Why the review bot's answer on record for the head leaves the merge to the Human (review/settled-bot.mjs), or null;
   // `settled` is undefined until the record is read for it.
   const settledLine = (state) => (state ? humanMerge(countedFor(state, pr.head)) : null);
@@ -1856,6 +1861,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why })}`;
         }
       }
+      // Once the review stands, a round limit a judge's waiver or a stand-in let through included: it stands only under
+      // the review settings it was planned under, the ones both branches hold now (plannedProblem).
+      if (!outsider && !problem) problem = plannedProblem(state, pr.head, { policies, base: pr.base });
       // Product feedback, for every merge this gate judges, on the pull request as it viewed it, with the files the paths
       // check judged, so a rename counts by its two paths (pr-product-feedback.mjs
       // feedbackOwed). A read that fails is an error a project run retries, not owed feedback it parks.

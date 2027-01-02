@@ -15,7 +15,7 @@ import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
 import { fromProject, fromProjectsProblem, fromProjectsProblems, isPluginTarget, policyLinkProblem, projectHash } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { mergeQueueProblem, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
-import { emptyState, FINISHED, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { CAPPED, emptyState, FINISHED, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { guardWaiver } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { check as checkAt, checkMcp, judgeMerge, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { lexCommand, readInvocation, sourceOf } from '../plugins/aidrian/lib/shell-lex.mjs';
@@ -122,7 +122,7 @@ function fixture(t, { team = teamOf() } = {}) {
   const bRecord = (edit, { repo = 'acme/notes', spelled = repo } = {}) => {
     const state = emptyState(7, repo);
     edit(state);
-    if (FINISHED.has(state.outcome?.status) && !Object.hasOwn(state.outcome, 'settings')) state.outcome.settings = plannedOn(JSON.stringify(team));
+    if ((FINISHED.has(state.outcome?.status) || CAPPED.has(state.outcome?.status)) && !Object.hasOwn(state.outcome, 'settings')) state.outcome.settings = plannedOn(JSON.stringify(team));
     const folder = repositoryStateDir('github.com', spelled);
     folders.push(folder);
     const file = recordFile(foreignRecords(folder, repo), 7, repo);

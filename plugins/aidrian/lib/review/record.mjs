@@ -15,7 +15,7 @@ import { recordHumanSignoff, signoffCompanion } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
 import * as quota from './quota.mjs';
 import { countedFor } from './settled-bot.mjs';
-import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, generationOf, SHA_FULL, unchangedReview, writeLocalState } from './state.mjs';
+import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, SHA_FULL, unchangedReview, writeLocalState } from './state.mjs';
 
 // The record to change, as readRecord gives it: the newer of this machine's and the one in the pull request's
 // comments (`remote`, as remoteState read them), so a write never builds on a stale copy. A held comment newer than
@@ -73,14 +73,12 @@ export function remoteState(repo, pr, forge = forgeFor(undefined), config = null
 // fixed, ends one (lib/review/settled.mjs). A finding that holds the merge for the Human stays in `carried` too
 // (findings.mjs recordFindings), until a listing as fixed by its id releases it, or is refused whole (holds.mjs).
 // The read and the write share one call's git facts (lib/git.mjs withGitFacts): each folder's roots, prefix, and remotes.
-// `generation` is the restart generation the pass's dispatch printed (generationAnswered).
 export function recordPass(project, args) {
   return withGitFacts(() => writePass(project, args));
 }
 
-function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, accepted = 0, verdictsText = null, findingsText = null, remote = null, reading = undefined, generation = null }) {
+function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, accepted = 0, verdictsText = null, findingsText = null, remote = null, reading = undefined }) {
   const state = current(project, pr, repo, remote, reading);
-  generationAnswered(state, pass, pr, generation);
   const support = completedRulingSupport(state);
   const unmoved = support.size ? completedDecisionUnmoved(state) : () => {};
   // The record's round count, as the step reads an exec reviewer's findings (stages.mjs): a quiet push keeps it. A head
@@ -132,28 +130,8 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
     plan: notedPlan(state), stage: note?.stage ?? null, range: closingRange(project.root, base), released,
   });
   reopenOutcome(state, support);
-  writeLocalState(project, state, {
-    repo,
-    decide: (...args) => {
-      // A step that restarted this machine's record while this command ran (run.mjs restartReview) voided what this
-      // result answers: it is written nowhere. The record the command first read of this machine's is the one to compare,
-      // never the one it chose, which may be another machine's newer copy.
-      if (generationOf(args[2]?.disk) !== generationOf(args[2]?.read)) throw new Error(restartedMessage(pass, pr));
-      reopenOutcome(state, support);
-      unmoved(...args);
-    },
-  });
+  writeLocalState(project, state, { repo, decide: (...args) => { reopenOutcome(state, support); unmoved(...args); } });
   return recorded;
-}
-
-const restartedMessage = (pass, pr) => `pass ${pass} was dispatched before the review last restarted, when the base branch changed its review settings, so this result counts for nothing and nothing was recorded. Run \`aidrian pr review ${pr}\`, and record the pass with the command its new dispatch prints`;
-
-// Refuses the attest of pass `pass` unless `generation`, the restart generation its dispatch printed in its record
-// command (dispatch.mjs dispatchFor `--generation`), is the one of `state`, the record the command chose
-// (state.mjs generationOf). An attest with none answers generation 0, a record no restart touched: after a restart it is
-// refused, as one an older release dispatched, since what it answers was voided.
-function generationAnswered(state, pass, pr, generation) {
-  if ((generation ?? 0) !== generationOf(state)) throw new Error(restartedMessage(pass, pr));
 }
 
 // Independent passes can be merged and rechecked against the opening support. A different completion or plan
@@ -182,14 +160,14 @@ function reopenOutcome(state, support) {
   const holding = ids.filter((id) => passes[id]?.open > 0);
   if (holding.length) {
     const reason = `${holding.join(', ')} ${holding.length === 1 ? 'holds a finding' : 'hold findings'} that block${holding.length === 1 ? 's' : ''}, recorded after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
-    noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
+    noteOutcome(state, { status: 'incomplete', head: outcome.head, reason, settings: outcome.settings });
     return;
   }
   for (const id of ids) {
     for (const verdict of listOf(passes[id]?.verdicts)) {
       if (verdict?.verdict !== 'violated' || completedRulingAnswers(state, { head: outcome.head, flow: verdict.flow, invariant: verdict.invariant }, support)) continue;
       const reason = `${id} reports flow ${verdict.flow}, invariant ${verdict.invariant} violated after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
-      noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
+      noteOutcome(state, { status: 'incomplete', head: outcome.head, reason, settings: outcome.settings });
       return;
     }
   }

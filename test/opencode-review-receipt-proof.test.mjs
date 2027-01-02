@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { repo } from './review-run-fixture.mjs';
 import { recordsFolder, stateDir } from '../plugins/aidrian/lib/project.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { blocking, config, passFor, completed, received, verifyStale } from '../scripts/opencode-review-receipt-proof.mjs';
 
 test('only the planned reviewer and original head can close the local pass', async t => {

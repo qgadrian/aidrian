@@ -10,10 +10,10 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { baseMergeOf, cleanBaseMerge, isMergeCommit, parents, remergeDiff } from '../plugins/aidrian/lib/review/diff.mjs';
+import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
 import { passInput } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { baseMergedBrief, flowBaseBrief, QUOTED_NAMES, reviewPrompt } from '../plugins/aidrian/lib/review/reviewers.mjs';
-import { plannedSettings, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { recordPass, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import { emptyState, noteOutcome, readLocalState, stateFromComment, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
@@ -82,17 +82,6 @@ function repo(t, { baseConfig = { version: 1 }, baseFiles = {}, feature = { 'src
 const recorder = () => {
   const inputs = [];
   return { inputs, exec: async (_reviewer, input) => (inputs.push(input), { status: 'done', findings: [], verdicts: [], dropped: [] }) };
-};
-
-// The step after main changed its review settings (#257): it launches no reviewer and restarts the review, so the next
-// step reviews the whole change with no result, carry, or merge scope from a review judged under the old settings.
-const restarts = async (r, seen = recorder()) => {
-  const before = seen.inputs.length;
-  const result = await r.step({ exec: seen.exec });
-  assert.deepEqual([result.status, result.retry_recommended, seen.inputs.length], ['incomplete', true, before], 'the step restarts the review, with no reviewer');
-  assert.match(result.reason, /holds other review settings than the ones this review was planned under/u);
-  assert.notEqual(r.guard(result.head), null, 'and the merge guard refuses its head meanwhile');
-  return result;
 };
 
 const CONFLICT = { 'src/app.js': 'export const app = 9;\n', 'src/lib.js': 'export const lib = 1;\n' };
@@ -331,12 +320,12 @@ test('a clean merge that brings in a new flow over the change reviews the merge 
   const merge = r.mergeMain({ '.aidrian/config.json': JSON.stringify({ version: 1, review: { flows: { app: { files: ['src/**'] } } } }) });
   assert.equal(cleanBaseMerge(r.dir, merge, { priorHead: r.first, base: 'main' }), true, 'git resolved nothing');
   const seen = recorder();
-  await restarts(r, seen);
   const result = await r.step({ exec: seen.exec });
   assert.deepEqual([result.status, result.carried_from], ['dispatch', undefined], 'the reviewed head was never judged against the flow');
   assert.ok(result.plan.flows.includes('app'), JSON.stringify(result.plan.flows));
   assert.ok(result.dispatch.some((pass) => (pass.flows ?? []).some((flow) => flow.id === 'app')), 'the flow pass is dispatched');
-  assert.ok(seen.inputs.every((input) => input.context === 'full' && input.remerge === undefined), 'over the whole change, with no merge scope');
+  // main changed its review group, so the step started the record over: a new review, on another first round.
+  assert.equal(readLocalState(r.project(), 7).rounds.length, 1, 'reviewed as a new review');
   assert.notEqual(r.guard(merge), null, 'the merge guard refuses the merge head until its review finishes');
   const again = await r.step({ exec: seen.exec });
   assert.deepEqual([again.status, again.carried_from], ['dispatch', undefined], 'a later step on the merge head reviews it whole too');
@@ -356,12 +345,11 @@ test('a clean merge carries no review once main, after the merged commit, adds a
   assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
   const merge = r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
   advanceMain(r, NEW_FLOW);
-  const seen = recorder();
-  await restarts(r, seen);
-  const result = await r.step({ exec: seen.exec });
+  const result = await r.step({ exec: recorder().exec });
   assert.deepEqual([result.status, result.head, result.carried_from], ['dispatch', merge, undefined], 'the reviewed head was never judged under the flow main has now');
   assert.ok(result.plan.flows.includes('app'), JSON.stringify(result.plan.flows));
-  assert.ok(seen.inputs.every((input) => input.context === 'full' && input.remerge === undefined), 'over the whole change, with no merge scope');
+  // main changed its review group, so the step started the record over: a new review, on another first round.
+  assert.equal(readLocalState(r.project(), 7).rounds.length, 1, 'reviewed as a new review');
 });
 
 test('a carried head is reviewed whole on a later call once main adds a flow after the merged commit', async (t) => {
@@ -371,7 +359,6 @@ test('a carried head is reviewed whole on a later call once main adds a flow aft
   const carried = await r.step({ exec: recorder().exec });
   assert.deepEqual([carried.status, carried.carried_from], ['received', r.first]);
   advanceMain(r, NEW_FLOW);
-  await restarts(r);
   const again = await r.step({ exec: recorder().exec });
   assert.deepEqual([again.status, again.carried_from], ['dispatch', undefined], 'the carried review does not hold under the new flow');
   assert.notEqual(r.guard(carried.head), null, 'the merge guard refuses the head until its review under the flow finishes');
@@ -383,7 +370,6 @@ test('a resolved merge is reviewed whole, not by its resolution alone, once main
   r.mergeMain(CONFLICT, RESOLVED);
   advanceMain(r, { '.aidrian/config.json': JSON.stringify({ version: 1, review: { rules: [{ when: { lines: { over: 1 } }, depth: 'single' }] } }) });
   const seen = recorder();
-  await restarts(r, seen);
   const result = await r.step({ exec: seen.exec });
   assert.equal(result.status, 'received');
   assert.deepEqual([seen.inputs[0].remerge, seen.inputs[0].files], [undefined, null], 'no remerge scope: the pass reads the whole change');
@@ -395,7 +381,6 @@ test('a merge that brings in a resolution and a new review rule reviews the whol
   await r.step({ exec: recorder().exec });
   const merge = r.mergeMain({ ...CONFLICT, '.aidrian/config.json': JSON.stringify({ version: 1, review: { rules: [{ when: { lines: { over: 1 } }, depth: 'single' }] } }) }, RESOLVED);
   const seen = recorder();
-  await restarts(r, seen);
   const result = await r.step({ exec: seen.exec });
   assert.equal(result.status, 'received');
   assert.deepEqual([seen.inputs[0].remerge, seen.inputs[0].files], [undefined, null], 'no remerge scope: the pass reads the whole change');
@@ -409,9 +394,9 @@ test('a clean merge that edits a flow\'s invariants doc reviews the merge head; 
   const reviewed = (t) => {
     const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'docs/flows/app.md': doc } });
     // The flow's agent pass has no result yet: the record says the head was reviewed, as a received outcome, under the
-    // review settings main holds, as the step that recorded it kept them (run.mjs settingsRestart).
-    // process-proof: the settings are read from main's real tip commit, as the step reads the base it plans under.
-    writeLocalState(r.project(), { ...noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: r.first }), settingsSeen: { ...plannedSettings(r.project(), r.git('rev-parse', 'main'), 'main'), at: '2026-11-03T14:00:00.000Z' } });
+    // review settings main commits, as the step records them.
+    const settings = { branch: 'main', ...reviewSettings(checkReview({ flows }, '.aidrian/config.json', [])) };
+    writeLocalState(r.project(), noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: r.first, settings }));
     return r;
   };
   const docs = reviewed(t);
@@ -837,7 +822,6 @@ test('a file-scoped pass reuses no earlier result across a base merge that chang
   // A rule that changes no pass of this plan: only the review's rules moved, and docs/guide.md is untouched since.
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n', '.aidrian/config.json': JSON.stringify({ version: 1, review: { ...review, rules: [{ when: { lines: { over: 100000 } }, depth: 'split' }] } }) });
   const seen = recorder();
-  await restarts(r, seen);
   await r.step({ exec: seen.exec });
   const lint = seen.inputs.find(isLint);
   assert.ok(lint, `the lint pass runs again: its earlier result was judged without main's new rule (${JSON.stringify(seen.inputs.map((input) => input.files))})`);
@@ -964,7 +948,6 @@ test('after fix_required, a merge from a base that changed how the project is re
   // A rule that changes no pass of this plan: only the review's rules moved, not what runs.
   r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n', '.aidrian/config.json': JSON.stringify({ version: 1, review: { rules: [{ when: { lines: { over: 100000 } }, depth: 'split' }] } }) });
   const seen = recorder();
-  await restarts(r, seen);
   await r.step({ exec: seen.exec });
   const [input] = seen.inputs;
   assert.deepEqual([input.base, input.context, input.files, input.baseMerged], [r.git('rev-parse', 'main'), 'full', null, undefined], 'the earlier head was reviewed without main\'s new rule');
@@ -1013,8 +996,10 @@ test('a carried outcome answers no owed review: a gate review dispatched for the
 test('a resolved merge with a flow points the flow brief at the remerge diff, and an agent pass is briefed on it', async (t) => {
   const r = repo(t, { baseConfig: { version: 1, review: { flows: { app: { files: ['src/**'] } } } } });
   await r.step({ exec: recorder().exec });
-  // The flow has no invariants doc, so the first step does not finish: the record says it did, as a reviewed head.
-  writeLocalState(r.project(), noteOutcome(readLocalState(r.project(), 7), { status: 'received', head: r.first }));
+  // The flow has no invariants doc, so the first step does not finish: the record says it did, as a reviewed head,
+  // under the review settings that step planned under.
+  const first = readLocalState(r.project(), 7);
+  writeLocalState(r.project(), noteOutcome(first, { status: 'received', head: r.first, settings: first.outcome.settings }));
   const merge = r.mergeMain(CONFLICT, RESOLVED);
   const result = await r.step({ exec: recorder().exec });
   assert.equal(result.status, 'dispatch');

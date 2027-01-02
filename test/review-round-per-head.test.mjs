@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { reviewedBefore } from '../plugins/aidrian/lib/review/dispatch.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { clean, found, repo } from './review-run-fixture.mjs';

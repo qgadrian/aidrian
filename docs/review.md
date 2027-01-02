@@ -1167,8 +1167,7 @@ A project adds its own in `review.reviewers`:
   and returns `incomplete` with `checkout_head`, the head to check out, and `retry_recommended: true`; when the hold
   would refuse that head, it returns `retry_recommended: false` with the hold's reason and no `checkout_head`.
 - `agent`: the command cannot start an agent, so it returns `dispatch` and the skill runs it and records the result with
-  `aidrian pr attest <PR> --pass <id> --head <sha> --reviewer <who> --findings-file <the file the step's record names> --generation <n> --verdicts -`,
-  where `--generation` is the record's restart generation the pass was dispatched in ([Merge trust](#merge-trust)), its
+  `aidrian pr attest <PR> --pass <id> --head <sha> --reviewer <who> --findings-file <the file the step's record names> --verdicts -`, its
   findings one by one in the file, which the dispatching session writes from the `findings` array of the agent's final
   JSON (the agent writes no file), and which the step names under the state folder, outside every checkout, so their text is
   never committed: the pass id with every character but a letter, digit, `.`, `_`, or `-` as `-`, its first 100
@@ -2189,16 +2188,14 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
 
 - **Outcome.** Every return of the step writes its status to this machine's record as `outcome`: `{ status, head, at,
   reason, reasons, depth, carried_from, carried_base, settings }`, where `reasons` and `depth`, set only on a `none_needed`, are its
-  plan's, which [auto-merge](config.md#when-it-is-on) reads. `settings`, set only on a `received` or `none_needed`, is
-  `{ branch, digest, keys }`: the base branch the step planned under and the SHA-256 digest of that branch's `review`
-  group at the tip this checkout had fetched, whole and per key, each object hashed with its keys sorted. It is the
-  base's group, not the one in force with the head's additions, which are reviewed as the head's; a carried review's is
-  the group its carry was checked under, which is the one the review it carries was judged under, since a step that
-  finds other settings restarts the review instead ([Merge trust](#merge-trust)). `settingsSeen`, beside the outcome, is
-  `{ branch, digest, at }`: the settings the record's results were judged under, `digest` null when the base's could
-  not be read; `restart`, `{ generation, at }`, counts the restarts and says when the last one was.
-  Auto-merge and the merge guard's unattended route refuse the outcome when it
-  has none, or when it differs from what the default branch or the base commit on GitHub now ([Merge trust](#merge-trust)).
+  plan's, which [auto-merge](config.md#when-it-is-on) reads. `settings`, set on every outcome the step writes once it read
+  the base, is `{ branch, digest, keys }`: the base branch the step planned under and the SHA-256 digest of that branch's
+  `review` group at the tip this checkout had fetched, whole and per key, each object hashed with its keys sorted. It is
+  the base's group, not the one in force with the head's additions, which are reviewed as the head's; a carried review's
+  is the group its carry was checked under. Auto-merge and the merge guard's unattended route refuse a `received`,
+  `none_needed`, or `round_limit` when it has none, or when it differs from what the default branch or the base commit
+  on GitHub now, and the review step starts the record over when it differs from what the base holds
+  ([Merge trust](#merge-trust)).
   It stays on this machine: the posted copy drops it. `carried_from` and `carried_base` are set only on a `received` that a
   [clean merge from the base branch](#rounds) carried, or a `round_limit` that a
   catch-up at the round cap carried, and name the head that was reviewed and the base commit merged
@@ -2346,43 +2343,25 @@ Neither a missing answer nor a clean review stands in for `clear`.
 
 ### Merge trust
 
-A finished review counts for a merge no Human asks for only under the review settings it was planned under: the
-outcome's `settings` ([The record](#the-record)) must name the pull request's base, and its digest must equal the
-digest of the `review` group both the default branch and the base commit on GitHub now. A flow, a rule, a reviewer, or
-any other `review` key added or changed on either branch since, a feature base whose group is not the default branch's,
-a record with no `settings`, as one written before they were recorded, a branch config.json that does not parse, and
-an error in either branch's `review` group, which leaves an entry out of what is hashed, each refuse, naming the keys
-that differ, until `aidrian pr review` runs again. A feature base and a default branch whose groups differ refuse
-until they agree, since a review run again plans under the base's group alone; the refusal says so, before any reason
-the record gives. An error is the `review` group's own when the checker that reads the group reported it, whatever
-its words. A review run again plans under the settings in force and keeps no evidence gathered under others: the
-record keeps `settingsSeen`, `{ branch, digest, at }`, the base branch and digest its results were judged under, and a
-step whose base holds others, whose base's settings it cannot read, such as a config.json that does not parse, or that
-finds none on a record a step reviewed on, restarts the review. It returns `incomplete` with `retry_recommended` before
-any reviewer runs, or in place of the carry or other end it reached, and starts a new restart generation, `restart`,
-`{ generation, at }`. The restart voids every piece of review evidence the record holds: each pass result with its
-findings and carried rulings, the dispatch notes, the merge head to carry from, the bot request, the visual captures
-and their manifest, whose folder it deletes, and the quota stops with their choices and stage sign-offs. So the next
-step reviews the whole change under the new settings, reuses no result and anchors no delta, a reviewer redefined
-under the same pass id or name included, and no clean merge carries a review judged under the old ones. Settings the
-step cannot read are settings of unknown provenance, `digest` null: a review under them records no `settings` on its
-outcome, so the gate refuses it, and the step that reads the base again restarts, so nothing judged meanwhile is
-reused. What a restart keeps of the passes is what holds the merge for the Human, in one record under the id
-`restart+holds`, which no plan's pass can have: every waiver above `low` through an accepted residual that still holds
-(`heldWaiver`), marked ended, so none a listing as fixed already discharged comes back, it settles nothing, the next
-pass input offers it to weigh again, and it holds until the review of the current head weighed it again and the body no
-longer lists it, as on any head; and every finding the disposition table or the late-round rule accepted that only the
-Human lets merge, and every `fix_now` a residual line of the body accepted that holds for the Human. No attest releases
-a hold only that record keeps, so such a hold waits for the Human. The rounds, the finding index, the owed reviews, and
-the words of the Human and the judges recorded outside the passes stay. Each piece of evidence recorded later answers
-the current generation alone: an agent pass's dispatch prints `--generation <n>` in its record command, and
-`aidrian pr attest` refuses a generation that is not the one of the record it chose, whether this machine's or another
-machine's newer copy, an attest with none after a restart, as one an older release dispatched, and a write after a step
-on this machine restarted the review while the command ran. A retarget to a base with the same settings restarts too,
-since the settings are the base branch's. A bot answer counts only when it came after the last restart: the wait reads
-no trigger or answer before `restart.at`, so it asks the bot again. A record no step reviewed on yet, such as a new pull
-request's or one an attest wrote first, takes the settings and restarts nothing. `aidrian pr auto-merge` holds every
-merge to it, attended or not; the [merge guard](hooks.md#merge-guard) holds the merges of a session no Human attends.
+A review counts for a merge only under the review settings it was planned under: the outcome's `settings`
+([The record](#the-record)) must name the pull request's base, and its digest must equal the digest of the `review`
+group both the default branch and the base commit on GitHub now. This holds a `received` and a `none_needed`, and a
+`round_limit` that a judge's waiver or full autonomy's stand-in lets through. A flow, a rule, a reviewer, or any other
+`review` key added or changed on either branch since, a feature base whose group is not the default branch's, a record
+with no `settings`, as one written before they were recorded, a branch config.json that does not parse, and an error in
+either branch's `review` group, which leaves an entry out of what is hashed, each refuse, naming the keys that differ,
+until `aidrian pr review` runs again. A feature base and a default branch whose groups differ refuse until they agree,
+since a review run again plans under the base's group alone; the refusal says so, before any reason the record gives.
+An error is the `review` group's own when the checker that reads the group reported it, whatever its words.
+A review run again reuses nothing judged under other settings: a step whose base's settings are not the ones the record's
+last outcome names, or that finds a decided outcome, finished or at the round limit, naming none, starts the review over
+from an empty record, on another first round, as [a review that started over](#answering-in-the-session) does. It keeps
+the revision, the id counter, the owed reviews, and full autonomy's stand-ins and judges' briefs, and nothing else: no
+pass result, round, sign-off, acceptance, or waiver, and none of the Human's holds either, a waiver above `low` or a
+finding only the Human lets merge; the fresh review raises again what it still finds. A retarget to another base starts
+over too, since the settings are the base branch's. A base with no config it can read gives no settings and starts
+nothing over, and the gate refuses what is reviewed under it. `aidrian pr auto-merge` holds every merge to it, attended
+or not; the [merge guard](hooks.md#merge-guard) holds the merges of a session no Human attends.
 
 The record is this machine's word, and a project run's confined session can write it: the state work folders it may
 write hold the review records and the dispatch log, and it may post to the pull request as the user. So a merge in a

@@ -13,8 +13,7 @@ import { blocksOf, citationProblem, flowState, invariantsOf, parseVerdicts, sect
 import { cleanOutput, resolveEngine, reviewPrompt, runExec, unreleasedBrief } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { harnessSignoff, ownChange } from '../plugins/aidrian/lib/review/step.mjs';
 import { inboxPath, lessons } from '../plugins/aidrian/lib/lesson-inbox.mjs';
-import { capStillOpen, EXIT, recordAccept, recordOverrule, recordSignoff, remoteState, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { capStillOpen, EXIT, recordAccept, recordOverrule, recordPass, recordSignoff, remoteState, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import { countedFor, humanMerge } from '../plugins/aidrian/lib/review/settled-bot.mjs';

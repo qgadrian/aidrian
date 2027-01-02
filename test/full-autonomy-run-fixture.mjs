@@ -16,7 +16,7 @@ import { noteFrom } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { replaceEnv } from '../plugins/aidrian/lib/hook-io.mjs';
 import { runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
-import { emptyState, FINISHED, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { CAPPED, emptyState, FINISHED, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { DELIVERS, HEAD, cliForge, forged, plannedOn, trailOf } from './merge-trust-fixture.mjs';
@@ -129,7 +129,7 @@ export function gate(fx, { session, work }, review = forged()) {
     const record = emptyState(PR, 'acme/widgets');
     review(record);
     // Planned under the settings the run's committed config holds, as the review step records them.
-    if (FINISHED.has(record.outcome?.status) && !Object.hasOwn(record.outcome, 'settings')) record.outcome.settings = plannedOn(JSON.stringify(fx.committed));
+    if ((FINISHED.has(record.outcome?.status) || CAPPED.has(record.outcome?.status)) && !Object.hasOwn(record.outcome, 'settings')) record.outcome.settings = plannedOn(JSON.stringify(fx.committed));
     writeLocalState(project, record);
     return runAutoMergeCommand([String(PR), '--check'], project, { forge: fx.forge, session, home: fx.home, runHost: DELIVERS, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   });

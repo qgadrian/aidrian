@@ -84,8 +84,8 @@ function regexProblem(source) {
 // `aidrian pr auto-merge` (config.mjs configFromText) read a branch's config.json into: { digest, keys }, `digest` the
 // SHA-256 of the whole group and `keys` each top-level key's own, so a reader can name the keys that differ. Every object
 // is hashed with its keys sorted, so only what the group holds counts, never the order a file wrote it in; an array keeps
-// its order. The review step records it on a finished outcome (review/run.mjs settle), and the gate compares it with
-// each branch's now (pr-auto-merge.mjs settingsProblem).
+// its order. The review step records it on every outcome it writes (review/step.mjs prepareStep), and the gate compares it
+// with each branch's now (pr-auto-merge.mjs settingsProblem).
 export function reviewSettings(review) {
   const keys = Object.fromEntries(Object.keys(review).sort().map((key) => [key, sha256(canonical(review[key]))]));
   return { digest: sha256(canonical(keys)), keys };

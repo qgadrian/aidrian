@@ -91,7 +91,7 @@ import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.m
 import { isWithin, resolvedPath } from '../../fs.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, pointerProblem, policiesOrPointer, refusingBranches, reviewProblem, settingsProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPointerProblem, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
+import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, pointerProblem, policiesOrPointer, refusingBranches, plannedProblem, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPointerProblem, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
@@ -1162,10 +1162,9 @@ export function unattendedProblem({ project, home = project, at = project, atEls
       ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, pr, from, elsewhere: switchFromElsewhere })
       ?? mergeQueueProblem(trail, base ?? policies.main)
       ?? (from ? routeReviewProblem({ state: state(), head, trail: judged(), policies, base, prefix, docs, reads, repo, host: pinned.host, from }) : null)
-      // A finished review of the head planned under other review settings than both branches hold now, as `aidrian pr
-      // auto-merge` refuses it (pr-auto-merge.mjs settingsProblem). The route of another project's merge reads it in
-      // routeReviewProblem, with the rest of that record's judgement.
-      ?? (from ? null : plannedProblem(state(), head, { policies, base }))
+      // A review of the head, a round limit the waiver or a stand-in let through included, planned under other review
+      // settings than both branches hold now, as `aidrian pr auto-merge` refuses it (pr-auto-merge.mjs plannedProblem).
+      ?? plannedProblem(state(), head, { policies, base })
       ?? trustProblem({
         trail, head, reviewer: policies.policy.github.reviewer, files: Array.isArray(trail?.files) ? judged().files : [], complete: trail?.filesComplete === true,
         configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles, state: state(), signoffs: readHumanSignoffs({ repo, pr }),
@@ -1189,7 +1188,6 @@ function routeReviewProblem({ state, head, trail, policies, base, prefix, docs, 
   const unreviewed = {
     files: Array.isArray(trail?.files) ? trail.files : null, prefix, review: policies.policy.review, errors: policies.policyErrors,
     ...unreviewedLists(policies, { repo, base: base ?? policies.main }), startDocs: docs, tree: (sha) => reads.tree(repo, sha, { host }), pluginRepository: isPluginTarget(from),
-    settings: { policies, base },
   };
   let matches = null;
   const accepts = (entry, raised) => {
@@ -1198,16 +1196,6 @@ function routeReviewProblem({ state, head, trail, policies, base, prefix, docs, 
     return matches(entry, raised);
   };
   return reviewProblem(state, head, unreviewed, { accepts });
-}
-
-// Why the finished review on record for `head` (`received` or `none_needed`) may not stand, having been planned under
-// other review settings than `settings` gives the branches now (pr-auto-merge.mjs settingsProblem), or null. Any other
-// outcome is judgeMerge's to refuse, before this runs.
-function plannedProblem(state, head, settings) {
-  const outcome = state?.outcome;
-  if (!outcome || !sameCommit(outcome.head, head) || !FINISHED.has(outcome.status)) return null;
-  const planned = settingsProblem(outcome, settings);
-  return planned ? `the review of head ${head.slice(0, 7)} is \`${outcome.status}\`, and ${planned}` : null;
 }
 
 // The pull request as gh's view gives it, read off the review trail, for the product feedback check, or null when the

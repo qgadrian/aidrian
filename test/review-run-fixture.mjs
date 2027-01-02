@@ -10,8 +10,7 @@ import path from 'node:path';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
-import { reviewStep, runReview } from '../plugins/aidrian/lib/review/run.mjs';
-import { recordPass } from './attest-fixture.mjs';
+import { recordPass, reviewStep, runReview } from '../plugins/aidrian/lib/review/run.mjs';
 import { HELD_LINE } from '../plugins/aidrian/lib/review/state.mjs';
 import { runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
 

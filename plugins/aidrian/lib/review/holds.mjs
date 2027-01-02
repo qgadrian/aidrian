@@ -2,13 +2,12 @@
 // lists it as `fixed` by its id. Nothing else an attest records ends one (findings.mjs recordFindings).
 
 import { isObject } from '../fs.mjs';
-import { entriesOf, flagged, heldId, holdsMerge, isFindingId, listOf, reportedIn, RESTART_HOLDS, securitySeverity } from './findings.mjs';
+import { entriesOf, flagged, heldId, holdsMerge, isFindingId, listOf, reportedIn, securitySeverity } from './findings.mjs';
 import { FINISHED } from './state.mjs';
 
-// The passes of `state` that hold the merge for finding `id`. Not the holds a review restart kept (RESTART_HOLDS): no
-// pass runs under that id, so no attest releases a hold only it keeps, which waits for the Human.
+// The passes of `state` that hold the merge for finding `id`.
 export const holdersOf = (state, id) => Object.entries(isObject(state?.passes) ? state.passes : {})
-  .filter(([pass, result]) => pass !== RESTART_HOLDS && entriesOf(result).some((finding) => holdsMerge(finding) && heldId(finding) === id)).map(([pass]) => pass);
+  .filter(([, result]) => entriesOf(result).some((finding) => holdsMerge(finding) && heldId(finding) === id)).map(([pass]) => pass);
 
 // The findings whose hold `list`, an attest over pass `passId` at `head`, ends by giving them as fixed by their id: a Map
 // from each id to the `at` of every pass result that held it, by pass, which recordFindings notes as the release

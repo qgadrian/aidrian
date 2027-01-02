@@ -50,8 +50,7 @@ round included: give it the worktree alone, give it one of its own at the review
   except that entries with `ingested: true` (images taken outside the tool, with a `source` and no facts) are opened
   and may be cited as `capture:<key>` too.
 - `record`: the command that records the pass, `aidrian pr attest <PR> --pass <id> --head <sha> --reviewer <who>
-  --findings-file <the file the step's record names> --generation <n>`, with `--verdicts -` when the pass judges flows.
-  The generation ties the attest to this dispatch: run it as printed, since one from before the review restarted records nothing. The step names that file
+  --findings-file <the file the step's record names>`, with `--verdicts -` when the pass judges flows. The step names that file
   under the state folder, outside every checkout, so the findings' text is never committed. The agent writes no findings
   file of its own: it returns each finding, with its axes and state, in the `findings` array of its final JSON.
   This session writes that array, as it is, to the file `record` names, then pipes the agent's final JSON to `record`,

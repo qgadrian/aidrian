@@ -507,9 +507,7 @@ export const awaitReview = async (opts, { forge = awaitForge(), git = localGit()
   // does not know, or one past the push, is someone else's newer work and counts as the pull request's state.
   const pushed = opts.head ?? git.pushedHead(s.pr.head?.repo?.full_name ?? null, s.pr.head?.ref ?? null);
   const lagging = () => Boolean(pushed && head) && !sameCommit(pushed, head) && git.behind(head, pushed);
-  // `notBefore`, the instant the review last restarted (review/run.mjs restartReview): a trigger or an answer before it
-  // answers nothing, so the wait asks again.
-  let since = latest(latestTrigger(s), opts.notBefore ?? null);
+  let since = latestTrigger(s);
   let sinceHead = latestTriggerHead(s);
   let signal = null;
   let requested = false;

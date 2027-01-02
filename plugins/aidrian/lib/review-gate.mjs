@@ -255,7 +255,7 @@ export async function runAttest(args, project, config = null, { forge } = {}) {
   for (let i = 0; i < rest.length; i += 1) {
     const flag = rest[i];
     if (flag === '--check') flags.check = true;
-    else if (['--head', '--reviewer', '--findings', '--fixed', '--note', '--pass', '--accepted', '--verdicts', '--findings-file', '--generation', '--repo'].includes(flag)) {
+    else if (['--head', '--reviewer', '--findings', '--fixed', '--note', '--pass', '--accepted', '--verdicts', '--findings-file', '--repo'].includes(flag)) {
       const value = rest[++i];
       if (value === undefined || value === '' || value.startsWith('--')) throw new Error(`${flag} needs a value`);
       flags[flag.slice(2)] = value;
@@ -273,8 +273,6 @@ export async function runAttest(args, project, config = null, { forge } = {}) {
     Object.assign(flags, { findings: '0', fixed: '0' });
   }
   for (const key of ['head', 'reviewer', 'findings', 'fixed']) if (flags[key] === undefined) throw new Error(`--${key} is required`);
-  // The restart generation the pass was dispatched under, as its record command prints it (review/record.mjs).
-  if (flags.generation !== undefined && (flags.pass === undefined || !/^\d{1,9}$/u.test(flags.generation))) throw new Error('--generation needs --pass, and is the whole number the dispatch printed');
   const [findings, fixed] = [flags.findings, flags.fixed].map((value, i) => {
     if (!/^\d+$/u.test(value)) throw new Error(`--${i ? 'fixed' : 'findings'} must be a whole number`);
     return Number(value);
@@ -296,7 +294,7 @@ export async function runAttest(args, project, config = null, { forge } = {}) {
     const { recordPass, remoteReading, remoteState } = await import('./review/run.mjs');
     const verdictsText = flags.verdicts === undefined ? null : readFileSync(flags.verdicts === '-' ? 0 : flags.verdicts, 'utf8');
     const findingsText = flags['findings-file'] === undefined ? null : readFileSync(flags['findings-file'], 'utf8');
-    const result = recordPass(project, { pr, repo, pass: flags.pass, head: flags.head, reviewer: flags.reviewer, findings, fixed, accepted, verdictsText, findingsText, generation: flags.generation === undefined ? null : Number(flags.generation), remote: remoteState(repo, pr, undefined, held), reading: remoteReading(repo, pr) });
+    const result = recordPass(project, { pr, repo, pass: flags.pass, head: flags.head, reviewer: flags.reviewer, findings, fixed, accepted, verdictsText, findingsText, remote: remoteState(repo, pr, undefined, held), reading: remoteReading(repo, pr) });
     console.log(`recorded pass ${flags.pass} of pull request #${pr} at ${flags.head.slice(0, 7)}: ${result.open} open`);
     // A verdict with evidence the review cannot check leaves its invariant unverified: say so while the reviewer can still fix it.
     const { citationProblem } = await import('./review/flows.mjs');

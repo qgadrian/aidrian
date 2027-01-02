@@ -1141,7 +1141,7 @@ does `GH_HOST` alone, and the merge tool, which names no host; the denial names 
 repository. It must also read
 its record files bounded, each parsed once a call; and pass on the forge, in one GraphQL
 read on the waiver's clock below, `aidrian pr auto-merge`'s policy, the review settings, and [merge trust](review.md#merge-trust). The review settings: a `received` or
-`none_needed` review of the head was planned under the `review` group both the default branch and the base commit now,
+`none_needed` review of the head, or a `round_limit` the waiver lets through, was planned under the `review` group both the default branch and the base commit now,
 as that read gives them, by the digest the review step recorded on the outcome ([The record](review.md#the-record));
 a record with none, one planned under another base, a group that differs, a config.json that does not parse, or an
 error in either branch's `review` group refuses, names the keys that differ, and says to run `aidrian pr review` again,

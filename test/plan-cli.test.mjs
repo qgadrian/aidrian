@@ -966,4 +966,43 @@ test('the orchestrator asks one question before a record, and the skills name th
   assert.match(steps, /1\. \*\*Plan state\.\*\*[\s\S]*?`aidrian plan set <plan> <slice> in_progress`[\s\S]*?When git tracks the plan file[\s\S]*?`planning-agent` makes this edit and step 9's[\s\S]*?9\. \*\*Commit\.\*\*[\s\S]*?`aidrian plan set <plan> <slice> complete`/u);
   assert.match(read('skills/issue-implement/steps/phases-5-8-close.md'), /`aidrian plan set <plan> INTEGRATION-REVIEW complete --note '[^']+'`\.\nWhen git tracks the plan, `planning-agent` makes that edit/u);
   assert.match(read('skills/planning-agent/references/plan-file.md'), /## Re-entry contract[\s\S]*?`aidrian plan set <plan> <slice> <status> \[--note TEXT\]`[\s\S]*?`aidrian plan record /u);
+  // Slice state is read through the command, never parsed by hand.
+  assert.match(read('skills/planning-agent/references/plan-file.md'), /## Re-entry contract\n[\s\S]*?`aidrian plan status <plan> \[--json\]`[\s\S]*?## Naming/u);
+  assert.match(read('skills/issue-implement/steps/phase-0-resolve.md'), /## 5\. Re-entry\n[\s\S]*?`aidrian plan status <plan> \[--json\]`[\s\S]*?## 6\./u);
+  assert.match(readFileSync(path.resolve(import.meta.dirname, '../docs/project-folder.md'), 'utf8'), /### Marking a plan\n[\s\S]*?\| `aidrian plan status <file> \[--json\]` \|/u);
+});
+
+// `plan status` (lib/plan-cli.mjs showStatus): each slice's id and status as `set` finds them, the fenced example and the
+// block that is not the slice's own left out, in text and JSON, with no byte of the plan and no file beside it changed.
+test('plan status prints the plan status and every slice with its status, in text and JSON, and writes nothing', async (t) => {
+  const fx = fixture(t);
+  const names = readdirSync(fx.plans);
+  const text = await accepted(fx, 'status', fx.file);
+  assert.equal(text.stdout, `${fx.file}\nplan: ready\nS1 pending\nA1 pending\nB1 in_progress\nINTEGRATION-REVIEW deferred\n`);
+  const json = await accepted(fx, 'status', fx.file, '--json');
+  assert.deepEqual(JSON.parse(json.stdout), {
+    file: fx.file,
+    status: 'ready',
+    slices: [{ id: 'S1', status: 'pending' }, { id: 'A1', status: 'pending' }, { id: 'B1', status: 'in_progress' }, { id: 'INTEGRATION-REVIEW', status: 'deferred' }],
+  });
+  assert.equal(fx.read(), PLAN);
+  assert.deepEqual(readdirSync(fx.plans), names, 'no lock or other file beside the plan');
+
+  // A mark shows in the next read.
+  await accepted(fx, 'set', fx.file, 'B1', 'complete');
+  assert.deepEqual(JSON.parse((await accepted(fx, 'status', fx.file, '--json')).stdout).slices[2], { id: 'B1', status: 'complete' });
+
+  // No frontmatter status, and no slice.
+  const bare = fixture(t, '# A plan\n\nNo slices yet.\n');
+  assert.equal((await accepted(bare, 'status', bare.file)).stdout, `${bare.file}\nplan: (none)\nno slice\n`);
+  assert.deepEqual(JSON.parse((await accepted(bare, 'status', bare.file, '--json')).stdout), { file: bare.file, status: null, slices: [] });
+});
+
+test('plan status refuses a missing plan, an extra operand, and a slice set could not mark, with exit 2 and no output', async (t) => {
+  const fx = fixture(t);
+  for (const args of [['status', path.join(fx.plans, 'gone.md')], ['status', path.join(fx.plans, 'gone.md'), '--json']]) await refused(fx, args, /names no plan/u);
+  await refused(fx, ['status'], /needs the plan file/u);
+  await refused(fx, ['status', fx.file, 'S1'], /unexpected argument: S1/u);
+  const broken = fixture(t, PLAN.replace('status: "pending"\nnotes', 'notes'));
+  await refused(broken, ['status', broken.file, '--json'], /slice "S1" has no status: line/u);
 });

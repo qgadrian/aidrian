@@ -160,7 +160,10 @@ Never report the guards as live: no config file shows a registration took effect
   aggregate gate with a leading `=`, the whole name, such as `=🎭 E2E` beside the shards `🎭 E2E Shard 1/6` … `6/6`:
   as a part it would require each shard too, which no `conditionalChecks` entry can then let skip (docs/config.md
   § Naming a check).
-  With none found, leave the key out, and the report says auto-merge stays off until it names one.
+  With none found, leave the key out, and the report says auto-merge stays off until it names one. Where the project's
+  CI runs off the forge, such as a pre-push hook, the key stays out beside `github.checks` `"none"`, and the report says
+  auto-merge stays off and the Human merges until the project adds checks on the forge, names them here, and sets
+  `github.checks` to `"expected"` or leaves it out (docs/config.md § No forge checks).
 - `github.conditionalChecks`: put the checks a path filter may turn off in place of the angle-bracket placeholder,
   such as a job that runs only on a change to its own paths. With none, leave the placeholder as it is: no check may
   skip then, since no check name can contain it, and one that skips fails the pull request as an unexpected skip.

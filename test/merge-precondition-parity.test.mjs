@@ -183,6 +183,7 @@ const IGNORED = {
   unattendedProblem: 'the hook authority\'s entry point for a session no Human attends',
   policyProblem: 'the hook\'s policy stage, whose conditions the rows name call by call',
   checksProblems: 'the generator behind checksProblem, which the check-lists row pins by its deciding call',
+  strictReadProblem: 'chooses the sentence of the empty requiredChecks refusal, which refuses either way; it decides nothing',
   bodyProblem: 'one sentence of bodyProblems, which the body-acceptance row names',
   stepProblems: 'the step acceptances inside the CLI\'s review-record judgement',
   waiverProblems: 'the waivers inside that same judgement',

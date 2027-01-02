@@ -896,7 +896,7 @@ test('the recipe says what each key actually does, and claims no key that turns 
   // Both of these were wrong against the gate's own code, each in the generous direction, so each is held to the path
   // that decides it rather than to the recipe's intent.
   assert.ok(text.includes('An **empty** list is a refusal, not a free pass'), 'an empty required-checks list reads as requiring nothing again');
-  assert.match(read('plugins/aidrian/lib/pr-auto-merge.mjs'), /if \(!policy\.requiredChecks\.length\) yield `the default branch names no required checks/u,
+  assert.match(read('plugins/aidrian/lib/pr-auto-merge.mjs'), /if \(!policy\.requiredChecks\.length\) yield noRequiredChecks\(policy, where, unread\);/u,
     'the gate no longer refuses an empty required-checks list, so re-read the recipe');
   assert.ok(text.includes('refuses while the checkout\u2019s `requiredChecks`, `conditionalChecks` or `ignoreCancelledChecks` differ'.replace('\u2019', "'")),
     'the recipe no longer says the checkout`s lists must match');
@@ -1038,5 +1038,13 @@ test('the host page states the switch rule as measured, and claims no residual t
     assert.doesNotMatch(page, /writable by the session it authorizes|no write rule refuses/u, file);
     // Nor may either page say a guard here blocks nothing, which is true of a default install alone.
     assert.doesNotMatch(page, /no guard here (?:blocks|refuses) (?:anything|nothing)/u, file);
+  }
+});
+
+test('every refusal advice for a repository with no forge checks names all three steps that turn auto-merge on', () => {
+  // A named check beside github.checks "none" is a config error, so advice that stops at naming checks leaves the gate off.
+  const steps = /adds checks on the forge, names them (?:in github\.requiredChecks|here), and sets `?github\.checks`? to `?"expected"`? or (?:removes it|leaves it out)/u;
+  for (const file of ['plugins/aidrian/lib/pr-auto-merge.mjs', 'plugins/aidrian/skills/harness-setup/references/recipes.md']) {
+    assert.match(flat(read(file)), steps, file);
   }
 });

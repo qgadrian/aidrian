@@ -79,7 +79,8 @@ word and the project's own CI as the evidence; it never calls such a head checke
 and no step that claims proof — a judge's `land`, a sign-off, a body line, a reply — rests on it. Each of those names
 the passing run of that CI for this very commit instead. Where a step would merge, the Human's explicit request is the
 only authority, as it always is, and that run is named before the merge: nothing merges on this verdict unasked, since
-auto-merge stays off in such a repository for naming no required check (docs/config.md § Auto-merge).
+no forge checks means the Human merges, and `aidrian pr auto-merge --check` refuses such a repository for declaring no
+forge checks (docs/config.md § No forge checks).
 It is no draft rule, so it does not arrive as `unproven`: a head with no row at all never reaches the rules above.
 Without that declaration the same head is exit 3, the read with no answer it has always been — a repository whose
 workflows are merely late to register answers exactly as one that has none, so only the declaration tells them apart.

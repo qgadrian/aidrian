@@ -8,8 +8,9 @@
 //      the cleanup come from the default branch. For a project run's driver no Human attends, a pull request of another
 //      repository than its run's is a merge from another project (review/from-projects.mjs): `team` also needs both
 //      branches to list the run's repository in `github.autoMerge.fromProjects`, and gateVerdict holds the rest to it.
-//   2. checks: the default branch names `github.requiredChecks`, and the working copy's three check lists and its
-//      `state.dir` are the default branch's. A named check that has not registered is pending, and a draft none of them
+//   2. checks: the default branch names `github.requiredChecks`, and the working copy's three check lists, its
+//      `github.checks`, and its `state.dir` are the default branch's. A branch that declares `github.checks` "none"
+//      names none, so it stays off, with a sentence that says so (noRequiredChecks). A named check that has not registered is pending, and a draft none of them
 //      passed on is unproven, so naming them keeps a draft's partial set of checks from reading as ready. `aidrian pr checks` reads the working copy, so equal lists
 //      make its verdict the default branch's policy, and a branch cannot relax the lists that judge its own merge. The
 //      review record is read from `state.dir`, so a branch cannot point it at a record of its own. A working copy config
@@ -142,6 +143,7 @@
 
 import path from 'node:path';
 
+import { NO_CHECKS } from './config-schema.mjs';
 import { configFromText, DEFAULTS, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { hostGuardReceipt, writesGuardReceipt } from './guard-receipt.mjs';
@@ -544,7 +546,8 @@ function strictPointerOf(texts, branch) {
       return hit.text;
     });
   } catch (error) {
-    const line = `${String(error?.message ?? error).split('\n')[0]}, on ${branch}`;
+    // The parser quotes the branch's own bytes, and a hook writes this to a terminal, so it is escaped.
+    const line = `${onOneLine(String(error?.message ?? error).split('\n')[0])}, on ${onOneLine(branch)}`;
     return missing ? { unread: line } : { problem: line };
   }
   return null;
@@ -568,7 +571,7 @@ export function trailPointerProblem(trail, pr, prefix = '') {
         throw new TrailMiss();
       });
     } catch (error) {
-      if (!missing) return `${String(error?.message ?? error).split('\n')[0]}, on ${files.name}`;
+      if (!missing) return `${onOneLine(String(error?.message ?? error).split('\n')[0])}, on ${onOneLine(files.name)}`;
     }
   }
   return null;
@@ -1061,17 +1064,75 @@ function* bodyProblems(state, head, accepts, covered = null) {
 
 // Why the check policy keeps auto-merge off, or null. `config` is the default branch's config, `working` is loadConfig's
 // answer for the checkout `aidrian pr checks` and the review record read, and `where` names the default branch in the message.
-export const checksProblem = (policy, working, where) => checksProblems(policy, working, where).next().value ?? null;
+export const checksProblem = (policy, working, where, unread = null) => checksProblems(policy, working, where, unread).next().value ?? null;
+
+// Why an empty `github.requiredChecks` on the default branch, whose config is `github`, keeps auto-merge off, with
+// `where` naming that branch when the sentence may. A team that declares `github.checks` "none" (docs/config.md#no-forge-checks)
+// chose that no check runs on the forge, so its sentence says auto-merge is off by that choice and what turns it on,
+// all three steps, since a named check beside "none" is a config error (checksPairProblem), rather than reading as a
+// list nobody filled in. `unread` is why the default branch's config fails the strict read `aidrian pr checks` holds a
+// declaration to (strictReadProblem), or null: such a "none" came through a fallback, such as a broken folder pointer,
+// and is no declaration, so the sentence names the file to repair instead. Each reads as the same refusal: nothing
+// stands in for a forge check.
+export function noRequiredChecks(github, where = null, unread = null) {
+  // `where` names the branch, whose name is the repository's text: escaped as the strict read's sentence is.
+  const on = where ? ` on ${onOneLine(where)}` : '';
+  if (github.checks === NO_CHECKS && unread) {
+    return `auto-merge is off because the default branch's config does not pass a strict read (${unread}), so its github.checks "none"${on} is no declaration this plugin reads and the Human merges; repair that file first`;
+  }
+  if (github.checks === NO_CHECKS) {
+    return `auto-merge is off because the default branch declares no forge checks (github.checks "none"${on}), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge, names them in github.requiredChecks, and sets github.checks to "expected" or removes it`;
+  }
+  return `the default branch names no required checks (github.requiredChecks${on}), so a check that has not registered would read as passed`;
+}
+
+// Why the default branch's config, as `policies` (branchPolicies or trailPolicies) read it, fails the strict read
+// `aidrian pr checks` holds a github.checks "none" declaration to (pr-checks.mjs forgeConfirmer), or null. It reads only
+// the texts those reads kept, so it asks the forge nothing: a pointer that does not parse or names no config.json, and a
+// config that does not parse or has any error, each fail, where the lenient read fell back to a default. `prefix` is
+// the project's folder from the top of the repository, as those reads took it, so the sentence names each file by its
+// path from there, the file to repair in a repository of several projects. The sentence carries the branch's own text,
+// such as a JSON parser's quote of the pointer, and a hook writes it to a terminal, so it is escaped (onOneLine).
+export function strictReadProblem({ main, texts = [] }, prefix = '') {
+  const inside = prefix ?? '';
+  const kept = new Map(texts.filter((each) => each.branch === main).map(({ file, text }) => [file, text]));
+  const unread = new Set();
+  const read = (name) => {
+    const file = `${inside}${name}`;
+    if (!kept.has(file)) {
+      unread.add(file);
+      throw new Error(`${file} on ${main} was not read`);
+    }
+    return kept.get(file);
+  };
+  try {
+    let file;
+    try {
+      file = strictConfigPathIn(read);
+    } catch (error) {
+      // strictConfigPathIn names the pointer as the project sees it; a read this made already names the whole path.
+      if (unread.size) throw error;
+      throw new Error(`${inside}${error?.message ?? error}`);
+    }
+    strictConfigFromText(read(file), `${inside}${file}`, () => true);
+    return null;
+  } catch (error) {
+    return onOneLine(String(error?.message ?? error).split('\n')[0]);
+  }
+}
 
 // Each of those: an error of the working copy's config has its own, and its lists are compared only when it can be read.
-function* checksProblems({ github: policy, state }, working, where) {
-  if (!policy.requiredChecks.length) yield `the default branch names no required checks (github.requiredChecks on ${where}), so a check that has not registered would read as passed`;
+// `unread` is noRequiredChecks'.
+function* checksProblems({ github: policy, state }, working, where, unread = null) {
+  if (!policy.requiredChecks.length) yield noRequiredChecks(policy, where, unread);
   for (const error of working.errors) yield `the working copy's config cannot be read, and aidrian pr checks reads it: ${JSON.stringify(error)}`;
   if (working.errors.length) return;
   if (!working.current) return yield 'the working copy\'s config cannot be read, and aidrian pr checks reads it';
   const same = (a, b) => new Set(a).size === new Set(b).size && a.every((each) => b.includes(each));
   const differing = CHECK_LISTS.filter((key) => !same(policy[key], working.config.github[key]));
   if (differing.length) yield `the working copy's ${differing.map((key) => `github.${key}`).join(' and ')} differ from ${where}, and aidrian pr checks reads the working copy`;
+  // `aidrian pr checks` reads the mode from the working copy too: "none" there reads a head with no check row as unchecked.
+  if (working.config.github.checks !== policy.checks) yield `the working copy's github.checks is ${JSON.stringify(working.config.github.checks)} and ${where}'s is ${JSON.stringify(policy.checks)}, and aidrian pr checks reads the working copy`;
   const moved = stateDirProblem(working.config, { state }, where);
   if (moved) yield moved;
 }
@@ -1120,10 +1181,12 @@ function detailLines({ others, guardedPathsLetThrough: lifted }) {
   const lines = others ? [`other refusals known so far, which may not be all: ${others.length || 'none'}`, ...others.map(({ reason, why }) => `- ${reason}: ${why}`)] : [];
   return lifted ? [...lines, `guarded paths the config let through (github.autoMerge.includeGuardedPaths): ${lifted.map((each) => JSON.stringify(each)).join(', ')}`] : lines;
 }
-// `text` with each line break and control character escaped as JSON escapes one, so a quoted path reads back as it was.
+// `text` with each line break, control character, and invisible format character (such as a bidi override, which can
+// reorder how a denial reads) escaped as JSON escapes one, per UTF-16 unit, so a quoted path reads back as it was.
 // The Stop hook takes a verdict from any line of the output (pr-auto-merge-verdicts.mjs gateVerdicts), and a sentence may carry text
 // of the review record or the forge, such as a flow's name.
-const onOneLine = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (each) => `\\u${each.codePointAt(0).toString(16).padStart(4, '0')}`);
+const unitEscape = (each) => [...Array(each.length).keys()].map((at) => `\\u${each.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
+const onOneLine = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, unitEscape);
 // Every line of the plain answer for `result`, `first` before the details, each one physical line.
 export const verdictLines = (result, first = verdictLine(result)) => [first, ...detailLines(result)].map(onOneLine);
 const printVerdict = ({ result, localErrors }, asJson, out) => {
@@ -1586,7 +1649,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let settled;
   const signoffArgs = (state = recordOf()) => signoffInputs(pr, listed, policies, prefix, state);
   if (reason !== 'team') {
-    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
+    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`, strictReadProblem(policies, prefix));
     if (problem) [effective, reason, why] = [false, 'checks', problem];
     else {
       listed = prefix === null ? pr : wholeFiles(forge, pr);
@@ -1913,7 +1976,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
       // Under a pointer that does not read strictly no branch's check lists were read, so there is nothing to compare.
-      ['checks', () => !pointer && ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
+      ['checks', () => !pointer && ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`, strictReadProblem(policies, prefix))]],
       // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
       ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],

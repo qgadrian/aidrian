@@ -735,6 +735,33 @@ test('for a session no Human attends, the merge guard asks auto-merge`s policy o
   off({}, /this machine has not opted in to auto-merge/u);
 });
 
+test('for a session no Human attends, the merge guard refuses a repository that declares github.checks "none", saying it declares no forge checks', (t) => {
+  const none = JSON.stringify(configOf({ github: { checks: 'none', autoMerge: TEAM } }));
+  // process-proof: the guard reads the machine's switch and the working copy from a real checkout
+  const r = repo(t, JSON.parse(none));
+  r.record(forged());
+  const at = (base = none) => trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: null, config: base } }, base: 'release' });
+  // Both branches declare it, and no check row at all: nothing on the forge proves the head, so the Human merges.
+  assert.ok((merge(r, MERGE, { trail: at() }) ?? '').includes('but auto-merge is off because the default branch declares no forge checks (github.checks "none"), so nothing on the forge proves a head and the Human merges; to auto-merge, a team adds checks on the forge, names them in github.requiredChecks, and sets github.checks to "expected" or removes it. '));
+  // A "none" read past a pointer that does not parse is no declaration: the sentence names the pointer instead.
+  const broken = trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: '{ not json', config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' });
+  const why = merge(r, MERGE, { trail: broken }) ?? '';
+  assert.match(why, /the team's github\.autoMerge could not be read \(\.aidrian\.json: invalid JSON \(/u, why);
+  assert.doesNotMatch(why, /declares no forge checks/u, why);
+  // The parser quotes the pointer's own bytes, and the guard's denial goes to stderr: they come through escaped.
+  const quoting = trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: '\u001b[31m', config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' });
+  const quoted = merge(r, MERGE, { trail: quoting }) ?? '';
+  assert.match(quoted, /could not be read \(\.aidrian\.json: invalid JSON \(Unexpected token '\\u001b'/u, quoted);
+  assert.doesNotMatch(quoted, /\u001b/u, quoted);
+  // A right-to-left override in the pointer would reorder how the denial reads: it comes through escaped too.
+  const overriding = trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: '\u202e', config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' });
+  const overridden = merge(r, MERGE, { trail: overriding }) ?? '';
+  assert.match(overridden, /could not be read \(\.aidrian\.json: invalid JSON \(.*\\u202e/u, overridden);
+  assert.doesNotMatch(overridden, /\p{Cf}/u, overridden);
+  // A passing check the forge reports, such as a deploy app's status, lifts nothing either.
+  assert.match(merge(r, MERGE, { trail: trailOf(none, { checks: { head: HEAD, rows: [{ name: 'deploy', state: 'SUCCESS' }], complete: true }, branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' }) }) ?? '', /declares no forge checks/u, 'a passing deploy status');
+});
+
 test('for a session no Human attends, a committed github.autoMerge.default of "on" is no consent from this machine', (t) => {
   // The team commits the default that opts a machine in, and this machine holds no local file at all: before this, the
   // absent file read as consent, so deleting it withdrew nothing. A merge no Human asks for needs this machine's word.

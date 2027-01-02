@@ -1717,7 +1717,7 @@ An MCP server of another namespace that shares the spelling keeps its own routes
 | `opencode_session_move` | Refused as `move`, on its own path ([coordinated sessions](#coordinated-sessions-and-personal-settings)) |
 | `opencode_worktree_create` | Use `aidrian worktree new`, whose shell call the guards check |
 | `opencode_worktree_list` | Use `git worktree list` in the shell |
-| `opencode_worktree_remove` | Use `aidrian worktree cleanup plan --only <path>`, then `aidrian worktree cleanup execute --only <path>` with its decisions as JSON on stdin, which it requires: `{}` for a row the plan marks `auto`, which goes only when its pull request merged and its tree is clean, and `{"<path>": "delete"}` for a `confirm` row, written only on the Human's decision. `--only` leaves every other worktree and the state folder's drafts alone ([task worktrees](../project-folder.md#task-worktrees)) |
+| `opencode_worktree_remove` | Use `aidrian worktree cleanup plan --only <path>`, then `aidrian worktree cleanup execute --only <path>` with its decisions as JSON on stdin, which it requires: `{}` for a row the plan marks `auto`, which goes only when its pull request merged and its tree is clean, and `{"<path>": "delete"}` for a `confirm` row, written only on the Human's decision, plus `--force`, which only the Human authorizes, when that row has uncommitted changes or a detached HEAD with commits on no branch. `--only` leaves every other worktree and the state folder's drafts alone ([task worktrees](../project-folder.md#task-worktrees)) |
 
 Each is refused whoever calls it, a root session the Human attends included.
 The guards cannot tell a start the Human asked for from one the model chose, and a session such a call starts has no

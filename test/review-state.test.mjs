@@ -1989,7 +1989,7 @@ test('a restart keeps an ended waiver above low: the fresh review weighs it agai
   changeMainReview(r, { ignore: ['dist/**', 'build/**'] });
   assert.equal((await r.step({ exec: counting })).status, 'incomplete', 'the restart');
   const restarted = readLocalState(r.project, 7);
-  assert.equal(restarted.passes[live].head, undefined, 'no result is left to reuse');
+  assert.equal(restarted.passes[live]?.head, undefined, 'no result is left to reuse');
   assert.match(acceptanceProblem(restarted, head, null) ?? '', /waived a finding above low severity/u, 'the restart drops no hold');
   const before = inputs.length;
   assert.equal((await r.step({ exec: counting })).status, 'received', 'a full review under the new settings');

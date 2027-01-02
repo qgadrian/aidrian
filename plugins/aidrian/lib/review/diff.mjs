@@ -280,12 +280,15 @@ export function remergeDiff(root, commit, auto = null) {
 // merge commit whose first parent is `priorHead` and whose other parent is an ancestor of `base`, the base branch
 // tip. Null when it is not. { clean: true } when git's own merge of the two parents exits clean, with no conflict,
 // and gives the merge's tree exactly; else { clean: false, scope }, with `scope` its remergeDiff. A merge of a side branch can be
-// as clean: the ancestor check is what tells a base merge apart.
-export function baseMergeOf(root, head, { priorHead, base }) {
+// as clean: the ancestor check is what tells a base merge apart. `held` is the forge's base commit of the pull request
+// (forgeBase): a base merge whose other parent it does not hold, or one with no `held`, is { clean: false, unheld }, with
+// `unheld` that parent, and carries nothing, since the local base tip can hold a commit the forge's base branch dropped.
+export function baseMergeOf(root, head, { priorHead, base, held }) {
   const list = parents(root, head);
   if (list.length !== 2) return null;
   const first = resolve(root, priorHead);
   if (!first || list[0] !== first || !isAncestor(root, list[1], base)) return null;
+  if (!held || !isAncestor(root, list[1], held)) return { clean: false, unheld: list[1] };
   const auto = autoMerge(root, list[0], list[1]);
   if (auto.clean && !auto.conflicts.length && auto.tree === git(root, ['rev-parse', `${head}^{tree}`]).trim()) return { clean: true };
   return { clean: false, scope: remergeDiff(root, head, auto) };
@@ -311,17 +314,18 @@ function ownDiff(root, tip, base) {
 
 // Whether `head` only caught up with the base branch since `reviewed`, the head the last round reviewed: every commit
 // on the first-parent chain from `head` back to `reviewed` is a two-parent merge whose other parent is an ancestor of
-// `base`, the base branch tip, and the pull request's own diff (ownDiff) is the same at `head` as at `reviewed`. A merge
-// whose resolution changed the pull request's own files changes that diff, and is no catch-up; nor is a pull request
-// whose own diff, at either head, holds a binary or a lossy patch. Throws on a git failure.
-export function baseCatchUp(root, { reviewed, head, base }) {
+// `base`, the base branch tip, and of `held`, the forge's base commit of the pull request (forgeBase), and the pull
+// request's own diff (ownDiff) is the same at `head` as at `reviewed`. No `held` is no catch-up. A merge whose resolution
+// changed the pull request's own files changes that diff, and is no catch-up; nor is a pull request whose own diff, at
+// either head, holds a binary or a lossy patch. Throws on a git failure.
+export function baseCatchUp(root, { reviewed, head, base, held }) {
   const from = resolve(root, reviewed);
   let at = resolve(root, head);
-  if (!from || !at || from === at) return false;
+  if (!held || !from || !at || from === at) return false;
   for (let walked = 0; at !== from; walked += 1) {
     if (walked >= CATCH_UP_MERGES) return false;
     const list = parents(root, at);
-    if (list.length !== 2 || !isAncestor(root, list[1], base)) return false;
+    if (list.length !== 2 || !isAncestor(root, list[1], base) || !isAncestor(root, list[1], held)) return false;
     at = list[0];
   }
   const before = ownDiff(root, from, base);
@@ -346,6 +350,21 @@ export const isAncestor = (root, a, b) => runGit(['merge-base', '--is-ancestor',
 export function resolve(root, ref, options = TIMEOUT) {
   const result = runGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], root, options);
   return result.status === 0 ? result.stdout.trim() : null;
+}
+
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+// The forge's base commit of a pull request, `oid` (its baseRefOid), as this checkout holds it, against `baseTip`, the
+// local base tip the step reviews under: { held, problem, tipHeld }. `held` is the commit, or null with `problem` the
+// reason in words when the forge gave none, gave what is no commit id (never repeated: it is the forge's text), or gave
+// one this checkout has not fetched. `tipHeld` says whether `baseTip` is an ancestor of it: false after a force push to
+// the base, when the local tip holds merges the forge's base branch dropped.
+export function forgeBase(root, oid, baseTip) {
+  if (oid === undefined || oid === null || oid === '') return { held: null, problem: 'the forge reported no base commit for the pull request', tipHeld: false };
+  if (typeof oid !== 'string' || !COMMIT_ID.test(oid)) return { held: null, problem: 'the base commit the forge reported for the pull request is no commit id', tipHeld: false };
+  const held = resolve(root, oid);
+  if (held !== oid) return { held: null, problem: `the forge's base commit ${oid.slice(0, 7)} is not in this checkout (git fetch first)`, tipHeld: false };
+  return { held, problem: null, tipHeld: isAncestor(root, baseTip, held) };
 }
 
 // Whether the working tree has changes git would show: a local review reads the committed head, never a draft.

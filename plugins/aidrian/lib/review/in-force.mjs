@@ -190,12 +190,16 @@ export function refusedAtHead(project, baseTip, head, codex = codexAvailable) {
   return basePinsLocal(project, baseTip, codex) ? `${why} ${BEHIND} ${BASE_PINS_LOCAL}` : `${why} ${localLimit(project)} ${BEHIND}`;
 }
 
+// Thrown when a hook's read is asked for, or stopped, past its deadline: a caller tells it from any other failure by its
+// class, never by its text.
+export class OutOfTime extends Error {}
+
 // A hook's read options, for one read at a time: each stopped after HOLD_READ_MS, or at `deadline` if sooner. A read asked
-// for once the time is gone throws, so the hold is skipped.
+// for once the time is gone throws OutOfTime, so the hold is skipped.
 const HOLD_READ_MS = 1000;
 export const boundedReads = (deadline, now = Date.now) => () => {
   const left = Math.floor(deadline - now());
-  if (left <= 0) throw new Error('the hold has no time left');
+  if (left <= 0) throw new OutOfTime('the hold has no time left');
   return { timeout: Math.min(HOLD_READ_MS, left), killSignal: 'SIGKILL' };
 };
 
@@ -274,18 +278,62 @@ export function commandFiles(root, command, commit) {
   return (command ?? '').split(/\s+/u).filter((word) => /[./]/u.test(word) && !word.startsWith('-') && fileAt(root, commit, word) !== null);
 }
 
+// The project config at `commit` as JSON: { raw }, raw null when the commit has none, or { unreadable: true } when the
+// file is there and does not parse.
+function rawConfigAt(project, commit) {
+  const text = fileAt(project.root, commit, project.paths.config);
+  if (text === null) return { raw: null };
+  try {
+    return { raw: JSON.parse(text) };
+  } catch {
+    return { unreadable: true };
+  }
+}
+
+// The `github.reviewGate` settings a raw config holds, with the defaults for what it leaves out or sets to a value of
+// the wrong type, as the config check keeps them.
+function gateOf(raw) {
+  const gate = raw?.github?.reviewGate;
+  return { enabled: gate?.enabled === true, checklist: typeof gate?.checklist === 'string' && gate.checklist ? gate.checklist : null };
+}
+
+// A checklist path as the step's file list names it: from the project root, with no `./`. The visual checklist names a
+// section after `#`, which dispatch.mjs passInput cuts before it reads the file; the gate's path is read whole, `#` and
+// all, so only the visual one is cut.
+const checklistFile = (value) => path.posix.normalize(value);
+
+// The checklists a reviewer reads at `commit` (dispatch.mjs passInput): the review gate's, when the gate is on, and the
+// visual review's. A config that does not parse names none, and says so.
+function checklistsAt(project, commit) {
+  const { raw, unreadable } = rawConfigAt(project, commit);
+  if (unreadable) return { unreadable: true, gate: null, files: [] };
+  const gate = gateOf(raw);
+  const visual = raw?.review?.visual?.checklist;
+  const files = [gate.enabled ? gate.checklist : null, typeof visual === 'string' && visual ? visual.split('#')[0] : null].filter(Boolean).map(checklistFile);
+  return { unreadable: false, gate, files };
+}
+
 // What the base branch changed in how the project is reviewed from `from` (the old merge base of the reviewed head) to
 // `to` (the base tip, whose rules the step reviews under, so a rule main gains after the merged commit counts too): the
-// config's `review` group (a flow, rule, reviewer, or plan command), a file a review command names (`harnessFiles`), and
-// a flow's invariants doc or a doc an invariant cites. The reviewed head was judged without it, so its review cannot
-// carry and the merge's own diff is not the whole question.
+// config's `review` group (a flow, rule, reviewer, or plan command), its `github.reviewGate` settings (whether the gate is
+// on, and its checklist's path), a file a review command names (`harnessFiles`), the text of a checklist a reviewer reads
+// at `to` (the gate's, when it is on, and `review.visual.checklist`), and a flow's invariants doc or a doc an invariant
+// cites. The reviewed head was judged without it, so its review cannot carry and the merge's own diff is not the whole
+// question. The checklists and the gate come from the committed config at each end, never from a caller, so no caller
+// can leave them out; a config at either end that does not parse counts as a change, because what it names is unknown.
 export function baseReviewMoved(project, { from, to, flows, harnessFiles }) {
   const root = project.root;
   const changes = changedFiles(root, from, to);
   const paths = new Set(changes.map((change) => change.file));
   const moved = [];
-  if (paths.has(project.paths.config) && JSON.stringify(baseReviewAt(project, from)) !== JSON.stringify(baseReviewAt(project, to))) moved.push(`${project.paths.config} review`);
-  for (const file of harnessFiles) if (file !== project.paths.config && paths.has(file)) moved.push(file);
+  const config = project.paths.config;
+  if (paths.has(config) && JSON.stringify(baseReviewAt(project, from)) !== JSON.stringify(baseReviewAt(project, to))) moved.push(`${config} review`);
+  const atTo = checklistsAt(project, to);
+  const atFrom = paths.has(config) ? checklistsAt(project, from) : atTo;
+  if (atTo.unreadable || atFrom.unreadable) moved.push(`${config} (it does not parse)`);
+  else if (JSON.stringify(atFrom.gate) !== JSON.stringify(atTo.gate)) moved.push(`${config} github.reviewGate`);
+  for (const file of atTo.files) if (paths.has(file)) moved.push(file);
+  for (const file of harnessFiles) if (file !== config && paths.has(file)) moved.push(file);
   moved.push(...touchedCitations(root, from, to, flows, paths));
   return [...new Set(moved)];
 }

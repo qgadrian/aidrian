@@ -273,3 +273,45 @@ test('only the repository root and the example name a file AGENTS.md or CLAUDE.m
   const named = tracked.filter((file) => /^(agents|claude)\.md$/i.test(path.basename(file)));
   assert.deepEqual(named.filter((file) => !instructionFiles.includes(file)), []);
 });
+
+// The pr-review-loop skill's review plan, which plugin text points into by `review-plan.md § <heading>`.
+const REVIEW_PLAN = 'plugins/aidrian/skills/pr-review-loop/references/review-plan.md';
+
+// The pointers into the review plan that `text` holds whose words name no whole heading of it: each pointer is read
+// with its line breaks as spaces, and a heading counts only when the words after `§` start with it and go on with no
+// more of a heading's words (a letter, a digit, a colon, or an apostrophe), so a pointer to a prefix of a heading,
+// such as one of several that start alike, names none.
+function reviewPlanPointerProblems(text, headings) {
+  const flat = text.replace(/\s+/gu, ' ');
+  const problems = [];
+  // Each pointer is found by its start alone, and its words read without consuming them, so a second pointer close
+  // behind the first is read too.
+  for (const match of flat.matchAll(/review-plan\.md`?(?: §|,) /gu)) {
+    const words = flat.slice(match.index + match[0].length, match.index + match[0].length + 200);
+    const whole = headings.some((heading) => words.startsWith(heading) && !/^[\p{L}\p{N}:']/u.test(words.slice(heading.length)));
+    if (!whole) problems.push(`§ ${words.slice(0, 60)}`);
+  }
+  return problems;
+}
+
+test('every review-plan.md § pointer in plugin text names a whole heading of that file', () => {
+  const headings = readFileSync(path.join(ROOT, REVIEW_PLAN), 'utf8').split('\n').filter((line) => /^#{2,6} /u.test(line)).map((line) => line.replace(/^#+ /u, '').trim());
+  assert.ok(headings.includes('At the cap: extra rounds') && headings.includes('At the cap: a judge\'s waiver'), 'the headings are read');
+  // The reader itself: a pointer to a prefix several headings share names none; one to a whole heading, wrapped or
+  // followed by more words, names it.
+  assert.deepEqual(reviewPlanPointerProblems('as `references/review-plan.md` § At the cap says.', headings), ['§ At the cap says.']);
+  assert.deepEqual(reviewPlanPointerProblems('`references/review-plan.md`\n§ At the cap: extra\n  rounds says, then', headings), []);
+  assert.deepEqual(reviewPlanPointerProblems('review-plan.md § At the cap: a judge', headings), ['§ At the cap: a judge']);
+  assert.deepEqual(reviewPlanPointerProblems('review-plan.md § At the cap: extra rounds says. review-plan.md § At the cap says.', headings), ['§ At the cap says.'], 'a second pointer right behind the first');
+  assert.deepEqual(reviewPlanPointerProblems("pr-review-loop's references/review-plan.md, At the cap)", headings), ['§ At the cap)'], 'a pointer with a comma for its §');
+  const files = tracked.filter((file) => file.startsWith('plugins/aidrian/') && !file.includes('/vendor/') && /\.(?:md|mjs|json|toml)$/u.test(file));
+  let pointers = 0;
+  const problems = [];
+  for (const file of files) {
+    const text = readFileSync(path.join(ROOT, file), 'utf8');
+    pointers += [...text.replace(/\s+/gu, ' ').matchAll(/review-plan\.md`?(?: §|,) /gu)].length;
+    for (const problem of reviewPlanPointerProblems(text, headings)) problems.push(`${file}: ${problem}`);
+  }
+  assert.ok(pointers > 0, 'the plugin text holds pointers to read');
+  assert.deepEqual(problems, []);
+});

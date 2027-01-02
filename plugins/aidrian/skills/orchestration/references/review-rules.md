@@ -245,7 +245,7 @@ there, which can arrive before the round count reaches it. `--round` of `aidrian
 At the cap, with config.json `github.extraRounds` on, `aidrian pr await-review --request` and `aidrian pr review` may
 return `extension_check` (exit 10) or `extension_ask` (exit 11) instead of `round_limit`. Run the judge the status
 dispatches, or ask the Human its question, as the `pr-review-loop` skill's `references/review-plan.md`
-§ At the cap says. A granted round raises the cap by one, for one round; the next cap checks again.
+§ At the cap: extra rounds says. A granted round raises the cap by one, for one round; the next cap checks again.
 
 ## Disputes in an unattended run
 

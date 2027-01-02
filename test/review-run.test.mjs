@@ -621,9 +621,11 @@ test('a round limit after a clean last round records no review-rounds lesson; on
 
 // A pull request at its round cap on head `capped`, one open finding on its agent pass, its flow unsigned.
 // `extraRounds` is the base branch's github.extraRounds: under "ask" the cap's check waits for its judge. `baseFiles`
-// seeds the base branch, and `change` writes the pull request's own change.
-async function atCapRepo(t, extraRounds = 'off', { baseFiles = {}, change = (write) => write('src/booking/a.js', '1\n') } = {}) {
-  const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 1, extraRounds }, review: { flows: { booking: { files: ['src/booking/**'] } } } }, baseFiles, change });
+// seeds the base branch, and `change` writes the pull request's own change. `github` and `review` add to the base
+// branch's config groups, and `mainFiles` to the base branch's own change after the cap.
+async function atCapRepo(t, extraRounds = 'off', { baseFiles = {}, change = (write) => write('src/booking/a.js', '1\n'), github = {}, review = {}, mainFiles = {} } = {}) {
+  // process-proof: the cap and its catch-up are decided on real history: the capped head, main's change, and the merge.
+  const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 1, extraRounds, ...github }, review: { flows: { booking: { files: ['src/booking/**'] } }, ...review } }, baseFiles, change });
   const first = await r.step({ exec: clean });
   assert.equal(first.status, 'dispatch');
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'code-reviewer', findings: 1, fixed: 0 });
@@ -632,6 +634,7 @@ async function atCapRepo(t, extraRounds = 'off', { baseFiles = {}, change = (wri
   // The base branch moves on with a change of its own, outside the pull request's files.
   r.git('switch', '-q', 'main');
   r.write('docs/notes.md', 'base notes\n');
+  for (const [file, text] of Object.entries(mainFiles)) r.write(file, text);
   r.commit('base docs');
   r.git('switch', '-q', 'feat');
   return { r, capped };
@@ -650,6 +653,45 @@ test('a head at the cap that only merged the base carries the cap: no round, no 
   assert.deepEqual([step.question, step.options], [undefined, undefined], 'and is asked nothing');
   const state = readLocalState(r.project, 7);
   assert.deepEqual([state.rounds.length, state.outcome.carried_from, state.outcome.cap.head, state.outcome.cap.reviewed, state.outcome.cap.unsigned], [1, capped.head, merged, capped.head, ['booking']]);
+});
+
+test('a merge at the cap whose base edits a checklist a reviewer reads gets no carry', async (t) => {
+  const text = '# Checklist\n\n- Names are plain.\n';
+  for (const [name, options, file] of [
+    ['the review gate\'s checklist', { github: { reviewGate: { enabled: true, checklist: 'docs/checklist.md' } } }, 'docs/checklist.md'],
+    ['the visual review\'s checklist', { review: { visual: { platform: 'web', targets: [{ files: ['web/**'], routes: ['/'] }], viewports: [1280], checklist: 'docs/visual.md#Checks' } } }, 'docs/visual.md'],
+  ]) {
+    const { r, capped } = await atCapRepo(t, 'off', { ...options, baseFiles: { [file]: text }, mainFiles: { [file]: `${text}- Errors say what to do next.\n` } });
+    // process-proof: a real merge of main brings the grown checklist onto the capped head's branch.
+    r.git('merge', '-q', '--no-edit', 'main');
+    const step = await r.step({ exec: clean });
+    assert.equal(step.carried_from, undefined, `${name}: the last round read the old text`);
+    assert.notEqual(readLocalState(r.project, 7).outcome.carried_from, capped.head, name);
+  }
+});
+
+test('a merge at the cap whose base turns the review gate on gets no carry', async (t) => {
+  const gateOn = JSON.stringify({ version: 1, github: { maxReviewRounds: 1, extraRounds: 'off', reviewGate: { enabled: true, checklist: 'docs/checklist.md' } }, review: { flows: { booking: { files: ['src/booking/**'] } } } });
+  const { r, capped } = await atCapRepo(t, 'off', { baseFiles: { 'docs/checklist.md': '# Checklist\n' }, mainFiles: { '.aidrian/config.json': gateOn } });
+  // process-proof: a real merge of main brings the config that turns the gate on.
+  r.git('merge', '-q', '--no-edit', 'main');
+  const step = await r.step({ exec: clean });
+  assert.equal(step.carried_from, undefined);
+  assert.notEqual(readLocalState(r.project, 7).outcome.carried_from, capped.head);
+});
+
+test('a merge at the cap gets no carry when the forge\'s base commit does not hold the merged commit, or the forge names none', async (t) => {
+  // process-proof: main's commit before its own change is a real commit that does not hold the merged one.
+  const behind = (r) => r.git('rev-parse', 'main~1');
+  for (const [name, oid] of [['a forge base behind the merged commit', behind], ['no base commit', () => undefined], ['one this checkout has not fetched', () => 'e'.repeat(40)]]) {
+    const { r, capped } = await atCapRepo(t);
+    // process-proof: a real merge of main onto the capped head is the catch-up the forge's base commit must hold.
+    r.git('merge', '-q', '--no-edit', 'main');
+    r.forge.forged.oid = oid(r);
+    const step = await r.step({ exec: clean });
+    assert.equal(step.carried_from, undefined, name);
+    assert.notEqual(readLocalState(r.project, 7).outcome.carried_from, capped.head, name);
+  }
 });
 
 test('a merge at the cap that changes the pull request\'s own diff gets no carry: the head is reviewed as today', async (t) => {

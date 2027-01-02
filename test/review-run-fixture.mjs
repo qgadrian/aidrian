@@ -49,11 +49,14 @@ export function repo(t, { baseConfig = { version: 1 }, change, headConfig, baseF
   git('add', '-A');
   git('commit', '-q', '-m', 'change');
   const comments = [];
+  const forged = {};
   // A private repository, and a pull request from inside the team: the summary comment carries the whole record
   // (lib/review/publish.mjs postedCopy). A test of another reading sets its own.
   const forge = {
     visibility: () => 'PRIVATE',
     pull: () => ({ author_association: 'MEMBER', base: { repo: { fork: false } } }),
+    // The forge's base commit: main's tip unless a case sets `forge.forged.oid`, which may be any value the forge returns.
+    forged,
     change: () => ({ number: 7, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', url: 'https://github.com/o/r/pull/7', isCrossRepository: false }),
     repo: () => 'o/r',
     conversationComments: () => comments,
@@ -62,6 +65,9 @@ export function repo(t, { baseConfig = { version: 1 }, change, headConfig, baseF
     postComment: (_repo, _n, body) => comments.push({ id: comments.length + 1, body, author_association: 'MEMBER' }),
     editComment: (_repo, id, body) => (comments.find((c) => c.id === id).body = body),
   };
+  const view = forge.change;
+  // process-proof: the forge's base commit follows main's tip at every read, as after a push to the base.
+  forge.change = (...args) => ({ ...view(...args), baseRefOid: 'oid' in forged ? forged.oid : git('rev-parse', 'main') });
   const project = projectAt(dir);
   // A fresh project per step, so a local settings file written mid-test is read.
   const step = (deps = {}, opts = {}) => {

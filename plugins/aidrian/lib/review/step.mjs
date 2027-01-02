@@ -5,7 +5,7 @@
 import { endedProblem } from '../change-ended.mjs';
 import { roundCapProblem } from '../pr-await-review.mjs';
 import { isolate } from './env.mjs';
-import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve } from './diff.mjs';
+import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, forgeBase, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve } from './diff.mjs';
 import { isJudgeRuling } from './approvals.mjs';
 import { checkReview } from './config.mjs';
 import { invariantsOf } from './flows.mjs';
@@ -59,8 +59,9 @@ const HARNESS_INVARIANT = Object.freeze({
   text: 'The change does not weaken how this project is reviewed: no flow, rule, required reviewer, ignore pattern, plan command, or invariant is removed or loosened.',
 });
 
-// The fields the review step reads of its pull request.
-const CHANGE_FIELDS = 'number,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName,url,title,body,state';
+// The fields the review step reads of its pull request. `baseRefOid`, the forge's base commit, bounds what a merge from
+// the base carries and how far a delta narrows (diff.mjs forgeBase).
+const CHANGE_FIELDS = 'number,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName,baseRefOid,url,title,body,state';
 
 // The files tracked at `commit`, none when git cannot list them.
 const trackedAt = (root, commit) => [...(trackedSet(root, commit) ?? [])];
@@ -284,7 +285,10 @@ export async function prepareStep(s) {
   // running. Any other reviews only the changes the merge commit made; `base` stays the merge base for everything
   // else. A merge git cannot read (an older git, a broken config) is reviewed as any head is, never refused for it, and
   // so is one where the base branch, up to its tip, changes how the project is reviewed (baseReviewMoved): the reviewed
-  // head never met that rule, whether it came with the merge or landed on the base after it.
+  // head never met that rule, whether it came with the merge or landed on the base after it. The merged base commit must
+  // also be one the forge's base commit of the pull request holds (diff.mjs forgeBase): the local base tip can hold a
+  // commit a force push took off the base branch, and a forge that names no base commit here carries nothing.
+  const forged = forgeBase(root, info.baseRefOid, baseTip);
   const last = state.outcome ?? null;
   const reviewedHead = last?.status === 'received' && typeof last.head === 'string' && !sameCommit(last.head, head) ? last.head
     : last?.status === 'received' && sameCommit(last?.head, head) && typeof last?.carried_from === 'string' ? last.carried_from
@@ -293,7 +297,14 @@ export async function prepareStep(s) {
   let mergeNote = null;
   let mergedBase = null;
   try {
-    baseMerge = reviewedHead ? baseMergeOf(root, head, { priorHead: reviewedHead, base: baseTip }) : null;
+    baseMerge = reviewedHead ? baseMergeOf(root, head, { priorHead: reviewedHead, base: baseTip, held: forged.held }) : null;
+    if (baseMerge?.unheld) {
+      const unheld = baseMerge.unheld;
+      baseMerge = null;
+      mergeNote = forged.problem
+        ? `${forged.problem}: the merge from ${info.baseRefName} carries no review, and the whole change is reviewed`
+        : `the merge from ${info.baseRefName} brings ${unheld.slice(0, 7)}, which the forge's base commit ${forged.held.slice(0, 7)} of the pull request does not hold: the whole change is reviewed`;
+    }
     if (baseMerge) {
       mergedBase = parents(root, head)[1];
       const moved = baseReviewMoved(project, { from: mergeBase(root, reviewedHead, mergedBase), to: baseTip, flows: review.flows, harnessFiles });
@@ -354,11 +365,12 @@ export async function prepareStep(s) {
   }
   // A head at the round cap that only caught up with the base branch since the last round's head (diff.mjs
   // baseCatchUp): the cap carries to it (run.mjs capReached), with no round and no extra-round question, unless the
-  // base branch changes how the project is reviewed (baseReviewMoved). Any git failure reads as no catch-up.
+  // base branch changes how the project is reviewed (baseReviewMoved), or a merged base commit is not one the forge's
+  // base commit holds (forgeBase; none read is no catch-up). Any git failure reads as no catch-up.
   const roundHead = state.rounds.at(-1)?.head ?? null;
   if (AT_CAP.has(last?.status) && typeof roundHead === 'string' && !sameCommit(roundHead, head)) {
     try {
-      if (baseCatchUp(root, { reviewed: roundHead, head, base: baseTip })
+      if (baseCatchUp(root, { reviewed: roundHead, head, base: baseTip, held: forged.held })
         && !baseReviewMoved(project, { from: mergeBase(root, roundHead, baseTip), to: baseTip, flows: review.flows, harnessFiles }).length) {
         s.catchUp = { from: roundHead, base: parents(root, head)[1] };
       }
@@ -366,6 +378,21 @@ export async function prepareStep(s) {
   }
   const scope = baseMerge ? baseMerge.scope : null;
   if (scope) state.remerge = { head, from: reviewedHead };
+  // A delta past a merge from the base narrows to the pull request's own files by the merges the local base tip does not
+  // hold (readBound). Where the forge's base commit is unread, or does not hold that tip, as after a force push to the
+  // base, the tip can hold a merge the forge dropped: no delta narrows, and the plan says why when the branch merged the
+  // base at all.
+  const unbounded = !forged.held ? `${forged.problem}: no delta past a merge from ${info.baseRefName} narrows, and each pass reviews the pull request's whole change`
+    : !forged.tipHeld ? `the base tip ${baseTip.slice(0, 7)} here is not in the forge's base commit ${forged.held.slice(0, 7)} of the pull request, as after a force push to ${info.baseRefName}: no delta past a merge from it narrows, and each pass reviews the pull request's whole change`
+      : null;
+  let deltaNote = null;
+  if (unbounded && !mergeNote && !scope && state.rounds.length) {
+    try {
+      if (mergesBetween(root, base, head, base).length) deltaNote = unbounded;
+    } catch {
+      deltaNote = unbounded;
+    }
+  }
   const changes = scope?.changes ?? own ?? changedFiles(root, base, head);
   const changedPaths = new Set(changes.map((change) => change.file));
   const harnessChanged = [];
@@ -416,7 +443,7 @@ export async function prepareStep(s) {
   }
   // Agent passes merge per reviewer only now, after the plan command's passes joined, so one agent reads the diff once.
   plan = mergeStages(plan);
-  plan.reasons = [...plan.reasons, ...[mergeNote, reopened].filter(Boolean)];
+  plan.reasons = [...plan.reasons, ...[mergeNote, reopened, deltaNote].filter(Boolean)];
   // --with-bot (the skill's --await-codex): the review bot is the last stage, after this machine's engine. The stages
   // ask it when the head's round opens and await its answer last (lib/review/stages.mjs).
   if (opts.withBot && plan.depth !== 'none' && config.github.reviewer !== null && !plan.stages.some((stage) => stage.passes.some((pass) => pass.reviewer === 'pr-bot'))) {
@@ -464,7 +491,8 @@ export async function prepareStep(s) {
   // merges are those the branch made since `from`, never one of the base's own (diff.mjs mergesBetween).
   // `{ base, merges, files }`, or null when the range merged no base; `files` is null, and the pass then reviews the
   // whole change (dispatch.mjs passInput) and reuses no earlier result (resultFor), when git cannot read a merge's own
-  // changes, as of an octopus merge, when the step reviews the whole change for the merge (`mergeNote`), or when the
+  // changes, as of an octopus merge, when the step reviews the whole change for the merge (`mergeNote`), when the forge's
+  // base commit is unread or does not hold the local base tip (`unbounded`), or when the
   // base branch, from `from`'s merge base to its tip, changes how the project is reviewed (baseReviewMoved): `from` was
   // reviewed without that rule, so its result is no ground to narrow.
   const boundCache = new Map();
@@ -475,7 +503,7 @@ export async function prepareStep(s) {
       const earlierBase = mergeBase(root, baseTip, from);
       if (earlierBase === base) return null;
       merges = mergesBetween(root, from, head, baseTip);
-      if (mergeNote) return { base, merges, files: null };
+      if (mergeNote || unbounded) return { base, merges, files: null };
       if (baseReviewMoved(project, { from: earlierBase, to: baseTip, flows: review.flows, harnessFiles }).length) return { base, merges, files: null };
       const files = new Set([...changes, ...changedFiles(root, earlierBase, from)].map((change) => change.file));
       // A merge's own edits, kept apart: a resolution that keeps the branch's side changes nothing since `from`, yet

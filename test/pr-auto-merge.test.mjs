@@ -1780,6 +1780,22 @@ test('checks: a default branch whose "none" comes through a broken folder pointe
   assert.match(json(result).why, /\.aidrian\.json/u);
 });
 
+test('the strict read names a folder with a line break in it in full, escaped onto one line', () => {
+  const at = (texts) => strictReadProblem({ main: 'main', texts: Object.entries(texts).map(([file, text]) => ({ branch: 'main', file, text })) }, '');
+  const line = at({ '.aidrian.json': JSON.stringify({ dir: 'c\nfg' }), 'c\nfg/config.json': null });
+  assert.doesNotMatch(line, /\n/u, line);
+  assert.match(line, /c\\u000afg, which holds no config\.json$/u, line);
+});
+
+test('--json escapes a bidi override in a changed file name, and still parses to the same name', (t) => {
+  const r = repo(t);
+  r.record((state) => finished(state));
+  const result = run(t, r, ['7', '--json'], { view: changing('.github/workflows/ci\u202e.yml') });
+  assert.doesNotMatch(result.out.join('\n'), /\p{Cf}/u);
+  assert.equal(json(result).reason, 'paths');
+  assert.match(json(result).why, /ci\u202e\.yml/u);
+});
+
 test('checks: the strict read names the file to repair by its path from the top of the repository, and escapes the branch text it quotes', () => {
   const none = JSON.stringify({ version: 1, github: { checks: 'none' } });
   const at = (texts, prefix) => strictReadProblem({ main: 'main', texts: Object.entries(texts).map(([file, text]) => ({ branch: 'main', file, text })) }, prefix);

@@ -1117,7 +1117,8 @@ export function strictReadProblem({ main, texts = [] }, prefix = '') {
     strictConfigFromText(read(file), `${inside}${file}`, () => true);
     return null;
   } catch (error) {
-    return onOneLine(String(error?.message ?? error).split('\n')[0]);
+    // The whole message, escaped: a path with a line break in it is still named in full.
+    return onOneLine(String(error?.message ?? error));
   }
 }
 
@@ -1190,7 +1191,9 @@ const onOneLine = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, unitEsc
 // Every line of the plain answer for `result`, `first` before the details, each one physical line.
 export const verdictLines = (result, first = verdictLine(result)) => [first, ...detailLines(result)].map(onOneLine);
 const printVerdict = ({ result, localErrors }, asJson, out) => {
-  for (const line of asJson ? [JSON.stringify(result)] : verdictLines(result)) out.log(line);
+  // JSON.stringify leaves format characters raw, such as a bidi override in a branch or file name; escaping them as
+  // JSON does keeps the output parseable to the same values and stops a terminal from reordering it.
+  for (const line of asJson ? [onOneLine(JSON.stringify(result))] : verdictLines(result)) out.log(line);
   for (const line of localErrors) out.error(onOneLine(line));
 };
 

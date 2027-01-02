@@ -140,6 +140,7 @@ test('fixChanges throws on paths that are not UTF-8, so a deletion never takes a
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-lossy-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (args, input) => {
+    // process-proof: git writes the raw non-UTF-8 tree names from stdin, which the fixture's own helper cannot pass.
     const out = spawnSync('git', args, { cwd: dir, input, encoding: 'utf8' });
     if (out.status !== 0) throw new Error(out.stderr);
     return out.stdout.trim();

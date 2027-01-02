@@ -2709,10 +2709,11 @@ doc in another project. An absolute or `~/` path is checked as written.
 A path shortened with `...` or `…`, such as `.../review/x.json`, cannot be checked, so it is never sent back.
 Nor is the tail of a glob, such as `kills/x.md` in `.claude/[!{}]kills/x.md`, nor a path no agent writes a file at:
 one name right under the root, such as a service's `/openapi.json` route, or a folder named like a `.md` or `.json` file,
-such as the list of names `.aidrian.json/.aidrian.local.json/config.json` a grep's include filter joins with slashes,
-or a path that climbs out of a folder it named, such as the traversal example `made/../sub/new.md`; a leading `../`
-or `~/../` is still checked, and so is a traversal path the delivery word names, as in "Wrote `docs/../out/x.json`",
-resolved to `out/x.json`. Nor is a path the line quotes rather than presents: one inside a code span with whitespace in it,
+such as the list of names `.aidrian.json/.aidrian.local.json/config.json` a grep's include filter joins with slashes.
+A path that climbs with `..`, such as `docs/../out/x.json`, is read like any other and checked resolved, as `out/x.json`,
+so a report that quotes one that does not exist as an example, bare or in a code span that holds only the path,
+is sent back once.
+Nor is a path the line quotes rather than presents: one inside a code span with whitespace in it,
 a command or its output such as `` `cat > sub/new.md <<EOF` ``, or one in single quotes, a value such as a test's
 `actual 'folder/config.json'`. A code span that holds only the path, `` `docs/new.md` ``, is still a claim.
 The delivery word still counts anywhere on the line, quotes included: read sentence by sentence, the check lost

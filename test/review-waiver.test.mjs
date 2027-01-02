@@ -680,6 +680,7 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
 });
 
 test('a read stopped at its limit reads as out of time through the view, the prefix, and a file list kept on the shared trail; any other failure as a failed check, whenever it came', (t) => {
+  // process-proof: the guard reads the project's folder from real git, which the stub below cuts in only for that read.
   const r = repo(t, { local: ON });
   r.record(5, (state) => (roundLimit(state), waiver(state)));
   const project = r.project();
@@ -694,6 +695,7 @@ test('a read stopped at its limit reads as out of time through the view, the pre
   assert.deepEqual([guard({ forge: viewStopped }).allow, guard({ forge: viewStopped }).note], [false, UNREAD], 'the view\'s own cap');
   // The project's folder, read from git: stopped early, or failing once the clock has passed the deadline.
   const prefixRead = (answer) => {
+    // process-proof: every git read but the prefix's is git's own answer, so only the prefix read decides the note.
     stubGitSpawn((program, args, options) => (args.includes('--show-prefix') ? answer() : spawnSync(program, args, options)));
     try {
       at = 0;

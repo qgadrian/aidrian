@@ -1124,10 +1124,12 @@ test('a clean merge whose base turns the review gate on, or moves its checklist,
 
 test('a nested project\'s checklist outside its folder stops the carry when the base edits it, read as the reviewer reads it', (t) => {
   const nested = { version: 1, github: { reviewGate: { enabled: true, checklist: '../docs/review.md' } }, review: { visual: { ...VISUAL, checklist: '../docs/visual.md#Checks' } } };
+  // process-proof: real commits hold the shared checklists outside the nested project, which fileAt reads at each end.
   const r = repo(t, { baseFiles: { 'pkg/.aidrian/config.json': JSON.stringify(nested), 'docs/review.md': CHECKLIST, 'docs/visual.md': CHECKLIST } });
   const project = projectAt(path.join(r.dir, 'pkg'));
   // process-proof: main's commits are the two ends the base's edit of each shared checklist lies between.
   r.git('switch', '-q', 'main');
+  // process-proof: the base commit before any edit is the `from` end every comparison below starts at.
   const from = r.git('rev-parse', 'HEAD');
   const edits = [];
   for (const file of ['docs/review.md', 'docs/visual.md', 'src/lib.js']) {
@@ -1143,6 +1145,7 @@ test('a nested project\'s checklist outside its folder stops the carry when the 
 
 test('the reviewer reads the base branch\'s gate checklist, the one a base edit to stops the carry, not the working copy\'s', async (t) => {
   const base = { version: 1, github: { reviewGate: { enabled: true, checklist: 'docs/default.md' } } };
+  // process-proof: the step reads the gate checklist from the base branch's committed config, in a real repository.
   const r = repo(t, { baseConfig: base, baseFiles: { 'docs/default.md': CHECKLIST, 'docs/custom.md': `${CHECKLIST}- Custom.\n` } });
   const working = loadConfig(r.project()).config;
   const result = await r.step({ exec: recorder().exec, config: { ...working, github: { ...working.github, reviewGate: { enabled: true, checklist: 'docs/custom.md' } } } });
@@ -1213,7 +1216,7 @@ test('after fix_required, a delta past a base merge does not narrow when the for
   const [input] = seen.inputs;
   assert.deepEqual([input.context, input.files, input.baseMerged], ['full', null, undefined], 'the whole change, not the narrowed one');
   // The forced base never held src/lib.js, which the branch merged from local main: the reviewer's range holds it.
-  // process-proof: the file list of the reviewer's own range, base to head, is what must hold src/lib.js.
+  // process-proof: after the force push, the dispatched range's own file list must hold the file the forced base lacks.
   assert.ok(r.git('diff', '--name-only', input.base, input.head).split('\n').includes('src/lib.js'), `the range ${input.base.slice(0, 7)}..${input.head.slice(0, 7)}`);
   // process-proof: the plan names local main's tip, the commit the forge's base does not hold.
   const main = r.git('rev-parse', 'main');

@@ -71,7 +71,7 @@ const OWN_TOOLS = Object.freeze({
   opencode: Object.freeze({
     worktree_create: 'create a task worktree with `aidrian worktree new`, which the guards check',
     worktree_list: 'list worktrees with `git worktree list` in the shell, which the guards check',
-    worktree_remove: 'remove one task worktree with `aidrian worktree cleanup plan --only <path>`, then `aidrian worktree cleanup execute --only <path>`, which removes it unasked only when its pull request merged and its tree is clean, and otherwise only on the Human\'s delete decision for that path on stdin; `--only` keeps every other worktree and the state folder\'s drafts out of the run',
+    worktree_remove: 'remove one task worktree with `aidrian worktree cleanup plan --only <path>`, then `aidrian worktree cleanup execute --only <path>` with its decisions as JSON on stdin, which it requires: `{}` for a row the plan marks `auto`, which goes only when its pull request merged and its tree is clean, and `{"<path>": "delete"}` for a `confirm` row, written only on the Human\'s decision; `--only` keeps every other worktree and the state folder\'s drafts out of the run',
   }),
 });
 

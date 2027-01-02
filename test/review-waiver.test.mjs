@@ -664,7 +664,8 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
   assert.throws(() => capped.change('5'), (error) => !(error instanceof OutOfTime));
   // An HTTP error that comes back after the deadline is a failure, not a timeout.
   at = 0;
-  const lateFailure = budgetedForge(() => ({ change: () => ((at = 5000), assert.fail('gh: HTTP 502')) }), 4000, () => at);
+  // With the deadline as the read's limit too, so only the error's code tells it from a stop.
+  const lateFailure = budgetedForge(() => ({ change: () => ((at = 5000), assert.fail('gh: HTTP 502')) }), 2000, () => at);
   assert.throws(() => lateFailure.change('5'), (error) => !(error instanceof OutOfTime) && /HTTP 502/u.test(error.message));
   // Through the guard: a denial reason, and the merge does not run. The hold reads the clock once a git read, first.
   let holdReads = 0;

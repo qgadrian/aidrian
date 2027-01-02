@@ -12,7 +12,8 @@ import { acceptanceProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto
 import { configFromText } from '../plugins/aidrian/lib/config.mjs';
 import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
 import { plannedSettings } from '../plugins/aidrian/lib/review/run.mjs';
-import { bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
+import { bodyAccepts, restartHolds } from '../plugins/aidrian/lib/review/settled.mjs';
+import { captureDir, readManifest } from '../plugins/aidrian/lib/review/visual.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
 import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
@@ -2007,7 +2008,7 @@ test('a restart keeps an ended waiver above low: the fresh review weighs it agai
   assert.match(reviewProblem(record, head) ?? '', /waived a finding above low severity and no listing holds it fixed/u, 'and a judge reading the record at the cap still waits');
 });
 
-test('a restart keeps a fix_now above low that a residual line accepted, until its pass runs again (#257)', async (t) => {
+test('a restart keeps a fix_now above low that a residual line accepted, for the Human (#257)', async (t) => {
   // process-proof: the step reads the base tip's committed config.json through git, over a real reviewed head.
   const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
   // The body accepts the finding by a residual line, before and after the settings change.
@@ -2031,42 +2032,129 @@ test('a restart keeps a fix_now above low that a residual line accepted, until i
   assert.match(problem, /R1-3|residual line/u, `the gate still refuses: ${problem}`);
 });
 
-test('an attest answers only the dispatch it was printed for: a late one from before a restart is refused, a new dispatch of the pass or not (#257)', async (t) => {
+test('an attest answers only the restart generation it was dispatched in: one from before a restart, a retarget to a base with the same settings, or with none is refused (#257)', async (t) => {
   const flows = { booking: { files: ['src/booking/**'], invariants: 'docs/flows/booking.md', require: ['agent:product-manager'] } };
   // process-proof: the step reads the base tip's committed config.json through git and dispatches the flow's agent pass.
   const r = runRepo(t, { baseConfig: { version: 1, review: { flows } }, change: (write) => write('src/booking/book.js', 'export function book() {\n  return lock();\n}\n') });
   const first = await r.step({ exec: runClean });
   assert.equal(first.status, 'dispatch');
   const [pass] = first.dispatch;
-  const old = readLocalState(r.project, 7).settingsSeen.digest;
-  assert.ok(pass.record.includes(` --settings ${old}`), `the record command carries the digest it was dispatched under: ${pass.record}`);
-  assert.equal(readLocalState(r.project, 7).dispatched[pass.pass].settings, old, 'and so does its dispatch note');
+  assert.ok(pass.record.includes(' --generation 0'), `the record command carries the generation it was dispatched in: ${pass.record}`);
   const verdicts = JSON.stringify(pass.flows[0].invariants.map((each) => ({ flow: 'booking', invariant: each.id, verdict: 'not_affected', evidence: 'src/booking/book.js:1' })));
-  const attest = (settings) => () => recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: 'product-manager', findings: 0, fixed: 0, verdictsText: verdicts, settings });
-  const refused = /dispatched under other review settings than the ones this review plans under now/u;
+  const attest = (generation) => () => recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: 'product-manager', findings: 0, fixed: 0, verdictsText: verdicts, generation });
+  const refused = /dispatched before the review last restarted/u;
   changeMainReview(r, { flows, ignore: ['dist/**'] });
   assert.equal((await r.step({ exec: runClean })).status, 'incomplete', 'the restart');
-  assert.throws(attest(old), refused, 'the late attest, with no dispatch noted since the restart');
+  assert.deepEqual(readLocalState(r.project, 7).restart?.generation, 1);
+  assert.throws(attest(0), refused, 'the late attest of the dispatch from before the restart');
+  assert.throws(attest(null), refused, 'an attest with no generation, as one an older release dispatched');
   assert.equal(readLocalState(r.project, 7).passes[pass.pass], undefined, 'nothing was recorded');
   const again = await r.step({ exec: runClean });
   assert.equal(again.status, 'dispatch', 'the pass is dispatched again under the new settings');
-  const now = readLocalState(r.project, 7).settingsSeen.digest;
-  assert.notEqual(now, old);
-  assert.throws(attest(old), refused, 'the late attest, after the new dispatch of the same pass');
-  assert.throws(attest(null), refused, 'an attest with no digest, where the dispatch printed one');
+  assert.ok(again.dispatch[0].record.includes(' --generation 1'), again.dispatch[0].record);
+  assert.throws(attest(0), refused, 'the late attest, after the new dispatch of the same pass');
+  // The pull request is retargeted to a branch at the same commit, whose review settings are the same: still a restart.
+  // process-proof: the new base is a real branch at main's tip, which the step reads the settings from.
+  r.git('branch', 'release', 'main');
+  const change = r.forge.change;
+  r.forge.change = (...args) => ({ ...change(...args), baseRefName: 'release' });
+  assert.equal((await r.step({ exec: runClean })).status, 'incomplete', 'the retarget restarts the review');
+  assert.throws(attest(1), refused, 'the attest of the dispatch before the retarget');
   assert.equal(readLocalState(r.project, 7).passes[pass.pass], undefined, 'nothing was recorded');
-  attest(now)();
-  assert.equal(readLocalState(r.project, 7).passes[pass.pass].head, first.head, 'the attest of the new dispatch is recorded');
+  attest(2)();
+  assert.equal(readLocalState(r.project, 7).passes[pass.pass].head, first.head, 'the attest of the current generation is recorded');
 });
 
-test('a packing that no longer makes a slice keeps the record of its holds a restart left, and drops its result (#257)', () => {
-  const dead = 'slice:codex-local:0123456789';
-  const gone = 'slice:codex-local:9876543210';
+test('an attest that adopts another machine`s newer private record answers that record`s generation, with this machine`s record unchanged (#257)', (t) => {
+  const project = lockingProject(t);
+  const head = 'a'.repeat(40);
+  const theirs = { ...emptyState(7, 'o/r'), revision: 9, updatedAt: '2026-12-01T00:00:00.000Z', rounds: [{ head }], restart: { generation: 2, at: '2026-12-01T00:00:00.000Z' } };
+  const remote = [{ id: 1, body: summaryBody(theirs, null, 'x', OPEN), author_association: 'MEMBER' }];
+  const attest = (generation) => recordPass(project, { pr: 7, repo: 'o/r', pass: 'mine', head, reviewer: 'r', findings: 0, fixed: 0, remote, reading: OPEN.reading, generation });
+  assert.throws(() => attest(0), /dispatched before the review last restarted/u, 'the generation this machine never had is refused');
+  attest(2);
+  const record = readLocalState(project, 7, 'o/r');
+  assert.deepEqual([record.restart?.generation, record.passes.mine?.head], [2, head], 'recorded on the adopted record, whose generation it answered');
+});
+
+test('a base whose review settings cannot be read leaves no evidence a readable base reuses: the step restarts once it reads them again (#257)', async (t) => {
+  const inputs = [];
+  const counting = async (reviewer, input) => (inputs.push(input), runClean());
+  const review = { ignore: ['dist/**'] };
+  // process-proof: the step reads the base tip's committed config.json through git, over a real reviewed head.
+  const r = runRepo(t, { baseConfig: { version: 1, review }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  // main's config.json stops parsing.
+  // process-proof: the broken config is a real commit on main, which the step reads as the base tip.
+  r.git('switch', '-q', 'main');
+  r.write('.aidrian/config.json', '{ not json');
+  // process-proof: the commit on main, then back to the reviewed branch, as the step reads them from git.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'broken'], ['switch', '-q', 'feat']]) r.git(...args);
+  assert.equal((await r.step({ exec: counting })).status, 'incomplete', 'settings nobody can read are other settings: the step restarts');
+  assert.equal(readLocalState(r.project, 7).settingsSeen.digest, null, 'and the record names settings of unknown provenance');
+  const unknown = await r.step({ exec: counting });
+  assert.equal(unknown.status, 'received');
+  assert.equal(Object.hasOwn(readLocalState(r.project, 7).outcome, 'settings'), false, 'a review under them records no settings for the gate');
+  // main's config.json is restored as it was.
+  changeMainReview(r, review);
+  const before = inputs.length;
+  assert.equal((await r.step({ exec: counting })).status, 'incomplete', 'the readable base restarts the review');
+  assert.equal(inputs.length, before, 'reusing nothing judged while its settings could not be read');
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  assert.ok(inputs.length > before, 'the passes run again');
+  assert.deepEqual(readLocalState(r.project, 7).outcome.settings, onMain(review));
+});
+
+// A step that reviewed the change under `review`, then the record seeded by `seed`, then main changing its review
+// settings, and the step that restarts: the reviewer's inputs and the runner.
+async function restartedWith(t, seed) {
+  const inputs = [];
+  const counting = async (reviewer, input) => (inputs.push(input), runClean());
+  // process-proof: the step reads the base tip's committed config.json through git, over a real reviewed head.
+  const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  const seeded = readLocalState(r.project, 7);
+  seed(seeded, r);
+  writeLocalState(r.project, seeded);
+  changeMainReview(r, { ignore: ['dist/**', 'build/**'] });
+  assert.equal((await r.step({ exec: counting })).status, 'incomplete', 'the restart');
+  return { r, inputs, counting, head: seeded.outcome.head };
+}
+
+test('a restart voids the visual captures and their manifest, so the fresh review captures its own matrix (#257)', async (t) => {
+  const { r, head } = await restartedWith(t, (state, r) => {
+    const head = state.outcome.head;
+    Object.assign(state, { captured: { [head]: ['home@desktop'] }, captures: {}, visual: { head, status: 'captured', mode: 'none', captured: 1, of: 1, passes: [] } });
+    mkdirSync(captureDir(r.project, 7, head), { recursive: true });
+    writeFileSync(path.join(captureDir(r.project, 7, head), 'manifest.json'), JSON.stringify({ head, status: 'captured', entries: [] }));
+    assert.ok(readManifest(r.project, 7, head), 'the old matrix`s manifest');
+  });
+  const record = readLocalState(r.project, 7);
+  assert.deepEqual(['captured', 'captures', 'visual'].filter((key) => Object.hasOwn(record, key)), [], 'no capture the old settings asked for is left on the record');
+  assert.equal(readManifest(r.project, 7, head), null, 'nor its manifest, which a capture would reuse');
+});
+
+test('a restart voids the quota stops, with their choices and stage sign-offs, so a reviewer the new settings define runs (#257)', async (t) => {
+  let stop = null;
+  const { inputs, counting, r } = await restartedWith(t, (state) => {
+    const [pass] = Object.keys(state.passes);
+    const stage = state.planNote?.passes?.[pass]?.stage;
+    stop = { head: state.outcome.head, stage, reviewer: state.passes[pass].reviewer, passes: [pass], reason: 'usage limit', at: ISO, choice: 'human', signoff: { by: 'Tester', at: ISO } };
+    state.quotaStops = [stop];
+  });
+  assert.ok(stop.stage, 'the seeded stop names the pass`s stage');
+  assert.equal(readLocalState(r.project, 7).quotaStops, undefined, 'no stop, choice, or sign-off from before the restart');
+  const before = inputs.length;
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  assert.ok(inputs.length > before, 'the reviewer ran, rather than the old choice standing in for it');
+});
+
+test('a restart keeps no waiver a listing as fixed already discharged (#257)', () => {
+  const live = { ...endedWaiver('R1-1', 'Retry loop') };
+  const standing = { ...endedWaiver('R1-2', 'Lost update'), id: 'R1-8', mint: '00000008', ended: false };
   const state = { ...emptyState(7, 'o/r'), passes: {
-    [dead]: { restarted: ISO, at: ISO, files: null, carried: [endedWaiver('R1-1', 'Retry loop')] },
-    [gone]: { head: 'a'.repeat(40), reviewer: 'codex-local', files: ['src/old.js'], findings: 0, open: 0, list: [] },
+    a: { head: 'a'.repeat(40), reviewer: 'r', findings: 1, open: 0, list: [], carried: [live, standing] },
+    b: { head: 'a'.repeat(40), reviewer: 'r', findings: 1, open: 0, list: [{ id: 'R1-1', title: 'Retry loop', file: 'src/app.js', state: 'fixed' }] },
   } };
-  prunePasses(state, [{ key: 'src', files: ['src/app.js'] }]);
-  assert.deepEqual(Object.keys(state.passes), [dead], 'the slice result goes, the restart record stays');
-  assert.match(acceptanceProblem(state, 'a'.repeat(40), null) ?? '', /waived a finding above low severity/u, 'so its hold waits for the Human');
+  assert.deepEqual(restartHolds(state).map((each) => [each.ruled_id, each.ended]), [['R1-2', true]], 'the discharged waiver stays discharged; the standing one is kept, ended');
 });

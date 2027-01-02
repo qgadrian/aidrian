@@ -32,6 +32,8 @@
 // in lib/review/step.mjs and runs its stages in lib/review/stages.mjs, both on one step context `s`, which carries the
 // outcome writers below. The record commands live in lib/review/record.mjs; this file re-exports them.
 
+import { rmSync } from 'node:fs';
+
 import { isObject } from '../fs.mjs';
 import { forgeFor } from '../forges/index.mjs';
 import { withGitFacts, withoutGitFacts } from '../git.mjs';
@@ -39,7 +41,7 @@ import { sessionIdentity } from '../hosts/index.mjs';
 import { lastBotRoundOpen } from '../pr-await-review.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
-import { blocks, isFindingId, isOutside, LATE_ACCEPTED, normalizeFindings, notedPlan, recordingId, TABLE_ACCEPTED } from './findings.mjs';
+import { blocks, isFindingId, isOutside, LATE_ACCEPTED, normalizeFindings, notedPlan, recordingId, RESTART_HOLDS, TABLE_ACCEPTED } from './findings.mjs';
 import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
@@ -47,15 +49,15 @@ import { answerThreads } from './replies.mjs';
 import { loadTable } from '../finding-disposition.mjs';
 import { dedupe } from './split.mjs';
 import { runExec } from './reviewers.mjs';
-import { restartedPasses, where } from './settled.mjs';
+import { restartHolds, where } from './settled.mjs';
 import { countedFor, humanMerge, noteAnswers } from './settled-bot.mjs';
 import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
 import { reviewSettings } from './config.mjs';
 import { baseReviewAt } from './in-force.mjs';
-import { answerPending, CAPPED, emptyState, FINISHED, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
+import { answerPending, CAPPED, emptyState, FINISHED, generationOf, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
 import * as quota from './quota.mjs';
-import { ghImage } from './visual.mjs';
+import { capturesRoot, ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
 import { proportionOf } from './proportion.mjs';
 import { capFlows, runStages } from './stages.mjs';
@@ -313,16 +315,16 @@ function settle(s, result) {
   // the marked record.
   // A `received` whose tail could not read the posted record again (closeOut) may stand on a copy another machine's mark
   // made stale: it is saved as the retry too.
-  // A step whose base holds other review settings than the record last planned under restarts the review instead, as
-  // settingsRestart says: a decided status the step reached was reached on results judged under the old settings, a
-  // carry that prepareStep settled included, so it is saved as the retry. The `running` mark restarts nothing: the step
-  // that wrote it goes on to settingsRestart, or to another end, which restarts then.
+  // A step whose base holds other review settings than the record last planned under, or none it can read, restarts
+  // the review instead, as settingsRestart says: a decided status the step reached was reached on results judged under
+  // the old settings, a carry that prepareStep settled included, so it is saved as the retry. The `running` mark
+  // restarts nothing: the step that wrote it goes on to settingsRestart, or to another end, which restarts then.
   const now = settingsNow(s);
   const decide = (taken) => {
     if (now && result.status !== 'running' && !sameSettings(state.settingsSeen, now)) {
       if (!holdsJudged(state)) state.settingsSeen = seenAs(now);
       else {
-        restartReview(state, now);
+        restartReview(project, state, now);
         if (!UNDECIDED.has(result.status)) retryInstead(result, [], RESTART_REASON);
       }
     }
@@ -333,8 +335,9 @@ function settle(s, result) {
       if (holding.length) retryInstead(result, holding);
     }
     // A finished outcome records the settings it was planned under, which are the record's own (`settingsSeen`) by now:
-    // a carried review included, since the review it carries was judged under the same ones, or the step restarted.
-    const settings = FINISHED.has(result.status) ? now : null;
+    // a carried review included, since the review it carries was judged under the same ones, or the step restarted. One
+    // whose base settings could not be read records none, so the gate refuses it.
+    const settings = FINISHED.has(result.status) && now?.digest ? now : null;
     noteOutcome(state, settings ? { ...result, settings } : result, (a, b) => isAncestor(root, a, b), repo);
   };
   writeLocalState(project, state, { repo, removed, decide, settleExtensions: true });
@@ -353,30 +356,24 @@ export function plannedSettings(project, baseTip, branch) {
 }
 
 // The review settings this step plans under (plannedSettings), read once a step, or null before the step has read the
-// base's tip or when the base gives none.
+// base's tip. A base whose settings cannot be read, such as one whose config.json does not parse, gives its branch with
+// a null digest: settings nobody can name, so nothing judged under them is reused once the base reads again.
 function settingsNow(s) {
   if (typeof s.baseTip !== 'string') return null;
-  if (!Object.hasOwn(s, 'settingsNow')) s.settingsNow = plannedSettings(s.project, s.baseTip, s.info?.baseRefName);
+  if (!Object.hasOwn(s, 'settingsNow')) s.settingsNow = plannedSettings(s.project, s.baseTip, s.info?.baseRefName) ?? { branch: s.info?.baseRefName ?? null, digest: null };
   return s.settingsNow;
 }
 
 // Whether `seen`, the record's `settingsSeen`, names the base branch and the digest of `now`.
 const sameSettings = (seen, now) => isObject(seen) && seen.branch === now.branch && seen.digest === now.digest;
 
-const RESTART_REASON = 'the base branch holds other review settings than the ones this review was planned under, so the step dropped every pass result it had recorded: run the step again, which reviews the whole change under the settings in force';
+const RESTART_REASON = 'the base branch holds other review settings than the ones this review was planned under, or none this checkout can read, so the step dropped every piece of review evidence it had recorded: run the step again, which reviews the whole change under the settings in force';
 
-// A step whose base holds other review settings than the record last planned under: `state.settingsSeen`, { branch,
-// digest, at }, the base branch and the digest of its `review` group (plannedSettings) the record's results were judged
-// under, and when it first was. None on a record a step planned on, as one written before it was kept, counts as other
-// settings (holdsJudged). The step
-// then reviews the change afresh rather than sorting old results from new: it records the retry before any stage runs,
-// and the write drops every pass result, dispatch note, and carry the record holds, keeping only the holds on the merge
-// (restartReview), so the next step plans from a record with no result. So nothing that step reads was judged under the old settings: no result is reused, none
-// anchors a delta (dispatch.mjs passInput), none lets a confined session past the reviewers it cannot launch or stands
-// as a flow's evidence (step.mjs prepareStep), and no outcome leaves a head for a merge to carry or scope a review from.
-// A record that holds nothing judged yet, as a new pull request's, takes the settings and goes on. A base with no
-// readable settings restarts nothing: its finished outcomes record no settings, so the gate refuses them.
-// A step that prepareStep already ended restarts the same way, in settle.
+// A step whose base holds other review settings than the record last planned under (`settingsSeen`), or none it can
+// read, on a record that holds something judged under the old ones (holdsJudged), restarts the review: it records the
+// retry before any stage runs, and the write voids every piece of evidence the record holds (restartReview), so the next
+// step reviews the whole change afresh. A record that holds nothing judged yet, as a new pull request's, takes the
+// settings and goes on. A step that prepareStep already ended restarts the same way, in settle.
 function settingsRestart(s) {
   const now = settingsNow(s);
   if (!now || !isObject(s.state) || sameSettings(s.state.settingsSeen, now)) return null;
@@ -400,19 +397,24 @@ const holdsJudged = (state) => (isObject(state.settingsSeen) || stepped(state)) 
 
 const seenAs = (now) => ({ branch: now.branch, digest: now.digest, at: new Date().toISOString() });
 
-// `state`, in place, as a record with no result judged under settings other than `now`: no pass result, dispatch
-// note, or merge head to carry from, and `now` as the settings it plans under from here. What holds the merge for the
-// Human stays, since a restart must never loosen a hold: each pass keeps a record of its holds alone, under its id and
-// with no head, which no step reuses as a result (settled.mjs restartedPasses): every waiver above low, ended, so the
-// next review of the head weighs it again before it lets go, and every finding the table, the late-round rule, or a
-// residual line of the body accepted. What the Human, a judge, or the bot's own reads recorded outside the passes stays
-// too: sign-offs, waivers, delegations, owed reviews, the rounds and the finding index, whose findings open again as
-// the passes that raised them run again.
-function restartReview(state, now) {
-  state.passes = restartedPasses(state.passes);
-  delete state.dispatched;
-  delete state.remerge;
+// The record's fields a restart voids besides the passes: the dispatch notes, the merge head a review builds on, the bot
+// request, the visual captures, and the quota stops with their choices and stage sign-offs.
+const VOIDED = ['dispatched', 'remerge', 'botRequest', 'captured', 'captures', 'visual', 'quotaStops'];
+
+// `state`, in place, as a review restarted under `now`: a new generation (`restart`), so an attest of a dispatch from
+// before it is refused (record.mjs generationAnswered) and a bot answer from before it counts for nothing (stages.mjs),
+// with every pass result, its findings and carried rulings, and each field VOIDED names gone, and the capture folders
+// of the pull request deleted. What it keeps of the passes is what holds the merge for the Human, in one record
+// (RESTART_HOLDS), which holds it until the Human lets the merge go. The rounds, the finding index, the owed reviews,
+// and the Human's and judges' words recorded outside the passes stay.
+function restartReview(project, state, now) {
+  const at = new Date().toISOString();
+  const holds = restartHolds(state);
+  for (const key of VOIDED) delete state[key];
+  state.passes = holds.length ? { [RESTART_HOLDS]: { at, files: null, carried: holds } } : {};
+  state.restart = { generation: generationOf(state) + 1, at };
   state.settingsSeen = seenAs(now);
+  rmSync(capturesRoot(project, state.pr), { recursive: true, force: true });
 }
 
 // The ids of the passes that count for this head whose result, in the normalized record, holds a finding that blocks:

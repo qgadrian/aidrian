@@ -143,7 +143,9 @@ function refusedEntries(refused) {
 // leaves out is never signed in, so its missing credentials cannot stop a capture that does not need it.
 export const signedVariants = (visual, entries) => visual.variants.filter((variant) => variant.account && entries.some((entry) => entry.variant === variant.id));
 
-export const captureDir = (project, pr, head) => path.join(recordsFolder(stateDir(project)), `pr-${pr}`, 'captures', head);
+// Every head's captures of pull request `pr`, and one head's.
+export const capturesRoot = (project, pr) => path.join(recordsFolder(stateDir(project)), `pr-${pr}`, 'captures');
+export const captureDir = (project, pr, head) => path.join(capturesRoot(project, pr), head);
 
 // The manifest a capture wrote for `head`, or null.
 export function readManifest(project, pr, head) {

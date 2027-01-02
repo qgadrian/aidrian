@@ -502,6 +502,14 @@ test('awaitReview: review already on the PR → already_present, exit-0 shape, n
   assert.equal(forge.posts.length, 0);
 });
 
+test('awaitReview: an answer from before the review last restarted answers nothing, so the wait asks again (#257)', async () => {
+  const forge = fakeForge([{ reviews: [{ id: 1, user: BOT, submitted_at: T(6), commit_id: 'bbb', state: 'COMMENTED' }], reviewComments: [{ pull_request_review_id: 1 }] }]);
+  const r = await awaitReview({ pr: '42', repo: null, reviewer: DEFAULT_REVIEWER, request: true, timeoutSec: 0, intervalSec: 60, notBefore: T(8) }, { forge, ...clock() });
+  assert.notEqual(r.status, 'already_present', 'the review of the head from before the restart');
+  assert.equal(forge.posts.length, 1, 'a request for the restarted review');
+  assert.match(forge.posts[0].fields.body, /head=bbb/u);
+});
+
 test('awaitReview: polls until the bot signal lands, then received; times out otherwise', async () => {
   const forge = fakeForge([{}, {}, { issueComments: [receiptAt(B40, 12)], reactions: [{ user: BOT, content: '+1', created_at: T(12) }] }], { head: B40 });
   const c = clock();
@@ -1268,7 +1276,7 @@ test('aidrian pr prints its usage for an unknown action, and await-review report
     '       aidrian pr attest PR --head SHA --reviewer WHO --findings N --fixed N [--note T]',
     '               [--repo OWNER/NAME]',
     '       aidrian pr attest PR --pass ID --head SHA --reviewer WHO',
-    '               (--findings N --fixed N [--accepted N] | --findings-file FILE) [--settings DIGEST]',
+    '               (--findings N --fixed N [--accepted N] | --findings-file FILE) [--generation N]',
     '               [--verdicts FILE|-] [--repo OWNER/NAME]',
     '       aidrian pr attest PR --check',
     '       aidrian pr checks [PR] [-R OWNER/REPO] [--head SHA] [--wait] [--timeout-sec N]',

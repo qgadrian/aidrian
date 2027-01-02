@@ -15,7 +15,7 @@ import { recordHumanSignoff, signoffCompanion } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
 import * as quota from './quota.mjs';
 import { countedFor } from './settled-bot.mjs';
-import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, settingsDigest, SHA_FULL, unchangedReview, writeLocalState } from './state.mjs';
+import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, generationOf, SHA_FULL, unchangedReview, writeLocalState } from './state.mjs';
 
 // The record to change, as readRecord gives it: the newer of this machine's and the one in the pull request's
 // comments (`remote`, as remoteState read them), so a write never builds on a stale copy. A held comment newer than
@@ -73,14 +73,14 @@ export function remoteState(repo, pr, forge = forgeFor(undefined), config = null
 // fixed, ends one (lib/review/settled.mjs). A finding that holds the merge for the Human stays in `carried` too
 // (findings.mjs recordFindings), until a listing as fixed by its id releases it, or is refused whole (holds.mjs).
 // The read and the write share one call's git facts (lib/git.mjs withGitFacts): each folder's roots, prefix, and remotes.
-// `settings` is the digest of the review settings the pass's dispatch printed (settingsAnswered).
+// `generation` is the restart generation the pass's dispatch printed (generationAnswered).
 export function recordPass(project, args) {
   return withGitFacts(() => writePass(project, args));
 }
 
-function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, accepted = 0, verdictsText = null, findingsText = null, remote = null, reading = undefined, settings = null }) {
+function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, accepted = 0, verdictsText = null, findingsText = null, remote = null, reading = undefined, generation = null }) {
   const state = current(project, pr, repo, remote, reading);
-  const seen = settingsAnswered(state, pass, pr, settings);
+  generationAnswered(state, pass, pr, generation);
   const support = completedRulingSupport(state);
   const unmoved = support.size ? completedDecisionUnmoved(state) : () => {};
   // The record's round count, as the step reads an exec reviewer's findings (stages.mjs): a quiet push keeps it. A head
@@ -135,9 +135,10 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   writeLocalState(project, state, {
     repo,
     decide: (...args) => {
-      // A step that restarted the review while this command ran (run.mjs restartReview) judged the record under other
-      // settings than the ones this result answers: it is written nowhere.
-      if (settingsDigest(args[2]?.disk) !== seen) throw new Error(restartedMessage(pass, pr));
+      // A step that restarted this machine's record while this command ran (run.mjs restartReview) voided what this
+      // result answers: it is written nowhere. The record the command first read of this machine's is the one to compare,
+      // never the one it chose, which may be another machine's newer copy.
+      if (generationOf(args[2]?.disk) !== generationOf(args[2]?.read)) throw new Error(restartedMessage(pass, pr));
       reopenOutcome(state, support);
       unmoved(...args);
     },
@@ -145,20 +146,14 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   return recorded;
 }
 
-const restartedMessage = (pass, pr) => `pass ${pass} was dispatched under other review settings than the ones this review plans under now: the review restarted when the base branch changed them, so this result counts for nothing and nothing was recorded. Run \`aidrian pr review ${pr}\`, and record the pass with the command its new dispatch prints`;
+const restartedMessage = (pass, pr) => `pass ${pass} was dispatched before the review last restarted, when the base branch changed its review settings, so this result counts for nothing and nothing was recorded. Run \`aidrian pr review ${pr}\`, and record the pass with the command its new dispatch prints`;
 
-// The digest of the review settings the record judges its results under (`settingsSeen`, run.mjs settingsRestart), as
-// the attest of pass `pass` answers it, or a throw. `settings` is the digest the pass's dispatch printed in its record
-// command (dispatch.mjs dispatchFor `--settings`), which its dispatch note keeps as `settings` (stages.mjs). A result
-// dispatched under other settings, whether the restart left no note or a newer dispatch of the same pass wrote one, is
-// refused, and so is one with no digest where its note holds one: the command that dispatch printed carried it. An
-// attest with no digest of a pass no dispatch of this release noted, such as one an older release dispatched or one
-// recorded with no dispatch, is taken as before.
-function settingsAnswered(state, pass, pr, settings) {
-  const seen = settingsDigest(state);
-  const noted = isObject(state.dispatched?.[pass]) && typeof state.dispatched[pass].settings === 'string' ? state.dispatched[pass].settings : null;
-  if (settings === null ? noted !== null : settings !== seen || (noted !== null && noted !== settings)) throw new Error(restartedMessage(pass, pr));
-  return seen;
+// Refuses the attest of pass `pass` unless `generation`, the restart generation its dispatch printed in its record
+// command (dispatch.mjs dispatchFor `--generation`), is the one of `state`, the record the command chose
+// (state.mjs generationOf). An attest with none answers generation 0, a record no restart touched: after a restart it is
+// refused, as one an older release dispatched, since what it answers was voided.
+function generationAnswered(state, pass, pr, generation) {
+  if ((generation ?? 0) !== generationOf(state)) throw new Error(restartedMessage(pass, pr));
 }
 
 // Independent passes can be merged and rechecked against the opening support. A different completion or plan

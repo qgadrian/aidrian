@@ -4,7 +4,7 @@
 
 import { markerFor } from '../review-gate.mjs';
 import { ANSWERED, cleanBotAnswer, keepsRecordedCap } from '../pr-await-review.mjs';
-import { sameCommit, settingsDigest } from './state.mjs';
+import { sameCommit } from './state.mjs';
 import { computeVerdict } from '../pr-checks.mjs';
 import { namesCheck } from '../check-names.mjs';
 import { isClean, resolve } from './diff.mjs';
@@ -132,7 +132,7 @@ export async function runStages(s) {
     return { marker: markerFor({ pr: n, repo, head, reviewer: 'code-reviewer', findings, fixed: findings - open }) };
   };
   const wait = awaitBot ?? (await import('../pr-await-review.mjs')).awaitReview;
-  const botWait = (extra) => wait({ pr: String(n), repo, head, request: true, reviewer: config.github.reviewer, timeoutSec: opts.timeoutSec ?? 840, intervalSec: 60, maxRounds, keepRecordedCap: keepsRecordedCap(env, opts.maxRounds !== undefined), validHead: head, grantFloor, ...extra }, { gate });
+  const botWait = (extra) => wait({ pr: String(n), repo, head, request: true, reviewer: config.github.reviewer, timeoutSec: opts.timeoutSec ?? 840, intervalSec: 60, maxRounds, keepRecordedCap: keepsRecordedCap(env, opts.maxRounds !== undefined), validHead: head, grantFloor, notBefore: state.restart?.at ?? null, ...extra }, { gate });
   const headMoved = (bot) => finish('incomplete', { reason: `the pull request moved to ${String(bot.head_sha).slice(0, 7)} before the request on an extra round: run the step again, which reads the grant on the new head`, retry_recommended: true });
   // The bot's answer for this head, recorded as its pass's result. A 👍, or the clean comment it answers a draft with
   // (pr-await-review.mjs latestBotSignal `clean`), leaves nothing open; any other answer holds at least one finding.
@@ -299,10 +299,9 @@ export async function runStages(s) {
         if (visualEntries.length && agents.some(isVisual) && s.manifest?.status !== 'captured') await captureAndAttach(s);
         // What each dispatched pass covers, so its attest records the same files, its stage and whether the head's plan
         // requires the security reviewer for it, which its attest's findings take, the delta base its input named, and
-        // the ids it listed, the only ids a finding it returns may take (findings.mjs recordFindings), and the digest of the
-        // review settings it was dispatched under, which its record command carries (record.mjs settingsAnswered).
+        // the ids it listed, the only ids a finding it returns may take (findings.mjs recordFindings).
         const dispatch = agents.map((pass) => dispatchFor(s, pass, stage));
-        state.dispatched = { ...(state.dispatched ?? {}), ...Object.fromEntries(agents.map((pass, i) => [pass.id, { head, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, stage: stage.name, security: state.planNote?.passes?.[pass.id]?.security === true, base: dispatch[i].base, listed: listedFor(s, pass), ...(settingsDigest(state) ? { settings: settingsDigest(state) } : {}) }])) };
+        state.dispatched = { ...(state.dispatched ?? {}), ...Object.fromEntries(agents.map((pass, i) => [pass.id, { head, files: Array.isArray(pass.files) ? [...pass.files].sort() : null, stage: stage.name, security: state.planNote?.passes?.[pass.id]?.security === true, base: dispatch[i].base, listed: listedFor(s, pass) }])) };
         return finish('dispatch', { stage: stage.name, dispatch });
       }
     }

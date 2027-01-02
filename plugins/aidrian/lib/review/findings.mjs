@@ -485,7 +485,7 @@ export function bodyAccepted(state) {
 // as in a shared copy whose text check withheld `affects`, holds for the Human (heldForHuman) until the next step takes
 // the mark off. bodyAccepted and holdsMerge both read this one predicate, so what a gate holds for the Human an attest
 // that replaces the result carries too.
-export const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && finding.state !== 'fixed';
+const isBodyAccepted = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && finding.state !== 'fixed';
 
 // The first of those above low severity, or that no longer qualifies (bodyAcceptable), such as one a security twin
 // marked since, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` and a judge's
@@ -519,6 +519,10 @@ const aboveLow = (word) => word !== undefined && word !== null && severityOf(wor
 const stepHeld = (finding) => finding.ended !== true
   && ((finding.accepted_by === TABLE_ACCEPTED && (aboveLow(finding.severity) || aboveLow(finding.settled_severity)))
     || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security)));
+// The one pass record a review restart leaves, of the Human's holds alone (settled.mjs restartHolds, run.mjs
+// restartReview). Its id is no plan's, since `+` is in no config name, so no step reuses it as a result, packs it away,
+// or runs it; every gate reads its holds as it reads any pass's, and a posted copy keeps it (publish.mjs namesBy).
+export const RESTART_HOLDS = 'restart+holds';
 // Whether a pass's entry holds the merge for the Human: the step accepted it (stepAcceptedHeld), or a residual line of
 // the body did (bodyAcceptedHeld).
 export const holdsMerge = (finding) => stepHeld(finding) || (isBodyAccepted(finding) && heldForHuman(finding));

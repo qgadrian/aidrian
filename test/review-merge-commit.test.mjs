@@ -1240,11 +1240,13 @@ test('a clean merge carries only while the local base tip is the forge\'s base c
 
 test('while the local base tip is not the forge\'s base commit, every step on the same head reviews the whole change from the local base and reuses nothing', async (t) => {
   for (const name of ['ahead', 'unreadable']) {
+    // process-proof: each case reviews a real repository whose local main the forge's base commit moves past or hides.
     const r = repo(t);
     const first = await r.step({ exec: recorder().exec });
     assert.equal(first.status, 'received');
     // process-proof: local main, the tip the range and the rules are read from, and a real commit past it on the forge.
     const local = r.git('rev-parse', 'main');
+    // process-proof: a real branch off local main holds the commit the forge names as its base.
     r.git('switch', '-q', '-c', 'upstream', 'main');
     r.write('src/lib.js', 'export const lib = 1;\n');
     const ahead = r.commit('the forge base moves on');
@@ -1262,12 +1264,14 @@ test('while the local base tip is not the forge\'s base commit, every step on th
 });
 
 test('a first review from a local base tip the forge does not confirm warns in the plan to fetch the base', async (t) => {
+  // process-proof: a first review in a real repository, whose local main the forge names no commit for.
   const r = repo(t);
   // process-proof: the warning names local main's tip, read from real git.
   const local = r.git('rev-parse', 'main');
   r.forged.oid = 'a'.repeat(40);
   const result = await r.step({ exec: recorder().exec });
   assert.ok(reasonsOf(result).includes(lagReason(lagOf(local, 'a'.repeat(40)))), reasonsOf(result).join('; '));
+  // process-proof: the control, a real repository whose forge names local main's tip, warns of nothing.
   const confirmed = repo(t);
   assert.ok(!reasonsOf(await confirmed.step({ exec: recorder().exec })).some((reason) => reason.includes('fetch main')), 'a confirmed base warns of nothing');
 });
@@ -1340,13 +1344,17 @@ test('a clean merge from a base rewritten under the reviewed head carries no rev
 test('a result is reused only from the same range base: one read from an older local tip misses a rollback the fetched base shows', async (t) => {
   // process-proof: real history, where the head merges a base commit that adds src/lib.js and then takes it back out.
   const r = repo(t);
+  // process-proof: local main's tip, read from real git, is the base the lagging first range runs from.
   const local = r.git('rev-parse', 'main');
+  // process-proof: a real branch off local main holds the base commit the head merges.
   r.git('switch', '-q', '-c', 'upstream', 'main');
   r.write('src/lib.js', 'export const lib = 1;\n');
   const fetched = r.commit('the forge base adds src/lib.js');
   // process-proof: the branch holds the forge's base commit, then deletes its file, back to local main's text.
   r.git('switch', '-q', 'feat');
+  // process-proof: the head really merges the forge's base commit, so the older range lies under the new one.
   r.git('merge', '-q', '--no-edit', 'upstream');
+  // process-proof: the head takes src/lib.js back out, to local main's text, as a real commit.
   r.git('rm', '-q', 'src/lib.js');
   const head = r.commit('take src/lib.js back out');
   // The first step reads from local main, which lags: the range from it holds no src/lib.js at all.
@@ -1368,6 +1376,7 @@ test('a result is reused only from the same range base: one read from an older l
 
 test('a policy read git gave no answer to stops the step, naming the read, instead of planning without the policy', async (t) => {
   for (const [name, file] of [['the head\'s config', '.aidrian/config.json'], ['the gate\'s checklist', 'docs/checklist.md']]) {
+    // process-proof: each case reads its failing file from a real repository with the gate's checklist committed.
     const r = repo(t, { baseConfig: { version: 1, github: { reviewGate: GATE } }, baseFiles: { 'docs/checklist.md': CHECKLIST } });
     // process-proof: the pull request's head commit, whose config read fails in the first case; the base tip's in the second.
     const at = r.git('rev-parse', file === GATE.checklist ? 'main' : 'HEAD');

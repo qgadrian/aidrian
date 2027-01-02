@@ -53,6 +53,9 @@ export async function runStages(s) {
   // The stage the last round runs first: the last one that needs no earlier result, so never the review bot, whose
   // answer is awaited after every earlier pass.
   const finalStage = [...plan.stages].reverse().find((stage) => stage.passes.every((pass) => map[pass.reviewer]?.kind !== 'remote')) ?? null;
+  // A stop after the proportion stop passed a stage on (run.mjs proportionStop) lists that stage's open work first, so
+  // nothing it found is dropped from the round or the result.
+  const carried = (extra) => (s.overflow?.length ? { ...extra, open: [...s.overflow, ...(extra.open ?? [])] } : extra);
   const current = state.rounds.at(-1);
   // A head that only caught up with the base at the cap (step.mjs `catchUp`) runs no pass: the cap carries to it.
   if (s.catchUp && state.rounds.length >= maxRounds) return capReached({ max_rounds: maxRounds });
@@ -311,24 +314,29 @@ export async function runStages(s) {
     if (runOnly) continue;
     const open = stage.passes.map((pass) => [pass, resultFor(pass)]).filter(([, result]) => result?.open > 0);
     const unsigned = plan.flows.filter((flow) => stage.passes.some((pass) => (pass.flows ?? []).includes(flow.id))).map((flow) => [flow, flowStatus(flow)]).filter(([, status]) => !status.signed);
+    // A stage the Human chose to review in place of an out-of-quota reviewer waits for their sign-off before the next.
+    const unsignedStage = fallbacks.find((stop) => stop.stage === stage.name && stop.choice === quota.HUMAN && !stop.signoff);
     if (open.length || unsigned.length) {
-      // A fix needs a new head, and in the last round there is none left: that is the cap, with the work named.
-      return (lastRound ? capReached : (extra) => finish('fix_required', extra))({
+      const extra = {
         stage: stage.name,
         open: open.map(([pass, result]) => ({ pass: pass.id, reviewer: pass.reviewer, head: result.head, open: result.open, findings: result.list ?? null, ...(result.floor === true ? { floor: true } : {}), ...(result.bot?.holds_finding ? { holds_finding: true } : {}), ...(result.bot?.threads_open ? { threads_open: true } : {}), ...(result.dropped?.length ? { dropped: result.dropped } : {}) })),
         // One entry per mistake when slices and the cross pass report the same one.
         ...(stage.passes.some((pass) => pass.role) ? { findings_merged: dedupe(open.map(([pass, result]) => [pass.id, result.list ?? []])) } : {}),
         flows: unsigned.map(([flow, status]) => flowEntry(s, flow, status)),
-      });
+      };
+      // The proportion stop (lib/review/proportion.mjs): a stage whose every open finding is overflow the stop files is
+      // passed on, so every later stage reviews the head too. Never in the last round, whose cap files them as before,
+      // and never past a stage the Human took over and has not signed off: that sign-off comes first.
+      if (!lastRound && await s.proportionStop(extra, { advance: !unsignedStage })) continue;
+      // A fix needs a new head, and in the last round there is none left: that is the cap, with the work named.
+      return (lastRound ? capReached : (more) => finish('fix_required', more))(carried(extra));
     }
-    // A stage the Human chose to review in place of an out-of-quota reviewer waits for their sign-off before the next.
-    const unsignedStage = fallbacks.find((stop) => stop.stage === stage.name && stop.choice === quota.HUMAN && !stop.signoff);
-    if (unsignedStage) return finish('human_required', { stage: stage.name, flows: [], command: [quota.signoffCommand(n, unsignedStage, repoArg)] });
+    if (unsignedStage) return finish('human_required', carried({ stage: stage.name, flows: [], command: [quota.signoffCommand(n, unsignedStage, repoArg)] }));
   }
   // Evidence beyond the reviewers: no flow test deleted without the Human's word, and the required checks of the
   // flows the change touches passed on this head.
   const unaccepted = removedTests.filter((each) => state.signoffs[each.flow]?.head !== head);
-  if (unaccepted.length) return lastRound ? capReached({ stage: 'evidence', tests_removed: unaccepted }) : finish('fix_required', { stage: 'evidence', tests_removed: unaccepted });
+  if (unaccepted.length) return lastRound ? capReached({ stage: 'evidence', tests_removed: unaccepted }) : finish('fix_required', carried({ stage: 'evidence', tests_removed: unaccepted }));
   const wanted = [...new Set(plan.flows.flatMap((flow) => review.flows[flow.id]?.checks ?? []))];
   if (wanted.length) {
     // A flow's `checks` entries are read by check-names.mjs here too, the same as the verdict reads them below: a part
@@ -339,11 +347,13 @@ export async function runStages(s) {
     if (verdict.verdict === 'pending') return finish('checks_pending', { checks: verdict.pending });
     if (verdict.verdict === 'failing') {
       const extra = { stage: 'evidence', checks_failing: [...verdict.failing, ...(verdict.unexpected_skips ?? [])] };
-      return lastRound ? capReached(extra) : finish('fix_required', extra);
+      return lastRound ? capReached(extra) : finish('fix_required', carried(extra));
     }
   }
   const human = plan.flows.filter((flow) => flow.signoff === 'human' && !keptSignoffs.has(flow.id));
-  if (human.length) return finish('human_required', { flows: human.map((flow) => flow.id), command: human.map((flow) => `aidrian pr signoff ${n} --flow ${flow.id} --head ${head}${repoArg}`) });
+  if (human.length) return finish('human_required', carried({ flows: human.map((flow) => flow.id), command: human.map((flow) => `aidrian pr signoff ${n} --flow ${flow.id} --head ${head}${repoArg}`) }));
+  // Every stage passed but the overflow the proportion stop passed on: the review stops on this head (run.mjs proportionCap).
+  if (s.overflow?.length) return s.proportionCap({ stage: 'proportion', open: s.overflow });
   return finish('received', {});
 }
 

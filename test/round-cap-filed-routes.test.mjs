@@ -73,6 +73,8 @@ test('the autopilot and review loop skills take the next step from the gate`s ro
   const plan = flat('pr-review-loop/references/review-plan.md');
   const filing = plan.slice(plan.indexOf('## At the cap: full autonomy files the findings'));
   assert.match(filing, /On `await-bot`, file nothing yet, and neither park the merge nor take a judge's waiver: run `route\.command`/u);
+  // The proportion stop sends a session here under the team's auto-merge consent alone, so the section names it too.
+  assert.match(filing.slice(0, filing.indexOf('Ask the Human nothing')), /at a `round_limit` with `proportion_stop` also under the team's auto-merge consent alone: take the route under either/u);
   // No skill matches the sentence a refusal carries: branch text in it could match too.
   for (const [name, text] of [['autopilot', phases], ['review loop', plan], ['pr-auto-merge', flat('pr-auto-merge/SKILL.md')]]) assert.ok(!text.includes(BOT_WAIT), name);
   // The review loop's own cap dispatcher, the `round_limit` stop, sends the wait to that section before any judge's waiver.

@@ -297,8 +297,10 @@ function gateOf(raw) {
   return { enabled: gate?.enabled === true, checklist: typeof gate?.checklist === 'string' && gate.checklist ? gate.checklist : null };
 }
 
-// A checklist path as the step's file list names it: from the project root, with no `./` and no `#` section.
-const checklistFile = (value) => path.posix.normalize(value.split('#')[0]);
+// A checklist path as the step's file list names it: from the project root, with no `./`. The visual checklist names a
+// section after `#`, which dispatch.mjs passInput cuts before it reads the file; the gate's path is read whole, `#` and
+// all, so only the visual one is cut.
+const checklistFile = (value) => path.posix.normalize(value);
 
 // The checklists a reviewer reads at `commit` (dispatch.mjs passInput): the review gate's, when the gate is on, and the
 // visual review's. A config that does not parse names none, and says so.
@@ -307,7 +309,7 @@ function checklistsAt(project, commit) {
   if (unreadable) return { unreadable: true, gate: null, files: [] };
   const gate = gateOf(raw);
   const visual = raw?.review?.visual?.checklist;
-  const files = [gate.enabled ? gate.checklist : null, typeof visual === 'string' && visual ? visual : null].filter(Boolean).map(checklistFile);
+  const files = [gate.enabled ? gate.checklist : null, typeof visual === 'string' && visual ? visual.split('#')[0] : null].filter(Boolean).map(checklistFile);
   return { unreadable: false, gate, files };
 }
 

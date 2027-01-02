@@ -650,12 +650,22 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
   assert.throws(() => boundedReads(0, () => 1)(), OutOfTime);
   // A read the deadline stopped is one too, though the forge's own error says nothing of time; one that failed with time
   // left is not.
+  // The forge's stopped read carries code ETIMEDOUT (github-cli.mjs runGh); the budget tells it by that code.
+  const killed = () => {
+    throw Object.assign(new Error('gh: stopped'), { code: 'ETIMEDOUT' });
+  };
   let at = 0;
-  const stopped = budgetedForge(() => ({ change: () => ((at = 5000), assert.fail('gh: killed')) }), 4000, () => at);
+  // 2 s left, under the view's own 3 s cap: the deadline is the limit that stopped the read.
+  const stopped = budgetedForge(() => ({ change: () => ((at = 5000), killed()) }), 2000, () => at);
   assert.throws(() => stopped.change('5'), OutOfTime);
+  // A read stopped at its own cap, with time left in the hook, is no deadline.
   at = 0;
-  const failedRead = budgetedForge(() => ({ change: () => assert.fail('gh: HTTP 502') }), 4000, () => at);
-  assert.throws(() => failedRead.change('5'), (error) => !(error instanceof OutOfTime) && /HTTP 502/u.test(error.message));
+  const capped = budgetedForge(() => ({ change: killed }), 100_000, () => at);
+  assert.throws(() => capped.change('5'), (error) => !(error instanceof OutOfTime));
+  // An HTTP error that comes back after the deadline is a failure, not a timeout.
+  at = 0;
+  const lateFailure = budgetedForge(() => ({ change: () => ((at = 5000), assert.fail('gh: HTTP 502')) }), 4000, () => at);
+  assert.throws(() => lateFailure.change('5'), (error) => !(error instanceof OutOfTime) && /HTTP 502/u.test(error.message));
   // Through the guard: a denial reason, and the merge does not run. The hold reads the clock once a git read, first.
   let holdReads = 0;
   baseProblem(project, { repo: 'origin', git: () => ((holdReads += 1), {}) });

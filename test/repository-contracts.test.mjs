@@ -284,8 +284,10 @@ const REVIEW_PLAN = 'plugins/aidrian/skills/pr-review-loop/references/review-pla
 function reviewPlanPointerProblems(text, headings) {
   const flat = text.replace(/\s+/gu, ' ');
   const problems = [];
-  for (const match of flat.matchAll(/review-plan\.md`? § ([^§]{0,200})/gu)) {
-    const words = match[1];
+  // Each pointer is found by its start alone, and its words read without consuming them, so a second pointer close
+  // behind the first is read too.
+  for (const match of flat.matchAll(/review-plan\.md`?(?: §|,) /gu)) {
+    const words = flat.slice(match.index + match[0].length, match.index + match[0].length + 200);
     const whole = headings.some((heading) => words.startsWith(heading) && !/^[\p{L}\p{N}:']/u.test(words.slice(heading.length)));
     if (!whole) problems.push(`§ ${words.slice(0, 60)}`);
   }
@@ -300,12 +302,14 @@ test('every review-plan.md § pointer in plugin text names a whole heading of th
   assert.deepEqual(reviewPlanPointerProblems('as `references/review-plan.md` § At the cap says.', headings), ['§ At the cap says.']);
   assert.deepEqual(reviewPlanPointerProblems('`references/review-plan.md`\n§ At the cap: extra\n  rounds says, then', headings), []);
   assert.deepEqual(reviewPlanPointerProblems('review-plan.md § At the cap: a judge', headings), ['§ At the cap: a judge']);
+  assert.deepEqual(reviewPlanPointerProblems('review-plan.md § At the cap: extra rounds says. review-plan.md § At the cap says.', headings), ['§ At the cap says.'], 'a second pointer right behind the first');
+  assert.deepEqual(reviewPlanPointerProblems("pr-review-loop's references/review-plan.md, At the cap)", headings), ['§ At the cap)'], 'a pointer with a comma for its §');
   const files = tracked.filter((file) => file.startsWith('plugins/aidrian/') && !file.includes('/vendor/') && /\.(?:md|mjs|json|toml)$/u.test(file));
   let pointers = 0;
   const problems = [];
   for (const file of files) {
     const text = readFileSync(path.join(ROOT, file), 'utf8');
-    pointers += [...text.replace(/\s+/gu, ' ').matchAll(/review-plan\.md`? § /gu)].length;
+    pointers += [...text.replace(/\s+/gu, ' ').matchAll(/review-plan\.md`?(?: §|,) /gu)].length;
     for (const problem of reviewPlanPointerProblems(text, headings)) problems.push(`${file}: ${problem}`);
   }
   assert.ok(pointers > 0, 'the plugin text holds pointers to read');

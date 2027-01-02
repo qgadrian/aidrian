@@ -1083,6 +1083,7 @@ test('a clean merge whose base edits a checklist a reviewer reads reviews the wh
   for (const [name, config, file] of [
     ['the review gate\'s checklist', { version: 1, github: { reviewGate: GATE } }, 'docs/checklist.md'],
     ['the visual review\'s checklist, named with a section', { version: 1, review: { visual: VISUAL } }, 'docs/visual.md'],
+    ['a gate checklist whose file name holds a #, which the gate reads whole', { version: 1, github: { reviewGate: { ...GATE, checklist: 'docs/review#release.md' } } }, 'docs/review#release.md'],
   ]) {
     const r = receivedOn(t, config, { [file]: CHECKLIST });
     r.mergeMain({ [file]: `${CHECKLIST}- Errors say what to do next.\n` });

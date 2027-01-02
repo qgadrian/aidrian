@@ -68,7 +68,7 @@ A `note full-auto` line says the team set `projectRun.fullAuto`: the session the
 run on with no person (loop.md § Continued). Each `note human:` line after it names something that still waits on a
 person, or a setting that parks more than it must; none blocks the run.
 A `note full-autonomy` line says the team and this machine turned full autonomy on, and names the floors it covers
-(pr-review-loop's references/review-plan.md, At the cap); the `note human:` lines still hold, and it blocks nothing.
+(pr-review-loop's references/review-plan.md § At the cap: full autonomy files the findings); the `note human:` lines still hold, and it blocks nothing.
 
 ## 3. The snapshot
 

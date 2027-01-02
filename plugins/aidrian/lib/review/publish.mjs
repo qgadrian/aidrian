@@ -31,7 +31,7 @@ import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { FLOW_ID, NAME } from './config.mjs';
 import { fileAt } from './diff.mjs';
-import { blocks, BODY_ACCEPTED, FINDING_STATES, GROUPS, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
+import { blocks, BODY_ACCEPTED, FINDING_STATES, GROUPS, isClosed, isFindingId, isMint, isOutside, LATE_ACCEPTED, MAX_PATH, recordedFindings, RESTART_HOLDS, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
 import { DEPTHS, ONLY_NON_BEHAVIOUR } from './plan.mjs';
 
 // The words that report a withholding, whatever matched: never the matched text, its pattern, or the list it is on.
@@ -387,7 +387,7 @@ function namesBy(state, names) {
   const pairs = [...(Array.isArray(note.pairs) ? note.pairs : []), ...(Array.isArray(state.invariants?.items) ? state.invariants.items : [])]
     .filter((each) => isObject(each) && fit(each.flow) && fit(each.invariant));
   return {
-    passes: new Set([...entries.map(([id]) => id), ...Object.keys(isObject(state.dispatched) ? state.dispatched : {}).filter((id) => PASS_ID.test(id))]),
+    passes: new Set([...entries.map(([id]) => id), ...Object.keys(isObject(state.dispatched) ? state.dispatched : {}).filter((id) => PASS_ID.test(id)), RESTART_HOLDS]),
     stages: new Set(entries.map(([, entry]) => entry.stage).filter(fit)),
     reviewers: new Set([...entries.map(([, entry]) => entry.reviewer), ...names, ...ENGINE_NAMES].filter(fit)),
     pairs: new Set(pairs.map((each) => JSON.stringify([each.flow, each.invariant]))),
@@ -870,6 +870,7 @@ function allowlisted(state, post, counter) {
     floored: bool,
     repo: check((value) => typeof value === 'string' && REPO.test(value)),
     updatedAt: date,
+    startedOver: date,
     rounds: list((round) => object(round, {
       head: sha,
       at: date,

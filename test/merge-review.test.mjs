@@ -20,7 +20,7 @@ import { waitingRoute } from '../plugins/aidrian/lib/rules/review-extend.mjs';
 import { lexCommand, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
 
 import { hookCall } from './hook-call.mjs';
-import { forged, repo as trustRepo, trailOf, treeOf } from './merge-trust-fixture.mjs';
+import { forged, plannedOn, repo as trustRepo, trailOf, treeOf } from './merge-trust-fixture.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 // The strategy placeholder every merge command a deny names carries (remotes.mjs STRATEGY_FLAG).
@@ -1264,7 +1264,6 @@ test('a merge naming no repository, of a number recorded for several repositorie
 test('for a session no Human attends, a pointer file that does not read strictly on either branch denies the merge, naming it and the branch', (t) => {
   // The stale default folder allows auto-merge and names the required check the trail's rows pass.
   const r = trustRepo(t);
-  r.record(forged());
   const merge = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
   // `pointers` maps a branch to its `.aidrian.json`, `extra` `<branch>:<file>` to a file only REST reads give. `broken`
   // is the `<branch>:<file>` neither the trail nor the forge can give, and `late` the one whose read the guard's deadline
@@ -1294,6 +1293,9 @@ test('for a session no Human attends, a pointer file that does not read strictly
     return check(merge, { cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: () => ({ number: 7, headRefOid: HEAD }), unattendedMark: () => ({ root: r.dir }), trustForge: forge, startedAt: at, now: () => (expired ? at + 60_000 : at) });
   };
   for (const base of ['main', 'release']) {
+    // The review on record was planned on this base, as a step on a pull request into it records it, so the review
+    // settings check (plannedProblem) passes and only a pointer can refuse.
+    r.record((state) => (forged()(state), state.outcome.settings = plannedOn(r.text, base)));
     assert.equal(guard(base, {}), null, `${base}: no pointer`);
     assert.equal(guard(base, { [base]: JSON.stringify({ dir: 'team' }) }, { [`${base}:team/config.json`]: r.text }), null, `${base}: a valid pointer`);
     for (const [kind, text, error] of [

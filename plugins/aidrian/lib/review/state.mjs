@@ -34,11 +34,11 @@ import { realFile, withLocks } from '../jsonl.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { recordsFolder, remoteStateDirs, stateDir } from '../project.mjs';
 import { originRepo, repoName } from '../remotes.mjs';
-import { holdsMerge, isClosed, isFindingId, isMint, listOf, normalizeFindings, recordedFindings, recordFindings } from './findings.mjs';
+import { holdsMerge, isClosed, isFindingId, isMint, listOf, normalizeFindings, recordedFindings, recordFindings, RESTART_HOLDS } from './findings.mjs';
 import { keepHuman, keepStandIns, keepWork, reconcilePasses, sameReview } from './record-merge.mjs';
 import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, NO_JUDGE, plainChecker, postedCopy, SESSION_VERDICT, untextedBlocking, WITHHELD } from './publish.mjs';
 import { summaryLines as quotaLines } from './quota.mjs';
-import { preExistingLines, ruledLines } from './settled.mjs';
+import { preExistingLines, restartHolds, ruledLines } from './settled.mjs';
 import { splitPasses } from './split.mjs';
 
 export const SUMMARY_MARKER = '<!-- aidrian-review-summary -->';
@@ -89,9 +89,20 @@ export const sameCommit = (a, b) => typeof a === 'string' && typeof b === 'strin
 export const SHA_REF = /^[0-9a-f]{7,40}$/iu;
 export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 
-// `outcome` is the review step's last return, { status, head, at, reason?, reasons?, depth?, carried_from?, carried_base? }, which the
+// `outcome` is the review step's last return, { status, head, at, reason?, reasons?, depth?, carried_from?, carried_base?, settings? }, which the
 // merge guard reads (lib/rules/github/merge-review.mjs). `reasons` and `depth`, on a `none_needed` alone, are its plan's, which
-// `aidrian pr auto-merge` reads (lib/pr-auto-merge.mjs reviewProblem). `carried_from` is the head whose `received` review a clean
+// `aidrian pr auto-merge` reads (lib/pr-auto-merge.mjs reviewProblem). `settings`, on every outcome the review step
+// writes once it read the base, is { branch, digest, keys }: the base branch whose `review` group the step planned under,
+// as this checkout had it (in-force.mjs baseReviewAt), and that group's digest, whole and per key (review/config.mjs
+// reviewSettings); a carried review's is the group its carry was checked under. The gate and the merge guard's unattended
+// route refuse a `received`, `none_needed`, or `round_limit` whose settings are missing, or differ from the default
+// branch's or the base's now (pr-auto-merge.mjs plannedProblem); a step that finds others starts a new record
+// (plannedElsewhere, startOver); a write that names none, such as a stop outside the step, keeps the ones on record. A
+// posted copy that keeps the receipt keeps them, so a machine that continues from it does not start over; a redacted one
+// (publish.mjs withoutEvidence) does not, and that machine reviews the change again. `startedOver` is when the record
+// last started over: a bot answer before it counts for nothing (stages.mjs), and a write that read the record on the
+// other side of it reconciles nothing across it (startedApart).
+// `carried_from` is the head whose `received` review a clean
 // merge from the base branch carried to `head` (lib/review/run.mjs), and `carried_base` the base commit it merged in;
 // the summary comment shows both under **Carried review** (carriedLines). `remerge` is { head, from }: the merge head
 // whose review covers only what the merge itself changed, and the reviewed head it builds on. `pending` holds the
@@ -114,6 +125,11 @@ export const emptyState = (pr, repo) => ({ version: 1, revision: 0, pr, repo, ro
 
 // The review step's statuses after which nothing is left to review on that head.
 export const FINISHED = new Set(['received', 'none_needed']);
+// An outcome's `settings`: the branch its review settings were read from, and their digest (review/config.mjs
+// reviewSettings), whole and by key.
+const HEX64 = /^[0-9a-f]{64}$/u;
+export const isSettings = (settings) => isObject(settings) && typeof settings.branch === 'string' && settings.branch !== '' && typeof settings.digest === 'string' && HEX64.test(settings.digest)
+  && isObject(settings.keys) && Object.values(settings.keys).every((each) => typeof each === 'string' && HEX64.test(each));
 // The review step's statuses on a head where the review is stopped at its round limit and nothing runs: the cap's check
 // waits for its judge, or the cap stands. Not `extension_ask`: there the step waits for the Human's answer to the
 // extra-round question, which comes first.
@@ -150,16 +166,89 @@ export function answerPending(state, kind, { head, by, repo = null, isAncestor =
 // Notes the review step's return on `state`: its outcome, and, once finished by a review, every gate review owed on
 // that head or an earlier one it descends from answered.
 // `repo` is the step's repository: a gate review owed for another one stays owed.
-export function noteOutcome(state, { status, head, reason, carried_from, carried_base, plan, cap }, isAncestor = () => false, repo = null) {
+export function noteOutcome(state, { status, head, reason, carried_from, carried_base, plan, cap, settings }, isAncestor = () => false, repo = null) {
   const carried = typeof carried_from === 'string' ? { carried_from, ...(typeof carried_base === 'string' ? { carried_base } : {}) } : {};
   const reasons = status === 'none_needed' && Array.isArray(plan?.reasons) ? { reasons: plan.reasons.slice(0, MAX_REASONS).map(clip), depth: plan.depth } : {};
   // A round_limit, and a check at the cap waiting for its judge, keep what stopped it (review/run.mjs capCause), this
   // machine's alone: the posted copy drops it.
   const cause = CAPPED.has(status) && isObject(cap) ? { cap } : {};
-  state.outcome = { status, head, at: new Date().toISOString(), ...(reason ? { reason: clip(reason) } : {}), ...reasons, ...carried, ...cause };
+  // The review settings the step planned under (step.mjs prepareStep `settings`, null for none it could read), which
+  // `aidrian pr auto-merge` compares with the branches' now (pr-auto-merge.mjs plannedProblem). A write that gives none,
+  // as a stop outside the step or an error, changes only the status: the outcome keeps the ones on record.
+  if (settings === undefined) settings = state.outcome?.settings;
+  const planned = isSettings(settings) ? { settings: { branch: settings.branch, digest: settings.digest, keys: { ...settings.keys } } } : {};
+  state.outcome = { status, head, at: new Date().toISOString(), ...(reason ? { reason: clip(reason) } : {}), ...reasons, ...carried, ...cause, ...planned };
   // A carried outcome ran no review, so it answers none: a review owed on the merge head stays owed.
   if (FINISHED.has(status) && typeof carried_from !== 'string') answerPending(state, 'review', { head, by: status, isAncestor, repo });
   return state;
+}
+
+// Whether the review step, planning under `now` (step.mjs prepareStep `settings`, null when the base has no config it
+// can read), must start a new record over one whose last outcome is `outcome`: the outcome names other settings, or it
+// is decided (FINISHED, CAPPED) and names none, as one written before they were recorded or copied from a posted record.
+// Nothing judged under settings other than the ones in force is reused, carried, or certified.
+export function plannedElsewhere(outcome, now) {
+  if (!isObject(outcome) || !now) return false;
+  if (!Object.hasOwn(outcome, 'settings')) return FINISHED.has(outcome.status) || CAPPED.has(outcome.status);
+  return outcome.settings?.branch !== now.branch || outcome.settings?.digest !== now.digest;
+}
+
+// `state`, in place, as a review that started over: an empty record (emptyState), so its next round is another first
+// round, which reconciliation never merges with the old review's (record-merge.mjs sameReview, startedApart), and
+// `startedOver` now, before which no bot answer counts. It keeps what no review may lose: the revision, so its next write
+// is the newer record; the id counter, so no id is minted twice; the owed entries; full autonomy's stand-ins and judges'
+// briefs (keepStandIns); and what holds the merge for the Human, in one record (RESTART_HOLDS, settled.mjs restartHolds),
+// whatever the new review's passes find.
+export function startOver(state) {
+  const at = new Date().toISOString();
+  const fresh = { ...emptyState(state.pr, state.repo), revision: state.revision ?? 0, pending: pendingOf(state), startedOver: at };
+  if (Number.isSafeInteger(state.idCounter)) fresh.idCounter = state.idCounter;
+  keepStandIns(fresh, state);
+  keepHolds(fresh, state, at);
+  for (const key of Object.keys(state)) delete state[key];
+  return Object.assign(state, fresh);
+}
+
+// Drops from `state`, in place, every piece of evidence not recorded under the review settings of digest `digest` (the
+// step's, prepareStep `settings`): each pass result and quota stop whose `settings` is another digest, or none, as one an
+// older release, a dispatch from before a start over, or a step on a base it could not read recorded. Only a result a
+// step or an attest recorded under the settings the step plans under is reused, carried, or certified; what the dropped
+// results held for the Human stays (keepHolds). A record no step wrote an outcome on, as one an attest wrote first, was
+// planned under no settings yet: what it holds with none is judged under the step's, as it always was, and takes them.
+export function keepPlannedUnder(state, digest) {
+  if (!isObject(state.outcome)) {
+    for (const entry of [...Object.entries(isObject(state.passes) ? state.passes : {}).filter(([id]) => id !== RESTART_HOLDS).map(([, result]) => result), ...listOf(state.quotaStops)]) {
+      if (isObject(entry) && entry.settings === undefined) entry.settings = digest;
+    }
+  }
+  const foreign = (entry) => !isObject(entry) || entry.settings !== digest;
+  const passes = isObject(state.passes) ? state.passes : {};
+  const dropped = Object.fromEntries(Object.entries(passes).filter(([id, result]) => id !== RESTART_HOLDS && foreign(result)));
+  if (Object.keys(dropped).length) {
+    keepHolds(state, { passes: { ...dropped, ...(passes[RESTART_HOLDS] ? { [RESTART_HOLDS]: passes[RESTART_HOLDS] } : {}) } }, new Date().toISOString());
+    for (const id of Object.keys(dropped)) delete state.passes[id];
+  }
+  if (Array.isArray(state.quotaStops)) state.quotaStops = state.quotaStops.filter((stop) => !foreign(stop));
+  return state;
+}
+
+// Puts what holds the merge for the Human on `from` (settled.mjs restartHolds) into `state`'s one record of them.
+function keepHolds(state, from, at) {
+  const holds = restartHolds(from);
+  if (!isObject(state.passes)) state.passes = {};
+  if (holds.length) state.passes[RESTART_HOLDS] = { at, files: null, carried: holds };
+  else delete state.passes[RESTART_HOLDS];
+}
+
+// Which side of a start over a write is on (startOver `startedOver`), against `read`, the record it was read from: 'disk'
+// when the file started over since the read, so the write, as a step or an attest that read the old review, would put
+// that review back over the new one; 'state' when the write itself started over, so the file's evidence belongs to the
+// old review; else null, as for a state no reader returned.
+function startedApart(state, disk, read) {
+  if (read === undefined || !isObject(disk)) return null;
+  const at = (record) => record?.startedOver ?? null;
+  if (at(disk) !== at(read)) return 'disk';
+  return at(state) !== at(read) ? 'state' : null;
 }
 
 // The reviews still owed on `state`: its pending entries not answered, a request sent included.
@@ -836,8 +925,18 @@ export const extensionsConflict = (pr) =>
   `the review record of #${pr} changed while this command ran: another write changed its extension checks, so nothing was recorded. Run the command again on the current record`;
 
 function mergeSince(state, disk, removed, read, step, selected) {
+  const apart = startedApart(state, disk, read);
+  if (apart === 'disk') throw new Error(`the review record of #${state.pr} started over while this command ran, when the base branch changed its review settings, so nothing was recorded: run \`aidrian pr review ${state.pr}\` again`);
   const gate = sinceRead(state, disk, read);
   if (!gate) return [];
+  // A write that started the review over takes only what no review may lose from the file: the owed entries, the id
+  // counter, and the revision. Its passes, the Human's words, and the rest belong to the review it ended.
+  if (apart === 'state') {
+    state.pending = mergePending(disk.pending, state.pending);
+    if (Number.isSafeInteger(disk.idCounter) && disk.idCounter > (Number.isSafeInteger(state.idCounter) ? state.idCounter : 0)) state.idCounter = disk.idCounter;
+    state.revision = Math.max(state.revision ?? 0, disk.revision ?? 0);
+    return [];
+  }
   const json = (list) => JSON.stringify(Array.isArray(list) ? list : []);
   const changed = json(disk.extensions) !== json(read?.extensions);
   if (changed && !step && json(state.extensions) !== json(read?.extensions)) throw new Error(extensionsConflict(state.pr));
@@ -1432,7 +1531,7 @@ export function prunePasses(state, slices, keep = new Set()) {
     if (!live.has(reviewer)) live.set(reviewer, new Map(splitPasses(reviewer, slices, { halved: state.halved ?? {} }).filter((pass) => pass.role === 'slice').map((pass) => [pass.id, JSON.stringify([...pass.files].sort())])));
     if (live.get(reviewer).get(id) === JSON.stringify(result.files ?? null)) continue;
     const carried = listOf(result.carried).filter((finding) => isObject(finding) && finding.attested && holdsMerge(finding));
-    if (carried.length) state.passes[id] = { head: result.head, at: result.at, files: null, carried };
+    if (carried.length) state.passes[id] = { head: result.head, at: result.at, files: null, carried, ...(typeof result.settings === 'string' ? { settings: result.settings } : {}) };
     else delete state.passes[id];
   }
   return state;

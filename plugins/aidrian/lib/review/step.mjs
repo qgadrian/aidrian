@@ -7,7 +7,7 @@ import { roundCapProblem } from '../pr-await-review.mjs';
 import { isolate } from './env.mjs';
 import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve } from './diff.mjs';
 import { isJudgeRuling } from './approvals.mjs';
-import { checkReview } from './config.mjs';
+import { checkReview, reviewSettings } from './config.mjs';
 import { invariantsOf } from './flows.mjs';
 import { packageRoots } from './split.mjs';
 import { contentFlows } from './content.mjs';
@@ -16,7 +16,7 @@ import { buildPlan, classify, DEPTHS, detectFlows, HARNESS_FLOW, mergePlans, mer
 import { flowsFloor, policyFilesLifted } from './merge-trust.mjs';
 import { botCommentsOf, BUILT_IN, confinedReason, resolveEngine, reviewerMap, satisfies } from './reviewers.mjs';
 import { buildHistory, closingSwitch, extensionLogger, stopConsent, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
-import { heldMessage, noteLocalOutcome, publishState, readLocalState, readRecord, recordFile, sameCommit, summaryToEdit } from './state.mjs';
+import { heldMessage, keepPlannedUnder, noteLocalOutcome, plannedElsewhere, publishState, readLocalState, readRecord, recordFile, sameCommit, startOver, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { repoFlag } from '../remotes.mjs';
 import { isFindingId, MAX_COUNTER, notedPlan, recordFindings, scopeFindings } from './findings.mjs';
@@ -173,6 +173,10 @@ export async function prepareStep(s) {
   // machine settings (the engine) come from the checkout.
   const baseReview = baseReviewAt(project, baseTip);
   const headReview = baseReviewAt(project, head) ?? checkReview({}, project.paths.config, []);
+  // The review settings this step plans under, which every outcome it writes records (state.mjs noteOutcome): the base
+  // branch and the digest of the base's own `review` group, never the one in force, since what the head adds is reviewed
+  // as the head's. None when the base has no config it can read.
+  s.settings = baseReview && info.baseRefName ? { branch: info.baseRefName, ...reviewSettings(baseReview) } : null;
   const { review, changed } = reviewInForce(baseReview, headReview);
   const effective = { ...config, review };
   // The files that decide how the project is reviewed besides the config: the plan command's, the visual hooks', and
@@ -246,6 +250,13 @@ export async function prepareStep(s) {
     return { status: 'incomplete', pr: n, repo, head, reason, retry_recommended: false };
   }
   let state = record.state;
+  // A record whose last outcome was planned under other review settings than the base holds now, or a decided one that
+  // names none, starts over (state.mjs plannedElsewhere, startOver): the step reviews the change as a new review, on
+  // another first round, and reuses, carries, and certifies nothing judged under the old settings. Then every result and
+  // quota stop recorded under other settings, or none, as a dispatch from before the start over attested late, goes
+  // (state.mjs keepPlannedUnder), what it held for the Human kept.
+  if (plannedElsewhere(state.outcome, s.settings)) startOver(state);
+  if (s.settings) keepPlannedUnder(state, s.settings.digest);
   // The record is floored before any id is minted: `aidrian pr attest` mints only into a floored record. Where the
   // record is posted, the floor is the highest id among the members' markers (R4); a read of them that failed before
   // the record's first id floors nothing, so neither this step nor attest mints one.
@@ -538,8 +549,9 @@ export async function prepareStep(s) {
   // reviewed, a merge git cannot read, or `mergeNote`) is never reused, whatever files the pass covers: it was judged
   // without that rule, or on a range nobody could read.
   // Accepted residual (tracked on pull request #457): after a resolution-only review, a commit on the base branch that
-  // changes how the project is reviewed, while the pull request's head stays the same, runs no pass again: a result for
-  // this head is reused by its head alone. Main behaves the same.
+  // changes how the project is reviewed outside its `review` group, while the pull request's head stays the same, runs
+  // no pass again: a result for this head is reused by its head alone. Main behaves the same. A change to the base's
+  // `review` group starts the record over (plannedElsewhere above), so no result is left to reuse.
   const resultFor = (pass) => {
     const result = state.passes[pass.id];
     if (!result || result.evidenceWithheld === true || result.notesWithheld === true || !sameFiles(pass, result)) return null;

@@ -15,11 +15,11 @@ import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
 import { fromProject, fromProjectsProblem, fromProjectsProblems, isPluginTarget, policyLinkProblem, projectHash } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { mergeQueueProblem, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
-import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { CAPPED, emptyState, FINISHED, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { guardWaiver } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { check as checkAt, checkMcp, judgeMerge, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { lexCommand, readInvocation, sourceOf } from '../plugins/aidrian/lib/shell-lex.mjs';
-import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
+import { DELIVERS, plannedOn, SESSION } from './merge-trust-fixture.mjs';
 
 // A merge from another project (docs/review.md#a-merge-from-another-project): a project run's driver pinned to
 // acme/widgets (A) merges pull request #7 of acme/notes (B), only when B's own team lists A on the forge, and every
@@ -117,9 +117,12 @@ function fixture(t, { team = teamOf() } = {}) {
   const source = () => ({ host: 'github.com', repo: 'acme/widgets', run: 'launch', home: a.project() });
   // A record of #7 of `repo`, in the state folder of a checkout whose origin spells it `spelled`, as B's review writes it:
   // B's own by default.
+  // A finished outcome is planned under the review settings B's team commits, as B's review step records them, unless
+  // the edit set `settings` itself.
   const bRecord = (edit, { repo = 'acme/notes', spelled = repo } = {}) => {
     const state = emptyState(7, repo);
     edit(state);
+    if ((FINISHED.has(state.outcome?.status) || CAPPED.has(state.outcome?.status)) && !Object.hasOwn(state.outcome, 'settings')) state.outcome.settings = plannedOn(JSON.stringify(team));
     const folder = repositoryStateDir('github.com', spelled);
     folders.push(folder);
     const file = recordFile(foreignRecords(folder, repo), 7, repo);
@@ -769,6 +772,24 @@ test('a merge from another project is `gh pr merge` naming its host in its own w
     `gh api --hostname github.com -X PUT https://ghe.example.com/api/v3/repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
     `gh api --hostname github.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD} --input body.json`,
   ]) assert.match(guard(fx, { command }) ?? '', api, command);
+});
+
+test('a merge from another project holds that repository`s review to the review settings its branches commit now (#257)', (t) => {
+  const fx = fixture(t);
+  fx.bRecord(fx.received());
+  assert.equal(guard(fx), null, 'planned under the settings its team commits');
+  fx.bRecord((state) => {
+    fx.received()(state);
+    state.outcome.settings = plannedOn(JSON.stringify({ version: 1, review: { flows: { pay: { files: ['src/pay/**'] } } } }));
+  });
+  const moved = /the review of head abcdef1 is `received`, and it was planned under other review settings than main holds now \(review\.flows\): run `aidrian pr review` again/u;
+  assert.match(guard(fx) ?? '', moved, 'the guard');
+  assert.match(gate(t, fx).result.why, moved, 'as the gate decides it');
+  fx.bRecord((state) => {
+    fx.received()(state);
+    state.outcome.settings = undefined;
+  });
+  assert.match(guard(fx) ?? '', /its record holds no review settings it was planned under/u, 'a record with none');
 });
 
 test('a merge from another project waits for the Human on a none_needed review that team`s unreviewedPaths do not let stand', (t) => {

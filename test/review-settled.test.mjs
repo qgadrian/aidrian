@@ -1196,7 +1196,7 @@ for (const [label, during] of [
       return [];
     });
     const { recording: _recording, ...kept } = passes()[slice] ?? {};
-    assert.deepEqual([held(), Object.keys(kept), kept.at, kept.carried?.map((each) => [each.id, each.attested])], [[id], ['head', 'at', 'files', 'carried'], at, [[id, raisedAt]]], 'nobody released it: the slice keeps it, with its mark, and nothing else');
+    assert.deepEqual([held(), Object.keys(kept), kept.at, kept.carried?.map((each) => [each.id, each.attested])], [[id], ['head', 'at', 'files', 'carried', 'settings'], at, [[id, raisedAt]]], 'nobody released it: the slice keeps it, with its mark and the review settings it was recorded under, and nothing else');
     assert.equal(residuals, undefined, 'and is judged as no pass of the plan');
     if (during) {
       // The slice's id comes back, with its file as the slice reviewed it.
@@ -1426,7 +1426,8 @@ test('the review step: an agent pass listing the finding as fixed ends the waive
   r.setBody(body([RESIDUAL]));
   assert.equal((await run([FILE_REPEAT], '1\n2\n3\n')).record.open, 0);
   const state = readLocalState(r.project, 7);
-  state.passes['agent:code-reviewer'] = { head: 'h2', reviewer: 'code-reviewer', files: null, findings: 1, open: 0, list: [{ title: RAISED, file: 'src/a.js', state: 'fixed' }] };
+  // As an attest records it: under the review settings the record's outcome names (record.mjs recordPass).
+  state.passes['agent:code-reviewer'] = { head: 'h2', reviewer: 'code-reviewer', files: null, findings: 1, open: 0, list: [{ title: RAISED, file: 'src/a.js', state: 'fixed' }], settings: state.outcome.settings.digest };
   writeLocalState(r.project, state);
   const h3 = await run([FILE_REPEAT], '1\n2\n3\n4\n');
   assert.equal(h3.result.status, 'fix_required');

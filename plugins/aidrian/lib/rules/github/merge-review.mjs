@@ -91,7 +91,7 @@ import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.m
 import { isWithin, resolvedPath } from '../../fs.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, pointerProblem, policiesOrPointer, refusingBranches, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPointerProblem, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
+import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, pointerProblem, policiesOrPointer, refusingBranches, plannedProblem, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPointerProblem, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
@@ -1162,6 +1162,9 @@ export function unattendedProblem({ project, home = project, at = project, atEls
       ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, pr, from, elsewhere: switchFromElsewhere })
       ?? mergeQueueProblem(trail, base ?? policies.main)
       ?? (from ? routeReviewProblem({ state: state(), head, trail: judged(), policies, base, prefix, docs, reads, repo, host: pinned.host, from }) : null)
+      // A review of the head, a round limit the waiver or a stand-in let through included, planned under other review
+      // settings than both branches hold now, as `aidrian pr auto-merge` refuses it (pr-auto-merge.mjs plannedProblem).
+      ?? plannedProblem(state(), head, { policies, base })
       ?? trustProblem({
         trail, head, reviewer: policies.policy.github.reviewer, files: Array.isArray(trail?.files) ? judged().files : [], complete: trail?.filesComplete === true,
         configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles, state: state(), signoffs: readHumanSignoffs({ repo, pr }),

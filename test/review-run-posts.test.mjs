@@ -10,7 +10,7 @@ import { stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { closingRange, findingsFile, shellQuote } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { listedTo, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
-import { emptyState, readLocalState, recordFile, stateFromComment, summaryBody, summaryHeader, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, readLocalState, recordFile, startOver, stateFromComment, summaryBody, summaryHeader, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { check as checkSignoff } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
 import { loadTable } from '../plugins/aidrian/lib/finding-disposition.mjs';
@@ -289,8 +289,10 @@ test('every agent pass records with --findings-file: an accepted finding whose d
   const one = await r.step({ exec: clean });
   const [pass] = one.dispatch;
   const tag = createHash('sha256').update(pass.pass).digest('hex').slice(0, 8);
-  const file = path.join(stateDir(r.project), 'tmp', 'review-7-o--r', `${pass.pass.replace(/[^\w.-]/gu, '-')}-${tag}.findings.json`);
-  assert.ok(pass.record.startsWith(`aidrian pr attest 7 --pass ${pass.pass} --head ${one.head} --reviewer code-reviewer --findings-file '${file}'`), pass.record);
+  // The file and the command name the review settings the pass was dispatched under (#257).
+  const { digest } = readLocalState(r.project, 7).outcome.settings;
+  const file = path.join(stateDir(r.project), 'tmp', 'review-7-o--r', `${pass.pass.replace(/[^\w.-]/gu, '-')}-${tag}-${digest.slice(0, 12)}.findings.json`);
+  assert.ok(pass.record.startsWith(`aidrian pr attest 7 --pass ${pass.pass} --head ${one.head} --reviewer code-reviewer --findings-file '${file}' --settings ${digest}`), pass.record);
   assert.ok(path.relative(r.dir, file).startsWith('..'), 'the findings file is outside the checkout, under the state folder');
   const table = loadTable();
   for (const [axis, words] of [['severity', table.severities], ['likelihood', table.likelihoods], ['affects', table.affects], ['cost', table.costs]]) {
@@ -548,7 +550,7 @@ test('the record command passes the findings file as one shell argument, from a 
   const one = await r.step({ exec: clean });
   assert.equal(one.status, 'dispatch');
   const [pass] = one.dispatch;
-  const file = findingsFile(r.project, 7, pass.pass, 'o/r');
+  const file = findingsFile(r.project, 7, pass.pass, 'o/r', null, readLocalState(r.project, 7).outcome.settings.digest);
   assert.ok(file.includes("st ate's"), file);
   // A POSIX shell reads the command back into its words, the verdicts read from stdin among them.
   const words = spawnSync('sh', ['-c', `set -- ${pass.record}; for word in "$@"; do printf '%s\\n' "$word"; done`], { encoding: 'utf8' });
@@ -1196,7 +1198,9 @@ test('replies: false, the local file`s inline false, and review.record "local" p
   kept.r.git('switch', '-q', 'feat');
   for (const { r, posts } of [off, local, kept]) {
     const second = await r.step({ exec: clean });
-    assert.equal(readLocalState(r.project, 7).index['R1-1'].state, 'not_reported', `the finding closed: ${second.status} ${second.reason ?? ''}`);
+    // main's change to review.record is a change to its review group, so that record started over and holds no finding.
+    if (r === kept.r) assert.equal(readLocalState(r.project, 7).index?.['R1-1'], undefined, 'the record started over');
+    else assert.equal(readLocalState(r.project, 7).index['R1-1'].state, 'not_reported', `the finding closed: ${second.status} ${second.reason ?? ''}`);
     assert.equal(second.replies, undefined);
     assert.ok(!['viewer', 'findingThreads', 'replyToReviewComment', 'resolveThread'].some((name) => posts.calls.includes(name)), posts.calls.join(','));
   }
@@ -1515,4 +1519,21 @@ test('a verdict may stand on a real single-stage cap: one medium finding of the 
   const again = readLocalState(r.project, 7);
   assert.equal(again.outcome.cap.reviewed, capped.head);
   assert.equal(capProblem(again, pushed), null, 'the fix no round reviewed: the last round`s medium finding decides');
+});
+
+test('an attest answers only the dispatch whose review settings it names: one from before they changed, or before a start over, records nothing (#257)', async (t) => {
+  const r = bookingRepo(t);
+  const one = await r.step({ exec: clean });
+  const [pass] = one.dispatch;
+  const { digest } = readLocalState(r.project, 7).outcome.settings;
+  assert.notEqual(findingsFile(r.project, 7, pass.pass, 'o/r', null, digest), findingsFile(r.project, 7, pass.pass, 'o/r', null, 'f'.repeat(64)), 'a dispatch under other settings writes another findings file');
+  const attest = (settings) => () => recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: one.head, reviewer: 'code-reviewer', findings: 0, fixed: 0, settings });
+  assert.throws(attest('f'.repeat(64)), /dispatched under other review settings/u, 'a dispatch under other settings');
+  assert.equal(readLocalState(r.project, 7).passes[pass.pass], undefined, 'records nothing');
+  attest(digest)();
+  assert.equal(readLocalState(r.project, 7).passes[pass.pass].settings, digest, 'its own dispatch\'s attest is recorded under its settings');
+  // The record starts over, as a step does on a settings change: the dispatch printed before it answers nothing.
+  writeLocalState(r.project, startOver(readLocalState(r.project, 7)));
+  assert.throws(attest(digest), /dispatched under other review settings/u, 'a late attest of a dispatch from before the start over');
+  assert.equal(readLocalState(r.project, 7).passes[pass.pass], undefined);
 });

@@ -9,7 +9,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, flagged, holdsMerge, isFindingId, isOutside, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, TABLE_ACCEPTED } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, bodyAccepted, FINDING_STATES, flagged, heldForHuman, holdsMerge, isFindingId, isOutside, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, stepAcceptedHeld, TABLE_ACCEPTED } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -343,6 +343,16 @@ function unofferedWaivers(state, offered) {
 export function withEndedWaivers(state, ruled, carried) {
   const ended = unofferedWaivers(state, [...ruled, ...carried]);
   return [...carried, ...ended.map(({ accepted_by: _acceptedBy, settled_by: _settledBy, ...entry }) => ({ ...entry, ended: true }))];
+}
+
+// What holds the merge for the Human on `state` now, as the gates read it, for a start over or a dropped result to keep
+// (state.mjs startOver, keepPlannedUnder): each waiver above low heldWaiver gives, so none a listing as fixed already
+// discharged, marked ended as withEndedWaivers marks one, so it settles nothing and the next pass input offers it to weigh
+// again; each finding the table or the late-round rule accepted that only the Human lets merge (stepAcceptedHeld); and
+// each fix_now a residual line of the body accepted that holds for the Human (bodyAccepted, heldForHuman).
+export function restartHolds(state) {
+  const ended = [...heldWaivers(state)].map(({ accepted_by: _acceptedBy, settled_by: _settledBy, ...entry }) => ({ ...entry, ended: true }));
+  return [...ended, ...stepAcceptedHeld(state), ...bodyAccepted(state).filter(heldForHuman)];
 }
 
 // The waivers above low that this pass's input no longer offers, then the rulings `reweighed` (tableHeld), each title and

@@ -8,20 +8,24 @@ import { homedir, hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { acceptanceProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { configFromText } from '../plugins/aidrian/lib/config.mjs';
+import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
-import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
+import { recordFindings, RESTART_HOLDS } from '../plugins/aidrian/lib/review/findings.mjs';
+import { releaseHolds } from '../plugins/aidrian/lib/review/holds.mjs';
 import { escapeLines, gitPaths, JUDGE_RULING, postedCopy, textChecker, untextedBlocking } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordAccept, recordOverrule, recordPass, recordSignoff, recordStageSignoff } from '../plugins/aidrian/lib/review/record.mjs';
 import { readHumanSignoffs, recordHumanSignoff, signoffCompanion, signoffFile } from '../plugins/aidrian/lib/review/signoff-store.mjs';
 import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
 import { answerOwed, markRequestsSent, recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import {
-  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, mergePending, noteLocalOutcome, owedElsewhere, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, stateFromComment, summaryBody, unchangedReview, withRecordMemo, withReviewLocks, writeLocalState,
+  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, keepPlannedUnder, mergePending, noteLocalOutcome, noteOutcome, owedElsewhere, plannedElsewhere, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, startOver, stateFromComment, summaryBody, takeRecorded, unchangedReview, withRecordMemo, withReviewLocks, writeLocalState,
 } from '../plugins/aidrian/lib/review/state.mjs';
 
 import { FACT_READS, factReads, READING_MARK, tally } from './git-call-log.mjs';
+import { clean as runClean, repo as runRepo } from './review-run-fixture.mjs';
 
 const LIMIT = 65_536;
 // A write on a private repository, from inside the team, whose checks pass every string: these tests are about the
@@ -1753,4 +1757,295 @@ test('attest reads the forge outside its git facts, and reads them again for the
   assert.ok(at > 0, `the reading ran after the record's first reads: ${reads.join(' | ')}`);
   assert.ok(reads.slice(at + 1).includes(`${root} origin`), `the write after the reading reads origin again: ${reads.join(' | ')}`);
   assert.equal(readLocalState(project, 7, 'o/r').passes['engine:codex-local'].head, head, 'the pass is written');
+});
+
+// The review settings a finished review was planned under (issue #257): the review step records them on the outcome,
+// and `aidrian pr auto-merge` compares them with what the branches hold now.
+const planned = (review = {}, branch = 'main') => ({ branch, ...reviewSettings(checkReview(review, '.aidrian/config.json', [])) });
+
+test('noteOutcome keeps the review settings the step planned under on every outcome, and only in their shape', () => {
+  const settings = planned({ flows: { pay: { files: ['src/pay/**'] } } });
+  for (const status of ['received', 'none_needed', 'round_limit', 'running', 'incomplete', 'fix_required']) {
+    const state = noteOutcome(emptyState(7, 'o/r'), { status, head: 'a'.repeat(40), settings, plan: { depth: 'none', reasons: ['x'] } });
+    assert.deepEqual(state.outcome.settings, settings, status);
+  }
+  for (const [label, bad] of [['no branch', { ...settings, branch: '' }], ['a short digest', { ...settings, digest: 'abc' }], ['a key that is no digest', { ...settings, keys: { flows: 1 } }], ['none', null]]) {
+    assert.equal(Object.hasOwn(noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: 'a'.repeat(40), settings: bad }).outcome, 'settings'), false, label);
+  }
+});
+
+test('the review step\'s reader and the gate\'s read one review group into one digest, whatever the key order', () => {
+  // The step reads a branch's group as in-force.mjs baseReviewAt does, checkReview over the file's `review`, or over {}
+  // with none; the gate through configFromText. The step test below holds baseReviewAt itself to it at a real commit.
+  const texts = [
+    { version: 1 },
+    { version: 1, review: {} },
+    { version: 1, review: { flows: { pay: { files: ['src/pay/**'], signoff: 'human', invariants: [{ id: 'p1', text: 'never twice' }] } }, rules: [{ when: { anyFiles: ['src/**'] }, depth: 'split' }] } },
+    { version: 1, review: { ignore: ['dist/**'], nonBehaviour: ['**/*.md', 're:('], planCommand: 'node plan.mjs', approvals: { allow: true } } },
+  ];
+  for (const config of texts) {
+    const step = reviewSettings(checkReview(config.review ?? {}, '.aidrian/config.json', []));
+    assert.deepEqual(step, reviewSettings(configFromText(JSON.stringify(config), '.aidrian/config.json').review), JSON.stringify(config));
+  }
+  const a = reviewSettings(checkReview({ flows: { pay: { files: ['a'], signoff: 'human' } }, ignore: ['x'] }, 'c', []));
+  const b = reviewSettings(checkReview({ ignore: ['x'], flows: { pay: { signoff: 'human', files: ['a'] } } }, 'c', []));
+  assert.deepEqual(a, b, 'the order a file writes its keys in is no change');
+  const c = reviewSettings(checkReview({ flows: { pay: { files: ['a'], signoff: 'human' } }, ignore: ['y'] }, 'c', []));
+  assert.notEqual(a.digest, c.digest);
+  assert.deepEqual(Object.keys(a.keys).filter((key) => a.keys[key] !== c.keys[key]), ['ignore'], 'the key that changed, alone');
+});
+
+test('a finished review step records the base branch and the digest of its review group, a carried review as its carry was checked', async (t) => {
+  const baseConfig = { version: 1, review: { flows: { booking: { files: ['src/booking/**'] } }, rules: [{ when: { anyFiles: ['src/**'] }, depth: 'single' }], ignore: ['dist/**'] } };
+  // What the gate reads from the same file: the step's reader must give the same digest (in-force.mjs baseReviewAt).
+  const expected = { branch: 'main', ...reviewSettings(configFromText(JSON.stringify(baseConfig), '.aidrian/config.json').review) };
+  // process-proof: the review step reads the base branch's committed config.json at its tip through git, which an in-process fake cannot stand in for.
+  const docs = runRepo(t, { baseConfig, change: (write) => write('docs/guide.md', 'hello\n') });
+  assert.equal((await docs.step({ exec: runClean })).status, 'none_needed');
+  assert.deepEqual(readLocalState(docs.project, 7).outcome.settings, expected, 'none_needed');
+  // process-proof: a received review needs a real reviewed head, and the carry below a real merge commit from main onto it.
+  const code = runRepo(t, { baseConfig, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await code.step({ exec: runClean })).status, 'received');
+  assert.deepEqual(readLocalState(code.project, 7).outcome.settings, expected, 'received');
+  // A clean merge from main carries the review: the settings are main's at the tip the carry was checked against.
+  // process-proof: main moves past the reviewed head's base with a real commit, which the clean merge then brings in.
+  code.git('switch', '-q', 'main');
+  code.write('src/lib.js', 'export const lib = 1;\n');
+  // process-proof: the commit on main, then the merge of main onto the reviewed branch, as the review step reads them from git.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'lib'], ['switch', '-q', 'feat'], ['merge', '-q', '--no-edit', 'main']]) code.git(...args);
+  const carried = await code.step({ exec: runClean });
+  assert.deepEqual([carried.status, typeof carried.carried_from], ['received', 'string']);
+  assert.deepEqual(readLocalState(code.project, 7).outcome.settings, expected, 'carried');
+  // A stop written outside the step, which read no base, changes only the status: the settings on record stay (#257).
+  noteLocalOutcome(code.project, 7, 'o/r', { status: 'incomplete', head: carried.head, reason: 'stopped' });
+  assert.deepEqual(readLocalState(code.project, 7).outcome.settings, expected, 'a status-only write keeps them');
+});
+
+test('the posted copy keeps the review settings, so another machine continues the review from it rather than starting over (#257)', () => {
+  const state = noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: 'a'.repeat(40), settings: planned() });
+  const { copy } = postedCopy(state, OPEN);
+  assert.deepEqual(copy.outcome.settings, planned());
+  assert.equal(plannedElsewhere(copy.outcome, planned()), false, 'a machine planning under the same settings continues it');
+});
+
+// The review settings a step plans under, as a commit of main holding `review` gives them to the gate.
+const onMain = (review) => ({ branch: 'main', ...reviewSettings(configFromText(JSON.stringify({ version: 1, review }), '.aidrian/config.json').review) });
+
+test('a record whose last outcome was planned under other review settings starts over, keeping only what no review may lose, the Human\'s holds among it (#257)', () => {
+  const now = planned({ ignore: ['dist/**'] });
+  const other = planned();
+  const head = 'a'.repeat(40);
+  const outcome = (status, settings) => ({ status, head, at: '2026-12-01T00:00:00.000Z', ...(settings === undefined ? {} : { settings }) });
+  assert.equal(plannedElsewhere(outcome('received', now), now), false, 'the same settings');
+  for (const status of ['received', 'none_needed', 'round_limit', 'incomplete', 'running']) assert.equal(plannedElsewhere(outcome(status, other), now), true, `${status} under other settings`);
+  assert.equal(plannedElsewhere(outcome('received', { ...now, branch: 'release' }), now), true, 'another base with the same group');
+  for (const status of ['received', 'none_needed', 'round_limit', 'extension_check']) assert.equal(plannedElsewhere(outcome(status), now), true, `a decided ${status} naming none`);
+  for (const status of ['incomplete', 'running', 'error']) assert.equal(plannedElsewhere(outcome(status), now), false, `an undecided ${status} naming none`);
+  assert.equal(plannedElsewhere(null, now), false, 'a record no step wrote an outcome on');
+  assert.equal(plannedElsewhere(outcome('received', other), null), false, 'a base with no config the step can read');
+  const stand = { kind: 'round-cap-filed', head, at: '2026-12-01T00:00:00.000Z' };
+  const brief = { kind: 'residuals', head, at: '2026-12-01T00:00:00.000Z' };
+  const owedReview = { kind: 'review', head, at: '2026-12-01T00:00:00.000Z', id: 'p1' };
+  const state = {
+    ...emptyState(7, 'o/r'), revision: 12, idCounter: 9, rounds: [{ head, at: '2026-12-01T00:00:00.000Z' }], outcome: outcome('received', other),
+    passes: {
+      'agent:old': { head, findings: 3, open: 0, list: [bodyAcceptedFinding('R1-3', 'Unbounded retry'), tableAccepted('R1-4', 'Slow lookup'), lateSecurity('R1-5', 'Token in a log')] },
+      'agent:plain': { head, findings: 1, open: 0, list: [{ ...tableAccepted('R1-6', 'A typo'), severity: 'low' }] },
+    },
+    signoffs: { pay: { head } }, waivers: [{ head, kind: 'round_cap', verdict: 'waive' }], acceptances: [{ head, flow: 'pay' }], index: { 'R1-3': { id: 'R1-3' } },
+    pending: [owedReview], substitutes: [stand], residualBriefs: [brief],
+  };
+  assert.equal(startOver(state), state, 'in place, so the write still compares what the step read');
+  assert.match(state.startedOver ?? '', /^\d{4}-\d\d-\d\dT/u, 'when it started over, before which no bot answer counts');
+  const held = state.passes[RESTART_HOLDS];
+  assert.deepEqual(held?.carried.map((finding) => finding.id).sort(), ['R1-3', 'R1-4', 'R1-5'], 'each hold only the Human releases, and no finding that holds nothing');
+  assert.deepEqual(state, {
+    ...emptyState(7, 'o/r'), revision: 12, idCounter: 9, pending: [owedReview], substitutes: [stand], residualBriefs: [brief], startedOver: state.startedOver,
+    passes: { [RESTART_HOLDS]: { at: state.startedOver, files: null, carried: held.carried } },
+  }, 'no pass result, round, sign-off, waiver, acceptance, or index entry');
+  assert.ok(acceptanceProblem(state, head, null), 'so the Human\'s holds on the old review still hold the merge');
+});
+
+// A finding above low the disposition table accepted, and a late low marked security the late-round rule did: both hold
+// the merge for the Human (findings.mjs stepAcceptedHeld).
+const tableAccepted = (id, title) => ({ id, mint: '0000000c', title, file: 'src/app.js', line: 2, body: 'x', severity: 'medium', likelihood: 'plausible', affects: 'operators', state: 'accepted', accepted_by: 'table' });
+const lateSecurity = (id, title) => ({ id, mint: '0000000d', title, file: 'src/app.js', line: 3, body: 'x', severity: 'low', security: true, state: 'accepted', accepted_by: 'late-round' });
+
+// A fix_now above low that a residual line of the body accepted (settled.mjs acceptByBody).
+const bodyAcceptedFinding = (id, title) => ({ id, mint: '0000000b', title, file: 'src/app.js', line: 1, body: 'x', severity: 'medium', likelihood: 'plausible', affects: 'operators', state: 'accepted', disposition: 'fix_now', accepted_by: 'residual' });
+
+// main changes its review settings to `review`, in a real commit the step reads as the base tip, and feat stays.
+const changeMainReview = (r, review, files = {}) => {
+  // process-proof: the settings change is a real commit on main, checked out for it, which the step reads through git.
+  r.git('switch', '-q', 'main');
+  r.write('.aidrian/config.json', JSON.stringify({ version: 1, review }));
+  for (const [file, text] of Object.entries(files)) r.write(file, text);
+  // process-proof: the commit on main, then back to the reviewed branch, as the step reads them from git.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'review settings'], ['switch', '-q', 'feat']]) r.git(...args);
+};
+
+test('a step after the base changed its review settings reviews the change as a new review, on another first round (#257)', async (t) => {
+  const inputs = [];
+  const counting = async (reviewer, input) => (inputs.push(input), runClean());
+  // process-proof: the step reads the base tip's committed config.json through git, and the reuse it judges is of a real reviewed head.
+  const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  const first = inputs.length;
+  assert.ok(first > 0, 'the reviewer ran');
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  assert.equal(inputs.length, first, 'a second step under the same settings reuses the result');
+  const before = readLocalState(r.project, 7);
+  // A hold of the Human's on the old review, which the new one does not keep.
+  before.passes['agent:old'] = { head: before.outcome.head, reviewer: 'code-reviewer', itemized: true, findings: 1, open: 0, list: [bodyAcceptedFinding('R1-3', 'Unbounded retry')] };
+  writeLocalState(r.project, before);
+  const seeded = readLocalState(r.project, 7);
+  changeMainReview(r, { ignore: ['dist/**', 'build/**'] });
+  const result = await r.step({ exec: counting });
+  assert.equal(result.status, 'received');
+  assert.ok(inputs.length > first, 'the passes run again');
+  assert.equal(inputs.at(-1).context, 'full', 'over the whole change');
+  const record = readLocalState(r.project, 7);
+  assert.equal(record.rounds.length, 1, 'on another first round');
+  assert.notEqual(record.rounds[0].at, seeded.rounds[0].at, 'which reconciliation tells from the old review');
+  assert.ok(record.revision > seeded.revision, 'and the newer record');
+  assert.equal(record.passes['agent:old'], undefined, 'no result of the old review');
+  assert.deepEqual(record.passes[RESTART_HOLDS]?.carried.map((finding) => finding.id), ['R1-3'], 'but its hold for the Human, whatever the new passes found');
+  assert.deepEqual(record.outcome.settings, onMain({ ignore: ['dist/**', 'build/**'] }));
+  const again = inputs.length;
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  assert.equal(inputs.length, again, 'and once reviewed under the new settings, it is reused again');
+});
+
+test('a decided outcome naming no settings starts over, and a record an attest wrote first does not (#257)', async (t) => {
+  let runs = 0;
+  const counting = async () => (runs += 1, runClean());
+  // process-proof: the step reads the base tip's committed config.json through git, over a real reviewed head.
+  const r = runRepo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  // process-proof: the attest names the real head commit, whose result the first step must reuse rather than drop.
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:codex-local', head: r.git('rev-parse', 'HEAD'), reviewer: 'codex-local', findings: 0, fixed: 0 });
+  assert.deepEqual([(await r.step({ exec: counting })).status, runs], ['received', 0], 'the attested result stands, and no reviewer runs again');
+  assert.equal(readLocalState(r.project, 7).outcome.settings.branch, 'main');
+  // A record a step wrote before it kept the settings, with a finished outcome.
+  const older = readLocalState(r.project, 7);
+  delete older.outcome.settings;
+  writeLocalState(r.project, older);
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  assert.ok(runs > 0, 'reviewed again, not reused');
+  assert.equal(readLocalState(r.project, 7).rounds.length, 1, 'as a new review');
+});
+
+test('a clean merge from a base that changed its review settings carries nothing: the merge head is reviewed as a new review (#257)', async (t) => {
+  let runs = 0;
+  const counting = async () => (runs += 1, runClean());
+  // process-proof: the carry reads a real clean merge commit from main onto the reviewed head through git.
+  const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  const first = runs;
+  changeMainReview(r, { ignore: ['other/**'] }, { 'src/lib.js': 'export const lib = 1;\n' });
+  // process-proof: main merges onto the reviewed head cleanly, as the carry needs.
+  r.git('merge', '-q', '--no-edit', 'main');
+  const next = await r.step({ exec: counting });
+  assert.deepEqual([next.status, typeof next.carried_from], ['received', 'undefined'], 'reviewed, not carried');
+  assert.ok(runs > first, 'the reviewer ran');
+  assert.deepEqual(readLocalState(r.project, 7).outcome.settings, onMain({ ignore: ['other/**'] }));
+});
+
+test('a step retargeted to a base with the same review settings starts over too, since the settings are the base branch`s (#257)', async (t) => {
+  let runs = 0;
+  const counting = async () => (runs += 1, runClean());
+  // process-proof: the step reads the base tip's committed config.json through git, and the retarget names a real branch at it.
+  const r = runRepo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  const first = runs;
+  // process-proof: the new base is a real branch at main's tip, so only the branch differs.
+  r.git('branch', 'release', 'main');
+  const change = r.forge.change;
+  r.forge.change = (...args) => ({ ...change(...args), baseRefName: 'release' });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  assert.ok(runs > first, 'reviewed again under the new base');
+  assert.equal(readLocalState(r.project, 7).outcome.settings.branch, 'release');
+});
+
+test('a step reuses only what was recorded under the review settings it plans under, keeping what the rest held for the Human (#257)', () => {
+  const digest = planned().digest;
+  const head = 'a'.repeat(40);
+  const result = (settings, list = []) => ({ head, reviewer: 'codex-local', findings: list.length, open: 0, list, ...(settings === undefined ? {} : { settings }) });
+  const state = {
+    ...emptyState(7, 'o/r'), outcome: { status: 'dispatch', head, at: '2026-12-01T00:00:00.000Z' },
+    passes: { now: result(digest), older: result(undefined, [tableAccepted('R1-4', 'Slow lookup')]), other: result('f'.repeat(64)) },
+    quotaStops: [{ head, stage: 'a', reviewer: 'x', at: '2026-12-01T00:00:00.000Z', choice: 'human', settings: digest }, { head, stage: 'b', reviewer: 'y', at: '2026-12-01T00:00:00.000Z', choice: 'human', signoff: { at: '2026-12-01T00:00:00.000Z' } }],
+  };
+  keepPlannedUnder(state, digest);
+  assert.deepEqual(Object.keys(state.passes).sort(), ['now', RESTART_HOLDS], 'a result with no settings, as a record an older release wrote, or other ones, is not reused');
+  assert.deepEqual(state.passes[RESTART_HOLDS].carried.map((finding) => finding.id), ['R1-4'], 'its hold for the Human stays');
+  assert.deepEqual(state.quotaStops.map((stop) => stop.stage), ['a'], 'nor is a quota stop\'s choice and sign-off');
+  const first = { ...emptyState(7, 'o/r'), passes: { attested: result(undefined) } };
+  assert.deepEqual(Object.keys(keepPlannedUnder(first, digest).passes), ['attested'], 'a record no step planned yet, as one an attest wrote first, keeps what it holds');
+  assert.equal(first.passes.attested.settings, digest, 'under the settings the step judges it under, so the next step reuses it too');
+});
+
+test('a step on a record whose unfinished outcome names no review settings reviews again instead of reusing its results (#257)', async (t) => {
+  let runs = 0;
+  const counting = async () => (runs += 1, runClean());
+  // process-proof: the step reads the base tip's committed config.json through git, and the reuse it judges is of a real reviewed head.
+  const r = runRepo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  const first = runs;
+  // A record as the released base wrote it: an unfinished outcome, and results, with no settings anywhere.
+  const older = readLocalState(r.project, 7);
+  older.outcome = { status: 'incomplete', head: older.outcome.head, at: older.outcome.at, reason: 'stopped' };
+  for (const pass of Object.values(older.passes)) delete pass.settings;
+  writeLocalState(r.project, older);
+  assert.equal((await r.step({ exec: counting })).status, 'received');
+  assert.ok(runs > first, 'the reviewer ran again');
+  assert.ok(Object.values(readLocalState(r.project, 7).passes).every((pass) => pass.settings === onMain(undefined).digest), 'and its results name the settings they were judged under');
+});
+
+test('reconciliation never carries evidence across a start over: the write that started over takes none, and one that read the old review records nothing (#257)', () => {
+  const head = 'a'.repeat(40);
+  const old = { ...emptyState(7, 'o/r'), revision: 3, updatedAt: '2026-12-01T00:00:00.000Z', outcome: { status: 'dispatch', head, at: '2026-12-01T00:00:00.000Z' }, passes: { kept: { head, findings: 0, open: 0 } } };
+  const stop = { head, stage: 'a', reviewer: 'x', at: '2026-12-01T00:00:00.000Z', choice: 'agent:critic', chosen_at: '2026-12-01T00:00:00.000Z', signoff: { at: '2026-12-01T00:00:00.000Z' } };
+  const owedReview = { kind: 'review', head, at: '2026-12-01T00:00:00.000Z', id: 'p2' };
+  // A concurrent attest on the old record, which had no round yet, while the step started it over.
+  const disk = { ...structuredClone(old), revision: 4, updatedAt: '2026-12-01T00:01:00.000Z', passes: { ...old.passes, late: { head, findings: 0, open: 0 } }, quotaStops: [stop], pending: [owedReview] };
+  const fresh = startOver(structuredClone(old));
+  takeRecorded(fresh, disk, { read: old });
+  assert.deepEqual([Object.keys(fresh.passes), fresh.quotaStops], [[], undefined], 'no pass, quota fallback, or sign-off of the old review');
+  assert.deepEqual([fresh.pending, fresh.revision], [[owedReview], 4], 'only the owed entries and the revision');
+  // A step that read the old review, writing after another step committed the start over.
+  const committed = { ...startOver(structuredClone(old)), revision: 4 };
+  assert.throws(() => takeRecorded(structuredClone(old), committed, { read: old }), /started over while this command ran/u, 'it never puts the old review back');
+});
+
+test('a step after a start over tells the review bot\'s wait to count no answer from before it (#257)', async (t) => {
+  const asked = [];
+  const awaitBot = async (opts) => (asked.push(opts), { status: 'received', head_sha: opts.head, signal: { kind: 'thumbs_up', review_id: null, line_comments: 0 } });
+  const codex = () => ({ ok: false, reason: 'the codex CLI is not installed' });
+  // process-proof: the step reads the base tip's committed config.json through git, and the bot is asked about a real head.
+  const r = runRepo(t, { baseConfig: { version: 1, review: { ignore: ['dist/**'] } }, change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  assert.equal((await r.step({ codex, awaitBot })).status, 'received');
+  assert.equal(asked.at(-1).notBefore, null, 'a review that never started over counts every answer');
+  changeMainReview(r, { ignore: ['dist/**', 'build/**'] });
+  assert.equal((await r.step({ codex, awaitBot })).status, 'received');
+  const { startedOver } = readLocalState(r.project, 7);
+  assert.ok(startedOver);
+  assert.equal(asked.at(-1).notBefore, startedOver, 'an answer to the old review\'s request counts for nothing');
+});
+
+test('the redacted posted copy keeps no review settings, so a machine that continues from it reviews the change again (#257)', () => {
+  const state = noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: 'a'.repeat(40), settings: planned() });
+  const { copy } = postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: { allows: () => true } });
+  assert.equal(copy.outcome.status, 'received');
+  assert.equal(Object.hasOwn(copy.outcome, 'settings'), false, 'only a copy that keeps the receipt keeps them');
+  assert.equal(plannedElsewhere(copy.outcome, planned()), true, 'so that machine starts the review over');
+});
+
+test('no attest releases a hold only the start over kept, not even one over the record that keeps it: it waits for the Human (#257)', () => {
+  const head = 'a'.repeat(40);
+  const state = startOver({ ...emptyState(7, 'o/r'), outcome: { status: 'received', head, at: '2026-12-01T00:00:00.000Z' }, passes: { 'agent:old': { head, findings: 1, open: 0, list: [tableAccepted('R1-4', 'Slow lookup')] } } });
+  state.outcome = { status: 'received', head, at: '2026-12-02T00:00:00.000Z' };
+  assert.deepEqual(state.passes[RESTART_HOLDS].carried.map((finding) => finding.id), ['R1-4']);
+  const fixed = [{ state: 'fixed', returned_id: 'R1-4' }];
+  assert.deepEqual([...releaseHolds(state, RESTART_HOLDS, head, fixed, null).keys()], [], 'no pass holds it, so a listing as fixed ends nothing');
+  assert.ok(acceptanceProblem(state, head, null), 'and the merge still waits for the Human');
 });

@@ -2260,8 +2260,18 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   here then takes the newer of the two.
 
 - **Outcome.** Every return of the step writes its status to this machine's record as `outcome`: `{ status, head, at,
-  reason, reasons, depth, carried_from, carried_base }`, where `reasons` and `depth`, set only on a `none_needed`, are its
-  plan's, which [auto-merge](config.md#when-it-is-on) reads, and `carried_from` and `carried_base` are set only on a `received` that a
+  reason, reasons, depth, carried_from, carried_base, settings }`, where `reasons` and `depth`, set only on a `none_needed`, are its
+  plan's, which [auto-merge](config.md#when-it-is-on) reads. `settings`, set on every outcome the step writes once it read
+  the base, is `{ branch, digest, keys }`: the base branch the step planned under and the SHA-256 digest of that branch's
+  `review` group at the tip this checkout had fetched, whole and per key, each object hashed with its keys sorted. It is
+  the base's group, not the one in force with the head's additions, which are reviewed as the head's; a carried review's
+  is the group its carry was checked under. Auto-merge and the merge guard's unattended route refuse a `received`,
+  `none_needed`, or `round_limit` when it has none, or when it differs from what the default branch or the base commit
+  on GitHub now, and the review step starts the record over when it differs from what the base holds
+  ([Merge trust](#merge-trust)).
+  A write outside the step, such as a stop or an error, keeps the `settings` on record. A posted copy that keeps the
+  receipt keeps them, so another machine that continues the review from it does not start it over; the redacted copy
+  of a public repository does not, so a machine that continues from it reviews the change again. `carried_from` and `carried_base` are set only on a `received` that a
   [clean merge from the base branch](#rounds) carried, or a `round_limit` that a
   catch-up at the round cap carried, and name the head that was reviewed and the base commit merged
   in. The summary comment shows that outcome under **Carried review**, rewritten from the record on every write. The early returns, `none_needed`, `unsatisfied`,
@@ -2409,6 +2419,36 @@ forge view before recommending merge or parking a decision. Discard a stale answ
 Neither a missing answer nor a clean review stands in for `clear`.
 
 ### Merge trust
+
+A review counts for a merge only under the review settings it was planned under: the outcome's `settings`
+([The record](#the-record)) must name the pull request's base, and its digest must equal the digest of the `review`
+group both the default branch and the base commit on GitHub now. This holds a `received` and a `none_needed`, and a
+`round_limit` that a judge's waiver or full autonomy's stand-in lets through. A flow, a rule, a reviewer, or any other
+`review` key added or changed on either branch since, a feature base whose group is not the default branch's, a record
+with no `settings`, as one written before they were recorded, a branch config.json that does not parse, and an error in
+either branch's `review` group, which leaves an entry out of what is hashed, each refuse, naming the keys that differ,
+until `aidrian pr review` runs again. A feature base and a default branch whose groups differ refuse until they agree,
+since a review run again plans under the base's group alone; the refusal says so, before any reason the record gives.
+An error is the `review` group's own when the checker that reads the group reported it, whatever its words.
+A review run again reuses nothing judged under other settings: a step whose base's settings are not the ones the record's
+last outcome names, or that finds a decided outcome, finished or at the round limit, naming none, starts the review over
+from an empty record, on another first round, as [a review that started over](#answering-in-the-session) does, and
+notes when as `startedOver`. It keeps the revision, the id counter, the owed reviews, full autonomy's stand-ins and
+judges' briefs, and the Human's holds: each waiver above `low`, each finding the table or the late-round rule accepted
+that only the Human lets merge, and each `fix_now` a residual line of the body accepted, in one `restart+holds` pass
+record that no pass runs under, so no attest releases a hold only it keeps and each holds the merge for the Human,
+whatever the fresh review finds. Nothing else stays: no pass result, round, sign-off, acceptance, or waiver. A retarget
+to another base starts over too, since the settings are the base branch's. A base with no config it can read gives no
+settings and starts nothing over, and the gate refuses what is reviewed under it.
+Within a review, every pass result, quota stop, dispatch note, and visual capture names the digest it was recorded
+under, and a step reuses one only under its own: it drops each other one first, as an older release's or a late attest's,
+keeping what it held for the Human in the same `restart+holds` record; a record no step wrote an outcome on, as one an
+attest wrote first, keeps what it holds. An agent pass's record command prints `--settings <digest>`, and its findings
+file name carries the digest too: an attest of a dispatch from before the settings changed, or before the review started
+over, records nothing. A bot answer from before `startedOver` counts for nothing, so the step asks the bot again. A write
+that read the record before it started over records nothing, and the step's write that started it over takes from the
+file only the owed reviews, the id counter, and the revision. `aidrian pr auto-merge` holds every merge to it, attended
+or not; the [merge guard](hooks.md#merge-guard) holds the merges of a session no Human attends.
 
 The record is this machine's word, and a project run's confined session can write it: the state work folders it may
 write hold the review records and the dispatch log, and it may post to the pull request as the user. So a merge in a

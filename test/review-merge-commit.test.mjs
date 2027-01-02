@@ -10,6 +10,7 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { baseMergeOf, cleanBaseMerge, isMergeCommit, parents, remergeDiff } from '../plugins/aidrian/lib/review/diff.mjs';
+import { checkReview, reviewSettings } from '../plugins/aidrian/lib/review/config.mjs';
 import { passInput } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { baseMergedBrief, flowBaseBrief, QUOTED_NAMES, reviewPrompt } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { recordPass, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
@@ -323,7 +324,8 @@ test('a clean merge that brings in a new flow over the change reviews the merge 
   assert.deepEqual([result.status, result.carried_from], ['dispatch', undefined], 'the reviewed head was never judged against the flow');
   assert.ok(result.plan.flows.includes('app'), JSON.stringify(result.plan.flows));
   assert.ok(result.dispatch.some((pass) => (pass.flows ?? []).some((flow) => flow.id === 'app')), 'the flow pass is dispatched');
-  assert.ok(result.plan.reasons.includes('the merge from main changes how the project is reviewed (.aidrian/config.json review): the whole change is reviewed'), result.plan.reasons.join('; '));
+  // main changed its review group, so the step started the record over: a new review, on another first round.
+  assert.equal(readLocalState(r.project(), 7).rounds.length, 1, 'reviewed as a new review');
   assert.notEqual(r.guard(merge), null, 'the merge guard refuses the merge head until its review finishes');
   const again = await r.step({ exec: seen.exec });
   assert.deepEqual([again.status, again.carried_from], ['dispatch', undefined], 'a later step on the merge head reviews it whole too');
@@ -346,7 +348,8 @@ test('a clean merge carries no review once main, after the merged commit, adds a
   const result = await r.step({ exec: recorder().exec });
   assert.deepEqual([result.status, result.head, result.carried_from], ['dispatch', merge, undefined], 'the reviewed head was never judged under the flow main has now');
   assert.ok(result.plan.flows.includes('app'), JSON.stringify(result.plan.flows));
-  assert.ok(result.plan.reasons.includes('the merge from main changes how the project is reviewed (.aidrian/config.json review): the whole change is reviewed'), result.plan.reasons.join('; '));
+  // main changed its review group, so the step started the record over: a new review, on another first round.
+  assert.equal(readLocalState(r.project(), 7).rounds.length, 1, 'reviewed as a new review');
 });
 
 test('a carried head is reviewed whole on a later call once main adds a flow after the merged commit', async (t) => {
@@ -390,8 +393,10 @@ test('a clean merge that edits a flow\'s invariants doc reviews the merge head; 
   const doc = '# App\n\n## Invariants\n\n### app-stays-one\n\nThe app is one module.\n';
   const reviewed = (t) => {
     const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'docs/flows/app.md': doc } });
-    // The flow's agent pass has no result yet: the record says the head was reviewed, as a received outcome.
-    writeLocalState(r.project(), noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: r.first }));
+    // The flow's agent pass has no result yet: the record says the head was reviewed, as a received outcome, under the
+    // review settings main commits, as the step records them.
+    const settings = { branch: 'main', ...reviewSettings(checkReview({ flows }, '.aidrian/config.json', [])) };
+    writeLocalState(r.project(), noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: r.first, settings }));
     return r;
   };
   const docs = reviewed(t);
@@ -991,8 +996,10 @@ test('a carried outcome answers no owed review: a gate review dispatched for the
 test('a resolved merge with a flow points the flow brief at the remerge diff, and an agent pass is briefed on it', async (t) => {
   const r = repo(t, { baseConfig: { version: 1, review: { flows: { app: { files: ['src/**'] } } } } });
   await r.step({ exec: recorder().exec });
-  // The flow has no invariants doc, so the first step does not finish: the record says it did, as a reviewed head.
-  writeLocalState(r.project(), noteOutcome(readLocalState(r.project(), 7), { status: 'received', head: r.first }));
+  // The flow has no invariants doc, so the first step does not finish: the record says it did, as a reviewed head,
+  // under the review settings that step planned under.
+  const first = readLocalState(r.project(), 7);
+  writeLocalState(r.project(), noteOutcome(first, { status: 'received', head: r.first, settings: first.outcome.settings }));
   const merge = r.mergeMain(CONFLICT, RESOLVED);
   const result = await r.step({ exec: recorder().exec });
   assert.equal(result.status, 'dispatch');

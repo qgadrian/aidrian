@@ -297,19 +297,15 @@ function gateOf(raw) {
   return { enabled: gate?.enabled === true, checklist: typeof gate?.checklist === 'string' && gate.checklist ? gate.checklist : null };
 }
 
-// A checklist path as the step's file list names it: from the project root, with no `./`. The visual checklist names a
-// section after `#`, which dispatch.mjs passInput cuts before it reads the file; the gate's path is read whole, `#` and
-// all, so only the visual one is cut.
-const checklistFile = (value) => path.posix.normalize(value);
-
-// The checklists a reviewer reads at `commit` (dispatch.mjs passInput): the review gate's, when the gate is on, and the
-// visual review's. A config that does not parse names none, and says so.
+// The checklists a reviewer reads at `commit`, each as the path dispatch.mjs passInput gives fileAt: the review gate's,
+// when the gate is on, read whole, `#` and all, and the visual review's, cut at the `#` that names its section. A config
+// that does not parse names none, and says so.
 function checklistsAt(project, commit) {
   const { raw, unreadable } = rawConfigAt(project, commit);
   if (unreadable) return { unreadable: true, gate: null, files: [] };
   const gate = gateOf(raw);
   const visual = raw?.review?.visual?.checklist;
-  const files = [gate.enabled ? gate.checklist : null, typeof visual === 'string' && visual ? visual.split('#')[0] : null].filter(Boolean).map(checklistFile);
+  const files = [gate.enabled ? gate.checklist : null, typeof visual === 'string' && visual ? visual.split('#')[0] : null].filter(Boolean);
   return { unreadable: false, gate, files };
 }
 
@@ -332,7 +328,10 @@ export function baseReviewMoved(project, { from, to, flows, harnessFiles }) {
   const atFrom = paths.has(config) ? checklistsAt(project, from) : atTo;
   if (atTo.unreadable || atFrom.unreadable) moved.push(`${config} (it does not parse)`);
   else if (JSON.stringify(atFrom.gate) !== JSON.stringify(atTo.gate)) moved.push(`${config} github.reviewGate`);
-  for (const file of atTo.files) if (paths.has(file)) moved.push(file);
+  // Each checklist by its text at both ends, read as the reviewer reads it (fileAt from the project root), never by its
+  // path in the project's own diff: a path such as `../docs/review.md` reaches a file outside a nested project, which
+  // that diff leaves out.
+  for (const file of atTo.files) if (fileAt(root, from, file) !== fileAt(root, to, file)) moved.push(file);
   for (const file of harnessFiles) if (file !== config && paths.has(file)) moved.push(file);
   moved.push(...touchedCitations(root, from, to, flows, paths));
   return [...new Set(moved)];

@@ -11,6 +11,7 @@ import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { baseMergeOf, cleanBaseMerge, isMergeCommit, parents, remergeDiff } from '../plugins/aidrian/lib/review/diff.mjs';
 import { passInput } from '../plugins/aidrian/lib/review/dispatch.mjs';
+import { baseReviewMoved } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { baseMergedBrief, flowBaseBrief, QUOTED_NAMES, reviewPrompt } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { recordPass, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
@@ -1115,8 +1116,39 @@ test('a clean merge whose base turns the review gate on, or moves its checklist,
   // A base config that no longer parses names no checklist: nothing carries.
   const broken = receivedOn(t, { version: 1 });
   broken.mergeMain({ '.aidrian/config.json': '{ "version": 1,' });
-  const result = await broken.step({ exec: recorder().exec }).catch((error) => ({ error }));
-  assert.equal(result.carried_from, undefined, 'a config that does not parse carries nothing');
+  const result = await broken.step({ exec: recorder().exec });
+  assert.deepEqual([result.status, result.carried_from], ['received', undefined], 'the step reviews the merge, and carries nothing');
+  // The parse failure is named in its own words, beside the `review` group's change the null config also reads as.
+  assert.ok(reasonsOf(result).some((reason) => reason.startsWith('the merge from main changes how the project is reviewed (') && reason.includes('.aidrian/config.json (it does not parse)')), reasonsOf(result).join('; '));
+});
+
+test('a nested project\'s checklist outside its folder stops the carry when the base edits it, read as the reviewer reads it', (t) => {
+  const nested = { version: 1, github: { reviewGate: { enabled: true, checklist: '../docs/review.md' } }, review: { visual: { ...VISUAL, checklist: '../docs/visual.md#Checks' } } };
+  const r = repo(t, { baseFiles: { 'pkg/.aidrian/config.json': JSON.stringify(nested), 'docs/review.md': CHECKLIST, 'docs/visual.md': CHECKLIST } });
+  const project = projectAt(path.join(r.dir, 'pkg'));
+  // process-proof: main's commits are the two ends the base's edit of each shared checklist lies between.
+  r.git('switch', '-q', 'main');
+  const from = r.git('rev-parse', 'HEAD');
+  const edits = [];
+  for (const file of ['docs/review.md', 'docs/visual.md', 'src/lib.js']) {
+    r.write(file, `${CHECKLIST}- More.\n`);
+    edits.push(r.commit(`main edits ${file}`));
+  }
+  const moved = (to) => baseReviewMoved(project, { from, to, flows: [], harnessFiles: new Set() });
+  assert.deepEqual(moved(edits[0]), ['../docs/review.md'], 'the gate\'s checklist, outside the project');
+  assert.deepEqual(moved(edits[1]), ['../docs/review.md', '../docs/visual.md'], 'and the visual checklist, cut at its section');
+  // process-proof: a base edit elsewhere, with both checklists as they were, is the control.
+  assert.deepEqual(baseReviewMoved(project, { from: edits[1], to: edits[2], flows: [], harnessFiles: new Set() }), [], 'an unrelated base edit moves nothing');
+});
+
+test('the reviewer reads the base branch\'s gate checklist, the one a base edit to stops the carry, not the working copy\'s', async (t) => {
+  const base = { version: 1, github: { reviewGate: { enabled: true, checklist: 'docs/default.md' } } };
+  const r = repo(t, { baseConfig: base, baseFiles: { 'docs/default.md': CHECKLIST, 'docs/custom.md': `${CHECKLIST}- Custom.\n` } });
+  const working = loadConfig(r.project()).config;
+  const result = await r.step({ exec: recorder().exec, config: { ...working, github: { ...working.github, reviewGate: { enabled: true, checklist: 'docs/custom.md' } } } });
+  assert.equal(result.status, 'dispatch', 'the gate\'s code-reviewer pass is dispatched');
+  assert.ok(result.dispatch.length > 0);
+  for (const pass of result.dispatch) assert.deepEqual([pass.pass, pass.checklist?.path, pass.checklist?.text], [pass.pass, 'docs/default.md', CHECKLIST]);
 });
 
 test('a clean merge carries only when the forge\'s base commit holds the merged base commit, and a missing one carries nothing', async (t) => {
@@ -1133,9 +1165,17 @@ test('a clean merge carries only when the forge\'s base commit holds the merged 
     // Each case starts from the same record: the reviewed head's received outcome, before any step on the merge.
     writeLocalState(r.project(), noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: r.first }));
     r.forged.oid = oid;
-    const result = await r.step({ exec: recorder().exec });
+    const seen = recorder();
+    const result = await r.step({ exec: seen.exec });
     assert.equal(result.carried_from, undefined, name);
     assert.ok(reasonsOf(result).includes(reason), `${name}: ${reasonsOf(result).join('; ')}`);
+    // The forge's base, behind the merged commit, lacks src/lib.js, which the branch brought with the merge: the
+    // reviewer's range holds it, as the pull request's change on the forge does.
+    if (oid === behind) {
+      const [input] = seen.inputs;
+      // process-proof: the file list of the reviewer's own range, base to head, is what must hold src/lib.js.
+      assert.ok(r.git('diff', '--name-only', input.base, input.head).split('\n').includes('src/lib.js'), `${name}: the range ${input.base.slice(0, 7)}..${input.head.slice(0, 7)}`);
+    }
   }
   // The same merge, with the forge reporting main's tip, carries.
   writeLocalState(r.project(), noteOutcome(emptyState(7, 'o/r'), { status: 'received', head: r.first }));
@@ -1172,6 +1212,9 @@ test('after fix_required, a delta past a base merge does not narrow when the for
   const result = await r.step({ exec: seen.exec });
   const [input] = seen.inputs;
   assert.deepEqual([input.context, input.files, input.baseMerged], ['full', null, undefined], 'the whole change, not the narrowed one');
+  // The forced base never held src/lib.js, which the branch merged from local main: the reviewer's range holds it.
+  // process-proof: the file list of the reviewer's own range, base to head, is what must hold src/lib.js.
+  assert.ok(r.git('diff', '--name-only', input.base, input.head).split('\n').includes('src/lib.js'), `the range ${input.base.slice(0, 7)}..${input.head.slice(0, 7)}`);
   // process-proof: the plan names local main's tip, the commit the forge's base does not hold.
   const main = r.git('rev-parse', 'main');
   assert.ok(reasonsOf(result).includes(`the base tip ${main.slice(0, 7)} here is not in the forge's base commit ${forced.slice(0, 7)} of the pull request, as after a force push to main: no delta past a merge from it narrows, and each pass reviews the pull request's whole change`), reasonsOf(result).join('; '));

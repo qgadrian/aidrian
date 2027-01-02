@@ -158,7 +158,14 @@ export async function prepareStep(s) {
   // what happens at it: github.extraRounds and its ceiling, github.maxExtraRounds. So are where the record is read from,
   // state.dir, and whether it goes on the pull request, review.record.
   const { committed, baseTip } = holdToBase(project, config, { repo, base: info.baseRefName, codex });
-  const base = mergeBase(root, baseTip, head);
+  // The forge's base commit of the pull request (diff.mjs forgeBase). When this checkout holds it and it does not hold the
+  // local base tip, as after a force push to the base, the pull request's change runs from its merge base with that
+  // commit, as the forge's does: from the local tip's, a file the forge's base dropped and the branch still holds would
+  // read as the base's and leave every pass's range. `tipBase`, the merge base with the local tip, is what tells whether
+  // a range merged the base (readBound, deltaNote).
+  const forged = forgeBase(root, info.baseRefOid, baseTip);
+  const tipBase = mergeBase(root, baseTip, head);
+  const base = forged.held && !forged.tipHeld ? mergeBase(root, forged.held, head) : tipBase;
   const cap = committed.github.maxReviewRounds;
   const policy = policyOf(committed.github);
   const capped = opts.maxRounds === undefined ? null : roundCapProblem(opts.maxRounds, cap, env, `aidrian pr review ${n}${opts.withBot ? ' --with-bot' : ''}`);
@@ -263,7 +270,11 @@ export async function prepareStep(s) {
   try {
     botComments = botCommentsOf(onPr ? comments : conversation(), committed.github.reviewer ?? null);
   } catch {}
-  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments });
+  // The review gate's checklist a reviewer reads (dispatch.mjs passInput), the base branch's as every rule is, never the
+  // working copy's: the check that a base edit to it stops a carry (in-force.mjs baseReviewMoved) reads the same one.
+  const gate = committed.github.reviewGate;
+  const gateChecklist = gate.enabled ? gate.checklist : null;
+  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments, gateChecklist });
 
   // The pull request's own change, the files it adds, changes, or deletes against the merge base with the base's current
   // tip, read from commits once a step, never a merge's own scope, which after a merge from the base holds only what the
@@ -288,7 +299,6 @@ export async function prepareStep(s) {
   // head never met that rule, whether it came with the merge or landed on the base after it. The merged base commit must
   // also be one the forge's base commit of the pull request holds (diff.mjs forgeBase): the local base tip can hold a
   // commit a force push took off the base branch, and a forge that names no base commit here carries nothing.
-  const forged = forgeBase(root, info.baseRefOid, baseTip);
   const last = state.outcome ?? null;
   const reviewedHead = last?.status === 'received' && typeof last.head === 'string' && !sameCommit(last.head, head) ? last.head
     : last?.status === 'received' && sameCommit(last?.head, head) && typeof last?.carried_from === 'string' ? last.carried_from
@@ -388,7 +398,7 @@ export async function prepareStep(s) {
   let deltaNote = null;
   if (unbounded && !mergeNote && !scope && state.rounds.length) {
     try {
-      if (mergesBetween(root, base, head, base).length) deltaNote = unbounded;
+      if (mergesBetween(root, tipBase, head, tipBase).length) deltaNote = unbounded;
     } catch {
       deltaNote = unbounded;
     }
@@ -501,7 +511,7 @@ export async function prepareStep(s) {
     let merges = [];
     try {
       const earlierBase = mergeBase(root, baseTip, from);
-      if (earlierBase === base) return null;
+      if (earlierBase === tipBase) return null;
       merges = mergesBetween(root, from, head, baseTip);
       if (mergeNote || unbounded) return { base, merges, files: null };
       if (baseReviewMoved(project, { from: earlierBase, to: baseTip, flows: review.flows, harnessFiles }).length) return { base, merges, files: null };

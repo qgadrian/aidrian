@@ -1031,8 +1031,10 @@ the later ones do not wait.
 A call held to the deadline, the guard's own view included, ends within 4 seconds of the hook's start, however many merges
 one command holds.
 A read that fails or would begin too late keeps the denial. It says the team's value could not be read in time only when
-the deadline stopped a read, or the time was gone before one began, which the guard tells by the error's class, never
-its text; any other failure says the check of the team's `github.unattendedWaiver` failed.
+a read was stopped at its time limit, its own cap or the deadline, or the time was gone before one began. The guard tells
+a stop by the read's own error code (`ETIMEDOUT`, from gh or git), never by its text or the clock after it, and a file
+list full autonomy's check read first keeps that cause with it. Any other failure says the check of the team's
+`github.unattendedWaiver` failed.
 With both switches on, the denial names the waiver as a second route: the `waiver` the JSON of `aidrian pr review` reports at the cap,
 the judge its `dispatch` names, and `aidrian pr extend <PR> --verdict land|stop --judge <agent id>` to record that judge's verdict.
 

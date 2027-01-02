@@ -1435,7 +1435,11 @@ names, or a flow's invariants doc or a doc an invariant cites. It also covers wh
 the diff: the text of the review gate's checklist, `github.reviewGate.checklist`, while the gate is on, and of
 `review.visual.checklist`, its path before any `#`, each at the base tip; and the `github.reviewGate` settings
 themselves, the gate turned on or off or its checklist moved. Each is read from the committed config at both ends,
-never passed in, and a config at either end that does not parse counts as a change. The reviewed head was never judged
+never passed in, and a config at either end that does not parse counts as a change. Each checklist is compared by its
+text at both ends, read by the path the reviewer's input is read by, so a project below the repository root whose
+checklist is a shared file outside its folder, such as `../../docs/review.md`, counts its edits too. The reviewer's
+gate checklist is the base branch's, never the working copy's, so the file a base edit is watched in is the one the
+reviewer reads. The reviewed head was never judged
 against those rules, so the merge head is reviewed as before, and the plan's reasons name what changed. A change
 elsewhere in the config, outside `review` and `github.reviewGate`, does not count.
 
@@ -1474,7 +1478,10 @@ reviewed without that rule, so its result is no ground to narrow the review, and
 there, even one whose files the range does not touch. Nor does a delta narrow past a base tip the forge does not hold:
 the merges it leaves out are those the local base tip reaches, so when that tip is not an ancestor of the forge's base
 commit of the pull request, as after a force push to the base, or the forge reports no readable base commit, every pass
-reviews the pull request's whole change, and the plan's reasons say why. The round count still reads the
+reviews the pull request's whole change, and the plan's reasons say why. When the forge's base commit is readable and
+does not hold the local tip, that whole change runs from the head's merge base with the forge's base commit, as the
+forge's own diff does, so a file the base branch dropped and the pull request still holds is in every pass's range.
+The round count still reads the
 range's whole change, as a push's: a merge that brings code opens a round, one that brings only prose keeps it.
 The limit: the plan reads the merge-base diff, so a file whose conflict a merge resolved exactly to the base's text is
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path

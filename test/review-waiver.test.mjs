@@ -14,7 +14,9 @@ import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { recordHumanSignoff, signoffFile } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { baseProblem, boundedReads, OutOfTime } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { adoptedCopy, emptyState, owed, readLocalState, recordFile, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, waiverLines, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { budgetedForge, capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
+import { budgetedForge, capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, trailKey, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
+import { resetGitStall, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { wholeTrail } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { budgetProblem, judgeProblem, offerWaiver, readGate, runOf, WAIVED_MERGES } from '../plugins/aidrian/lib/review/waiver-stand.mjs';
 import { atCap, offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
 import { NO_JUDGE, postedCopy, SESSION_VERDICT } from '../plugins/aidrian/lib/review/publish.mjs';
@@ -613,7 +615,7 @@ test('a head the last review step did not cover is never waived: after received,
   }
 });
 
-test('a clock that crosses the deadline, or a read that throws outside the forge, is a denial, never a throw; only the deadline reads as out of time', (t) => {
+test('a clock that crosses the deadline, or a read that throws outside the forge, is a denial, never a throw; only a deadline or a stopped read reads as out of time', (t) => {
   const r = repo(t, { local: ON });
   r.record(5, (state) => (roundLimit(state), waiver(state)));
   const project = r.project();
@@ -648,8 +650,7 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
   // Both deadline throws are OutOfTime, whatever they say: the forge budget's and the hold's (in-force.mjs boundedReads).
   assert.throws(() => budgetedForge(() => assert.fail('no read begins'), 0, () => 1).change('5'), OutOfTime);
   assert.throws(() => boundedReads(0, () => 1)(), OutOfTime);
-  // A read the deadline stopped is one too, though the forge's own error says nothing of time; one that failed with time
-  // left is not.
+  // A read the deadline stopped is one too, though the forge's own error says nothing of time.
   // The forge's stopped read carries code ETIMEDOUT (github-cli.mjs runGh); the budget tells it by that code.
   const killed = () => {
     throw Object.assign(new Error('gh: stopped'), { code: 'ETIMEDOUT' });
@@ -658,10 +659,10 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
   // 2 s left, under the view's own 3 s cap: the deadline is the limit that stopped the read.
   const stopped = budgetedForge(() => ({ change: () => ((at = 5000), killed()) }), 2000, () => at);
   assert.throws(() => stopped.change('5'), OutOfTime);
-  // A read stopped at its own cap, with time left in the hook, is no deadline.
+  // A read stopped at its own cap, with time left in the hook, ran out of time all the same: its code says so.
   at = 0;
   const capped = budgetedForge(() => ({ change: killed }), 100_000, () => at);
-  assert.throws(() => capped.change('5'), (error) => !(error instanceof OutOfTime));
+  assert.throws(() => capped.change('5'), OutOfTime);
   // An HTTP error that comes back after the deadline is a failure, not a timeout.
   at = 0;
   // With the deadline as the read's limit too, so only the error's code tells it from a stop.
@@ -676,6 +677,54 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
   const reason = merge(r, `gh pr merge 5 --match-head-commit ${HEAD}`, { startedAt: 0, now: failing });
   assert.match(reason ?? '', /is `round_limit`.*the check of the team's github\.unattendedWaiver failed/su);
   assert.doesNotMatch(reason, /in time/u);
+});
+
+test('a read stopped at its limit reads as out of time through the view, the prefix, and a file list kept on the shared trail; any other failure as a failed check, whenever it came', (t) => {
+  const r = repo(t, { local: ON });
+  r.record(5, (state) => (roundLimit(state), waiver(state)));
+  const project = r.project();
+  const state = readLocalState(project, 5);
+  const UNREAD = ', and the team\'s github.unattendedWaiver could not be read in time';
+  const FAILED = ', and the check of the team\'s github.unattendedWaiver failed';
+  const stop = () => Object.assign(new Error('stopped'), { code: 'ETIMEDOUT' });
+  let at = 0;
+  const guard = (extra = {}) => guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: teamForge(), startedAt: 0, now: () => at, ...extra });
+  // The view, stopped at its own 3 s cap with the hook's whole deadline left.
+  const viewStopped = () => ({ change: () => { throw stop(); } });
+  assert.deepEqual([guard({ forge: viewStopped }).allow, guard({ forge: viewStopped }).note], [false, UNREAD], 'the view\'s own cap');
+  // The project's folder, read from git: stopped early, or failing once the clock has passed the deadline.
+  const prefixRead = (answer) => {
+    stubGitSpawn((program, args, options) => (args.includes('--show-prefix') ? answer() : spawnSync(program, args, options)));
+    try {
+      at = 0;
+      return guard();
+    } finally {
+      stubGitSpawn();
+      resetGitStall();
+    }
+  };
+  const early = prefixRead(() => ({ status: null, signal: 'SIGKILL', stdout: '', stderr: '', error: stop() }));
+  assert.deepEqual([early.allow, early.note], [false, UNREAD], 'git stopped at its own cap, time left in the hook');
+  const lateFailure = prefixRead(() => ((at = 100_000), { status: 128, signal: null, stdout: '', stderr: 'fatal: not a git repository' }));
+  assert.deepEqual([lateFailure.allow, lateFailure.note], [false, FAILED], 'git failing after the deadline is still a failure');
+  // A file list full autonomy's check read first on its own facade, whose rename lookup was stopped: the merge guard
+  // takes the trail it kept, and the list itself says it ran out of time.
+  at = 0;
+  const renamed = ['src/old.js', 'src/new.js'];
+  const trail = teamForge(undefined, { renamed })({}).reviewTrail('acme/notes', 5, {});
+  const first = budgetedForge(() => ({ compareFiles: () => { throw stop(); } }), 100_000, () => 0);
+  const kept = wholeTrail(first, trail, { repo: 'acme/notes', host: 'github.com', number: 5 });
+  assert.equal(kept.filesTimedOut, true, 'the kept list carries its cause');
+  const shared = { trail: { key: trailKey('acme/notes', 'github.com', 5, ''), value: trail } };
+  const listed = guard({ forge: teamForge(undefined, { renamed }), shared });
+  assert.deepEqual([listed.allow, listed.note, listed.route], [false, UNREAD, ''], 'the cached list\'s timeout');
+  // The same list failing for another reason is refused on its problem, with no word of time.
+  const refusedTrail = teamForge(undefined, { renamed })({}).reviewTrail('acme/notes', 5, {});
+  const broken = budgetedForge(() => ({ compareFiles: () => { throw new Error('gh: HTTP 502'); } }), 100_000, () => 0);
+  assert.equal(wholeTrail(broken, refusedTrail, { repo: 'acme/notes', host: 'github.com', number: 5 }).filesTimedOut, false);
+  const refused = guard({ forge: teamForge(undefined, { renamed }), shared: { trail: { key: shared.trail.key, value: refusedTrail } } });
+  assert.match(refused.route, /cannot stand for this head: could not read the 1 changed files of #5 with gh/u);
+  assert.equal(refused.note, '');
 });
 
 test('a verdict counts only for a merge that names its head', (t) => {

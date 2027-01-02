@@ -164,7 +164,7 @@ import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { countedFor, humanMerge } from './review/settled-bot.mjs';
 import { foreignRecordWhy, owed, sameCommit, withOwnRecords } from './review/state.mjs';
-import { capCauses, waiverKind } from './review/waiver.mjs';
+import { capCauses, RAN_OUT, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { residualConsent, resolveFullAutonomy } from './full-autonomy.mjs';
 import { capIssue, fileableAtCap, fileCommand, filedFor, filedStands, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
@@ -807,14 +807,18 @@ export function wholeFiles(forge, pr) {
 // them, for the merge guard and a judge's verdict, whose file list is the trail's. Only a whole list that holds a rename
 // is read again. When that read cannot say, or the trail lists another number of files than it counts, the files stay as
 // they are and `filesProblem` says why, which every reader refuses on. Each trail is read once, so every check of one merge judges the same list.
+// `filesTimedOut` is true when that read was stopped at its time limit (the budgeted facade's [RAN_OUT], waiver.mjs
+// budgetedForge), which wholeFiles' text keeps no sign of: a later reader of the kept list, on another facade, still
+// tells running out of time from a list to refuse.
 const wholeTrails = new WeakMap();
 export function wholeTrail(forge, trail, { repo, host, number }) {
   const { head, base, baseOid, files, filesTotal: changedFiles } = trail ?? {};
   if (trail && (trail.filesComplete !== true || files?.length !== changedFiles)) return { ...trail, filesProblem: `gh listed ${files?.length ?? 'none'} of its ${changedFiles ?? 'uncounted'} changed files` };
   if (typeof head !== 'string' || !Array.isArray(files) || !files.some(isRename)) return trail;
   if (!wholeTrails.has(trail)) {
+    const before = forge?.[RAN_OUT] === true;
     const whole = wholeFiles(forge, { repo, host, number, head, base, baseOid, files, changedFiles });
-    wholeTrails.set(trail, typeof whole === 'string' ? { ...trail, filesProblem: whole } : { ...trail, files: whole.files, filesTotal: whole.changedFiles });
+    wholeTrails.set(trail, typeof whole === 'string' ? { ...trail, filesProblem: whole, filesTimedOut: !before && forge?.[RAN_OUT] === true } : { ...trail, files: whole.files, filesTotal: whole.changedFiles });
   }
   return wholeTrails.get(trail);
 }

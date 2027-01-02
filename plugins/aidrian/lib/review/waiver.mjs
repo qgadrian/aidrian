@@ -44,7 +44,7 @@ import { confinedRun } from '../attempt-clone.mjs';
 import { loadConfig, machineSwitch, resolveUnattendedWaiver } from '../config.mjs';
 import { readLog } from '../dispatch-log.mjs';
 import { forgeFor } from '../forges/index.mjs';
-import { knownPrefix } from '../git.mjs';
+import { readPrefix } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle: pr-auto-merge.mjs imports merge-review.mjs, which imports this file. It is benign while each module uses the
 // other's exports only inside functions, never while it loads: keep it that way.
@@ -420,8 +420,10 @@ export function waiverFor(state, head, kind) {
 // policy reads do (pr-auto-merge.mjs branchText), keeps no class, and this still tells the deadline from a failure.
 export const RAN_OUT = Symbol('ran out of time');
 
-// Whether `error`, or an error it wraps, is a read stopped at its time limit, by its code.
-function timedOut(error) {
+// Whether `error`, or an error it wraps, is a read stopped at its time limit, by its code: the forge's (github-cli.mjs
+// runGh) and git's (spawnSync's `error`) alike, whichever limit stopped it, its own cap or the hook's deadline. The one
+// test of a timeout: the clock after a failure never says why the read failed.
+export function timedOut(error) {
   for (let at = error, depth = 0; at && depth < 5; at = at.cause, depth += 1) if (at.code === 'ETIMEDOUT') return true;
   return false;
 }
@@ -436,14 +438,12 @@ export function budgetedForge(make, deadline, now = Date.now) {
     // Whole milliseconds: execFileSync refuses a fractional timeout, and `startedAt` (performance.timeOrigin) is one.
     const left = Math.floor(deadline - now());
     if (left <= 0) throw outOfTime(`no time left in the hook to read ${name}`);
-    const stop = Math.min(cap, left);
     try {
-      return make({ timeoutMs: stop, killSignal: 'SIGKILL' })[name](...args);
+      return make({ timeoutMs: Math.min(cap, left), killSignal: 'SIGKILL' })[name](...args);
     } catch (error) {
-      // A read the forge stopped at its limit (code ETIMEDOUT, lib/forges/github-cli.mjs runGh) when that limit was the
-      // deadline ran out of the hook's time: the same text, as a deadline's throw. Any other failure stays one, whenever
-      // it came.
-      if (stop === left && timedOut(error)) throw outOfTime(error?.message ?? String(error), error);
+      // A read the forge stopped at its limit (timedOut) ran out of time, at its own cap as at the deadline: the same
+      // text, as a deadline's throw. Any other failure stays one, whenever it came.
+      if (timedOut(error)) throw outOfTime(error?.message ?? String(error), error);
       throw error;
     }
   };
@@ -588,9 +588,10 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
     return { ...none, route: ` A judge's verdict cannot stand for this head: gh found ${seen.url}, not the pull request the merge names, https://${destination.host}/${destination.repo}/pull/${destination.number}.` };
   }
   const rest = Math.floor(deadline - now());
-  const prefix = rest > 0 ? knownPrefix(project.root, { timeout: Math.min(READ_TIMEOUT_MS, rest) }) : null;
-  // A git read gives no code here: one that failed once the deadline had passed was stopped at it.
-  if (prefix === null) return rest > 0 && deadline - now() > 0 ? failed : unread;
+  // Git's own result, so its timeout's code says why a failed read failed (timedOut), as knownPrefix's null cannot.
+  const asked = rest > 0 ? readPrefix(project.root, { timeout: Math.min(READ_TIMEOUT_MS, rest) }) : null;
+  const prefix = asked?.status === 0 ? asked.stdout.trim() : null;
+  if (prefix === null) return asked === null || timedOut(asked.error) ? unread : failed;
   // One read gives both branches' policy files and the review bot's verdict: the review trail, which merge trust reads
   // too (merge-review.mjs unattendedProblem takes it from `memo`). Only a pointer to another folder reads the policies
   // over REST as well.
@@ -634,8 +635,9 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   if (late()) return unread;
   // A list that cannot be judged is refused itself: the sign-offs it would fall back to may all be there already.
   const listed = wholeTrail(reads, trail, { repo: home, host, number: pr });
-  // A file list a read could not finish because the deadline stopped it is out of time, not a list to refuse on.
-  if (listed.filesProblem) return reads[RAN_OUT] ? unread : cannot(listed.filesProblem);
+  // A file list a read could not finish because it was stopped is out of time, not a list to refuse on: the list says
+  // so itself (wholeTrail's `filesTimedOut`), kept with it when full autonomy's check read it first on another facade.
+  if (listed.filesProblem) return listed.filesTimedOut ? unread : cannot(listed.filesProblem);
   const owes = signoffOwed({ state, head, trail: listed, policies, prefix, repo: home, pr });
   if (owes) return cannot(owes);
   // A session of a project run is held to the run's budget of waived merges (`memo.run`), its ledger read through the

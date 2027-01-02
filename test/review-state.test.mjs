@@ -2054,7 +2054,7 @@ test('an attest answers only the restart generation it was dispatched in: one fr
   assert.ok(again.dispatch[0].record.includes(' --generation 1'), again.dispatch[0].record);
   assert.throws(attest(0), refused, 'the late attest, after the new dispatch of the same pass');
   // The pull request is retargeted to a branch at the same commit, whose review settings are the same: still a restart.
-  // process-proof: the new base is a real branch at main's tip, which the step reads the settings from.
+  // process-proof: the retarget's base is a real branch at main's tip, so its settings digest equals main's and only the branch differs.
   r.git('branch', 'release', 'main');
   const change = r.forge.change;
   r.forge.change = (...args) => ({ ...change(...args), baseRefName: 'release' });
@@ -2088,7 +2088,7 @@ test('a base whose review settings cannot be read leaves no evidence a readable 
   // process-proof: the broken config is a real commit on main, which the step reads as the base tip.
   r.git('switch', '-q', 'main');
   r.write('.aidrian/config.json', '{ not json');
-  // process-proof: the commit on main, then back to the reviewed branch, as the step reads them from git.
+  // process-proof: the unparsable config must be main's committed tip, which baseReviewAt reads through git and cannot read.
   for (const args of [['add', '-A'], ['commit', '-q', '-m', 'broken'], ['switch', '-q', 'feat']]) r.git(...args);
   assert.equal((await r.step({ exec: counting })).status, 'incomplete', 'settings nobody can read are other settings: the step restarts');
   assert.equal(readLocalState(r.project, 7).settingsSeen.digest, null, 'and the record names settings of unknown provenance');
